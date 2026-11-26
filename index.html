@@ -1668,42 +1668,96 @@ function scpVictimVisible(obj,target){
  scpLOSDirection.normalize();scpLOSRaycaster.set(scpLOSOrigin,scpLOSDirection);scpLOSRaycaster.near=.05;scpLOSRaycaster.far=Math.max(.05,distance-.25);
  return scpLOSRaycaster.intersectObjects(navMeshes,false).length===0;
 }
+// SCP-049 continuous trail gizmo. The rendered line geometry is the steering source;
+// no waypoint marker or particle-by-particle steering is used.
+let scpTrailGizmo=null;
+function updateSCPTrailLine(obj,points){
+ if(!scpTrailGizmo){
+  const geometry=new T.BufferGeometry();
+  const material=new T.LineBasicMaterial({color:0xffd34d,transparent:true,opacity:.96,depthTest:false});
+  const line=new T.Line(geometry,material);line.renderOrder=30;scene.add(line);
+  scpTrailGizmo={line,steeringTarget:new T.Vector3()};
+ }
+ const y=.22,raw=[{x:obj.position.x,z:obj.position.z},...points],path=[new T.Vector3(raw[0].x,y,raw[0].z)];
+ // Round corners into a smooth continuous curve, but keep a curve only if
+ // every sampled segment clears the facility's expanded collision bounds.
+ for(let i=1;i<raw.length-1;i++){
+  const a=raw[i-1],c=raw[i],b=raw[i+1],cut=.28;
+  const entry={x:c.x+(a.x-c.x)*cut,z:c.z+(a.z-c.z)*cut};
+  const exit={x:c.x+(b.x-c.x)*cut,z:c.z+(b.z-c.z)*cut};
+  const arc=[];for(let j=1;j<=8;j++){const t=j/8,u=1-t;arc.push({x:u*u*entry.x+2*u*t*c.x+t*t*exit.x,z:u*u*entry.z+2*u*t*c.z+t*t*exit.z})}
+  let safe=scpBridgeClear(path[path.length-1].x,path[path.length-1].z,entry.x,entry.z,.48),last=entry;
+  for(const q of arc){if(!safe||!scpBridgeClear(last.x,last.z,q.x,q.z,.48)){safe=false;break}last=q}
+  if(safe){path.push(new T.Vector3(entry.x,y,entry.z));for(const q of arc)path.push(new T.Vector3(q.x,y,q.z))}
+  else path.push(new T.Vector3(c.x,y,c.z));
+ }
+ const last=raw[raw.length-1];if(raw.length>1)path.push(new T.Vector3(last.x,y,last.z));
+ if(path.length<2)path.push(path[0].clone());
+ const geometry=new T.BufferGeometry().setFromPoints(path);
+ scpTrailGizmo.line.geometry.dispose();scpTrailGizmo.line.geometry=geometry;
+ // Project SCP onto the actual rendered line, then look ahead along its vertices.
+ const vertices=geometry.attributes.position,count=vertices.count;
+ let best=Infinity,bestIndex=0,bestT=0;
+ for(let i=0;i<count-1;i++){
+  const ax=vertices.getX(i),az=vertices.getZ(i),bx=vertices.getX(i+1),bz=vertices.getZ(i+1),dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz;
+  const t=l2>1e-8?T.MathUtils.clamp(((obj.position.x-ax)*dx+(obj.position.z-az)*dz)/l2,0,1):0;
+  const px=ax+dx*t,pz=az+dz*t,d2=(obj.position.x-px)**2+(obj.position.z-pz)**2;
+  if(d2<best){best=d2;bestIndex=i;bestT=t}
+ }
+ let x=vertices.getX(bestIndex)+(vertices.getX(bestIndex+1)-vertices.getX(bestIndex))*bestT;
+ let z=vertices.getZ(bestIndex)+(vertices.getZ(bestIndex+1)-vertices.getZ(bestIndex))*bestT,look=1.35;
+ for(let i=bestIndex;i<count-1;i++){
+  let sx=vertices.getX(i),sz=vertices.getZ(i),bx=vertices.getX(i+1),bz=vertices.getZ(i+1);
+  if(i===bestIndex){sx=x;sz=z}
+  const dx=bx-sx,dz=bz-sz,len=Math.hypot(dx,dz);
+  if(len>=look){x=sx+dx/len*look;z=sz+dz/len*look;look=0;break}
+  look-=len;x=bx;z=bz;
+ }
+ scpTrailGizmo.steeringTarget.set(x,0,z);
+}
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
- if(!target){ud.velocity?.multiplyScalar(Math.exp(-8*dt));return false}
- // Rebuild only when chunks have streamed in or on a slow refresh interval.
+ if(!target||speed<=0){ud.velocity?.multiplyScalar(Math.exp(-8*dt));if(scpTrailGizmo)scpTrailGizmo.line.visible=false;return false}
  const now=performance.now();
  if(!scpPolygonMesh.nodes.length||now-(ud.scpPolyBuildAt||0)>650){
-  buildSCPPolygonNavmesh(obj.position.x,obj.position.z,target.position.x,target.position.z);
-  ud.scpPolyBuildAt=now;
+  buildSCPPolygonNavmesh(obj.position.x,obj.position.z,target.position.x,target.position.z);ud.scpPolyBuildAt=now;
  }
- const current=nearestSCPPolygon(obj.position.x,obj.position.z);
- const goal=nearestSCPPolygon(target.position.x,target.position.z);
+ const current=nearestSCPPolygon(obj.position.x,obj.position.z),goal=nearestSCPPolygon(target.position.x,target.position.z);
  if(!current||!goal){ud.velocity?.multiplyScalar(.25);return false}
  const dx=target.position.x-obj.position.x,dz=target.position.z-obj.position.z,d=Math.hypot(dx,dz);
- // When the target is in the same triangle or the corridor is open, resume
- // direct pursuit. Otherwise travel through shared triangle-edge portals.
+ let trailPoints=[];
  if(current.key===goal.key||scpBridgeClear(obj.position.x,obj.position.z,target.position.x,target.position.z,.48)){
-  ud.scpPolyPath=null;ud.scpPolyPathActive=null;ud.scpPolyPathIndex=0;ud.scpBoundsDetour=null;
-  if(d<.02){ud.velocity?.multiplyScalar(Math.exp(-7*dt));return false}
-  const step=Math.min(d,speed*Math.max(0,dt)),nx=obj.position.x+dx/d*step,nz=obj.position.z+dz/d*step;
-  if(!scpBridgeClear(obj.position.x,obj.position.z,nx,nz,.48))return false;
-  obj.position.x=nx;obj.position.z=nz;
-  ud.velocity||(ud.velocity=new T.Vector3());ud.velocity.set(dx/d*speed,0,dz/d*speed);
-  turnSCPTowardMove(obj,dx,dz,dt,ud);return step>.0001;
+  ud.scpPolyPath=null;ud.scpPolyPathActive=null;ud.scpPolyRouteKey='';ud.scpBoundsDetour=null;
+  trailPoints=[{x:target.position.x,z:target.position.z}];
+ }else{
+  const routeKey=current.key+'>'+goal.key+'@'+(scpPolygonMesh.signature||'');
+  if(ud.scpPolyRouteKey!==routeKey||!ud.scpPolyPath?.length){
+   ud.scpPolyPath=scpPolygonPath(current,goal);ud.scpPolyRouteKey=routeKey;ud.scpBoundsDetour=null;ud.scpBoundsVisited=[];
+  }
+  const route=ud.scpPolyPath;
+  if(!route||route.length<2){ud.velocity?.multiplyScalar(.2);if(scpTrailGizmo)scpTrailGizmo.line.visible=false;return false}
+  for(let i=1;i<route.length;i++)if(route[i].via)trailPoints.push({x:route[i].via.x,z:route[i].via.z});
+  trailPoints.push({x:target.position.x,z:target.position.z});
  }
- const routeKey=current.key+'>'+goal.key+'@'+(scpPolygonMesh.signature||'');
- if(ud.scpPolyRouteKey!==routeKey||!ud.scpPolyPath?.length){
-  ud.scpPolyPath=scpPolygonPath(current,goal);
-  ud.scpPolyPathIndex=1;ud.scpPolyRouteKey=routeKey;ud.scpPolyPathActive=null;
-  ud.scpBoundsDetour=null;ud.scpBoundsVisited=[];
+ updateSCPTrailLine(obj,trailPoints);
+ const guide=scpTrailGizmo?.steeringTarget;if(!guide)return false;
+ const sx=guide.x-obj.position.x,sz=guide.z-obj.position.z,sd=Math.hypot(sx,sz);
+ if(sd<.01){ud.velocity?.multiplyScalar(.5);return false}
+ const dirX=sx/sd,dirZ=sz/sd;
+ // Smooth acceleration and physical turning follow the continuous line tangent.
+ const velocity=ud.velocity||(ud.velocity=new T.Vector3()),desiredSpeed=Math.min(speed,Math.sqrt(2*9.5*Math.max(.02,sd-.08)));
+ const desiredX=dirX*desiredSpeed,desiredZ=dirZ*desiredSpeed,acc=9.5*Math.max(0,Math.min(dt,.05));
+ let ax=desiredX-velocity.x,az=desiredZ-velocity.z,change=Math.hypot(ax,az);
+ if(change>acc&&change>0){ax*=acc/change;az*=acc/change}
+ velocity.x+=ax;velocity.z+=az;
+ const nx=obj.position.x+velocity.x*dt,nz=obj.position.z+velocity.z*dt;
+ if(scpBridgeClear(obj.position.x,obj.position.z,nx,nz,.48)&&!hit(nx,nz,.48)){
+  obj.position.x=nx;obj.position.z=nz;turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);return Math.hypot(velocity.x,velocity.z)>.04;
  }
- if(!ud.scpPolyPath||ud.scpPolyPath.length<2){ud.velocity?.multiplyScalar(.2);return false}
- const moved=moveSCPThroughPolygonPath(obj,ud.scpPolyPath,speed,dt,ud);
- if(!moved&&ud.scpPolyPathIndex>=ud.scpPolyPath.length){
-  ud.scpPolyPath=null;ud.scpPolyRouteKey='';ud.scpPolyPathIndex=0;
- }
- return moved;
+ // If a new obstacle enters the line, invalidate the route so the next frame
+ // recomputes a trail around the newly blocked bounds.
+ ud.scpPolyRouteKey='';ud.scpPolyPath=null;velocity.multiplyScalar(.35);
+ return false;
 }
 
 function respawnPlayer(now){
