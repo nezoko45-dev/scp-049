@@ -1857,7 +1857,7 @@ function frame(now){
    let dx=bad.position.x-a.position.x,dz=bad.position.z-a.position.z,d=Math.hypot(dx,dz);
    a.rotation.y=Math.atan2(dx,dz);
    // Survivors roam continuously; grid A* is advisory, never a movement prerequisite.
-   if(now-(a.userData.roamAt||0)>3000){a.userData.roamAt=now;a.userData.roamX=a.position.x+(Math.random()-.5)*12;a.userData.roamZ=a.position.z+(Math.random()-.5)*12}let ax=a.userData.roamX-a.position.x,az=a.userData.roamZ-a.position.z,ad=Math.hypot(ax,az);if(ad>.5){liveGridAvoidStep(a,a.userData.roamX,a.userData.roamZ,a.userData.speed)};
+   if(now-(a.userData.roamAt||0)>3000){a.userData.roamAt=now;a.userData.roamX=a.position.x+(Math.random()-.5)*12;a.userData.roamZ=a.position.z+(Math.random()-.5)*12}let ax=a.userData.roamX-a.position.x,az=a.userData.roamZ-a.position.z,ad=Math.hypot(ax,az);if(ad>.5){moveSCPPolygonAI(a,{position:{x:a.userData.roamX,y:a.position.y,z:a.userData.roamZ}},a.userData.speed||1.5,dt)};
    if(now-lastVolley>900&&d<2.3&&bossHP>0&&!a.userData.dead)bossDamage(8);
   });
   if(now-lastVolley>900)lastVolley=now;
