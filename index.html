@@ -1670,13 +1670,16 @@ function scpVictimVisible(obj,target){
 }
 // SCP-049 continuous trail gizmo. The rendered line geometry is the steering source;
 // no waypoint marker or particle-by-particle steering is used.
-let scpTrailGizmo=null;
+// Each hunter owns an independent trail line and steering point. Zombies
+// use the same continuous curved-line navigation without overwriting SCP's gizmo.
 function updateSCPTrailLine(obj,points){
- if(!scpTrailGizmo){
+ const ud=obj.userData||(obj.userData={});
+ let trailGizmo=ud.scpTrailGizmo;
+ if(!trailGizmo){
   const geometry=new T.BufferGeometry();
-  const material=new T.LineBasicMaterial({color:0xffd34d,transparent:true,opacity:.96,depthTest:false});
+  const material=new T.LineBasicMaterial({color:obj===bad?0xffd34d:0x55e6ff,transparent:true,opacity:.96,depthTest:false});
   const line=new T.Line(geometry,material);line.renderOrder=30;scene.add(line);
-  scpTrailGizmo={line,steeringTarget:new T.Vector3()};
+  trailGizmo=ud.scpTrailGizmo={line,steeringTarget:new T.Vector3()};
  }
  const y=.22,raw=[{x:obj.position.x,z:obj.position.z},...points],path=[new T.Vector3(raw[0].x,y,raw[0].z)];
  // Round corners into a smooth continuous curve, but keep a curve only if
@@ -1715,11 +1718,12 @@ function updateSCPTrailLine(obj,points){
   if(len>=look){x=sx+dx/len*look;z=sz+dz/len*look;look=0;break}
   look-=len;x=bx;z=bz;
  }
- scpTrailGizmo.steeringTarget.set(x,0,z);
+ trailGizmo.steeringTarget.set(x,0,z);
+ return trailGizmo;
 }
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
- if(!target||speed<=0){ud.velocity?.multiplyScalar(Math.exp(-8*dt));if(scpTrailGizmo)scpTrailGizmo.line.visible=false;return false}
+ if(!target||speed<=0){ud.velocity?.multiplyScalar(Math.exp(-8*dt));if(ud.scpTrailGizmo)ud.scpTrailGizmo.line.visible=false;return false}
  const now=performance.now();
  if(!scpPolygonMesh.nodes.length||now-(ud.scpPolyBuildAt||0)>650){
   buildSCPPolygonNavmesh(obj.position.x,obj.position.z,target.position.x,target.position.z);ud.scpPolyBuildAt=now;
@@ -1741,8 +1745,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   for(let i=1;i<route.length;i++)if(route[i].via)trailPoints.push({x:route[i].via.x,z:route[i].via.z});
   trailPoints.push({x:target.position.x,z:target.position.z});
  }
- updateSCPTrailLine(obj,trailPoints);
- const guide=scpTrailGizmo?.steeringTarget;if(!guide)return false;
+ const trailGizmo=updateSCPTrailLine(obj,trailPoints);
+ const guide=trailGizmo?.steeringTarget;if(!guide)return false;
  const sx=guide.x-obj.position.x,sz=guide.z-obj.position.z,sd=Math.hypot(sx,sz);
  if(sd<.01){ud.velocity?.multiplyScalar(.5);return false}
  const dirX=sx/sd,dirZ=sz/sd;
