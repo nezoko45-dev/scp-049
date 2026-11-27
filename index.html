@@ -37,7 +37,7 @@ function scpClippedNavBuild(){
   for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
  }
  const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- scpClippedNavMesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x35d69a,side:T.DoubleSide,transparent:true,opacity:.22,depthWrite:false}));scpClippedNavMesh.name='Polygon-clipped navigation surface';scpClippedNavMesh.userData.navigationSurface=true;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
+ scpClippedNavMesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x35d69a,side:T.DoubleSide,transparent:true,opacity:.48,depthWrite:false,depthTest:false,polygonOffset:true,polygonOffsetFactor:-2}));scpClippedNavMesh.name='Polygon-clipped navigation surface';scpClippedNavMesh.userData.navigationSurface=true;scpClippedNavMesh.renderOrder=20;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
  scpClippedNavSignature=String(clips.length)+':'+positions.length;return scpClippedNavRegions;
 }
 function scpClippedNavInside(x,z){
@@ -330,16 +330,7 @@ const scpRayMatClear=new T.LineBasicMaterial({color:0x00ffff,depthTest:false}),s
 const scpGroundRayViz=new T.Group();scene.add(scpGroundRayViz);scpGroundRayViz.visible=false;
 const scpGroundRayClearMat=new T.LineBasicMaterial({color:0x28eaff,depthTest:false,transparent:true,opacity:.68}),scpGroundRayBlockedMat=new T.LineBasicMaterial({color:0xff3030,depthTest:false,transparent:true,opacity:.95});
 let scpGlobalRayRevision=-1,scpGlobalRayWidth=0,scpGlobalRayHeight=0;
-function drawSCPGroundRayGizmos(){
- if(!scpRayGizmos||!navReady||!navData?.grid){scpGroundRayViz.visible=false;return}
- const rays=getGlobalObjectBoundRays(),clear=[],blocked=[];
- for(const ray of rays){const out=ray.clear?clear:blocked;out.push(ray.x,1.12,ray.z,ray.ex,1.12,ray.ez)}
- for(const child of [...scpGroundRayViz.children]){scpGroundRayViz.remove(child);child.geometry?.dispose()}
- if(clear.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(clear,3));scpGroundRayViz.add(new T.LineSegments(g,scpGroundRayClearMat))}
- if(blocked.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(blocked,3));scpGroundRayViz.add(new T.LineSegments(g,scpGroundRayBlockedMat))}
- scpGlobalRayRevision=navData.revision;scpGlobalRayWidth=navData.width;scpGlobalRayHeight=navData.height;
- scpGroundRayViz.visible=true;rayHUD.textContent='360° OBJECT-BOUND RAYS · CYAN = WALKABLE OUTWARD SAMPLE · RED = BLOCKED (G)';rayHUD.style.display='block';
-}
+function drawSCPGroundRayGizmos(){scpGroundRayViz.visible=false;return;}
 const zombieRayViz=new T.Group();scene.add(zombieRayViz);zombieRayViz.visible=false;
 const zombieRayMatClear=new T.LineBasicMaterial({color:0xffb000,depthTest:false}),zombieRayMatHit=new T.LineBasicMaterial({color:0xff3355,depthTest:false});
 const rayHUD=document.createElement('div');rayHUD.style.cssText='position:fixed;top:58px;left:18px;z-index:99999;color:#00ffff;background:#00151ddd;border:2px solid #00ffff;padding:8px 12px;font:bold 14px monospace;display:block;pointer-events:none';document.body.appendChild(rayHUD);rayHUD.style.display='none';
