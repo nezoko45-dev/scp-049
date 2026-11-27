@@ -1697,9 +1697,9 @@ function updateSCPTrailLine(obj,points){
  const last=raw[raw.length-1];if(raw.length>1)path.push(new T.Vector3(last.x,y,last.z));
  if(path.length<2)path.push(path[0].clone());
  const geometry=new T.BufferGeometry().setFromPoints(path);
- scpTrailGizmo.line.geometry.dispose();scpTrailGizmo.line.geometry=geometry;
+ trailGizmo.line.geometry.dispose();trailGizmo.line.geometry=geometry;
  // A previous no-target frame may have hidden the line; every valid route redraw re-enables it.
- scpTrailGizmo.line.visible=true;
+ trailGizmo.line.visible=true;
  // Project SCP onto the actual rendered line, then look ahead along its vertices.
  const vertices=geometry.attributes.position,count=vertices.count;
  let best=Infinity,bestIndex=0,bestT=0;
