@@ -28,20 +28,37 @@ function scpClippedNavBuild(){
  // Only real obstacle meshes are subtracted. Streamed chunk floor meshes are
  // navigation bounds, not obstacles (subtracting them inverted the navmesh).
  for(const source of navMeshes){if(source.userData?.navigationFloor)continue;const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh||m.userData?.navigationFloor)continue;const p=scpClippedNavFootprint(m);if(p)clips.push(p)}}
- // Build the walkable base from the exact set of generated 40m facility chunks.
+ // Derive the walkable base from the actual top-facing triangles of the
+ // generated floor meshes, not from assumed 40m axis-aligned chunk squares.
+ const floorMeshes=navMeshes.filter(m=>m?.userData?.navigationFloor&&m.geometry);
  const floorPolys=[];
- for(const key of (window.scpFacilityChunks||[])){
-  const [cx,cz]=key.split(',').map(Number);if(!Number.isFinite(cx)||!Number.isFinite(cz))continue;
-  floorPolys.push([[[cx,cz],[cx+40,cz],[cx+40,cz+40],[cx,cz+40],[cx,cz]]]);
+ for(const floor of floorMeshes){
+  floor.updateMatrixWorld(true);const g=floor.geometry,pos=g.attributes.position;if(!pos)continue;
+  const idx=g.index,triCount=idx?idx.count/3:pos.count/3;
+  for(let ti=0;ti<triCount;ti++){
+   const ia=idx?idx.getX(ti*3):ti*3,ib=idx?idx.getX(ti*3+1):ti*3+1,ic=idx?idx.getX(ti*3+2):ti*3+2;
+   const a=new T.Vector3().fromBufferAttribute(pos,ia).applyMatrix4(floor.matrixWorld);
+   const b=new T.Vector3().fromBufferAttribute(pos,ib).applyMatrix4(floor.matrixWorld);
+   const c=new T.Vector3().fromBufferAttribute(pos,ic).applyMatrix4(floor.matrixWorld);
+   const normal=new T.Vector3().subVectors(b,a).cross(new T.Vector3().subVectors(c,a)).normalize();
+   if(normal.y<.5)continue;
+   const area=Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));if(area<1e-7)continue;
+   floorPolys.push([[[a.x,a.z],[b.x,b.z],[c.x,c.z],[a.x,a.z]]]);
+  }
  }
  let regions=floorPolys.length?polygonClipping.union(...floorPolys):[];
  if(clips.length&&regions.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
  scpClippedNavRegions=regions;
  if(scpClippedNavMesh){scene.remove(scpClippedNavMesh);scpClippedNavMesh.geometry.dispose()}
  const positions=[],indices=[];let base=0;
+ const floorRay=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,2000);
  for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new T.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
   const flat=[...rings[0],...rings.slice(1).flat()];const tris=T.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const p of flat)positions.push(p.x,.035,p.y);
+  for(const p of flat){
+   let y=.035;
+   if(floorMeshes.length){floorRay.set(new T.Vector3(p.x,1000,p.y),new T.Vector3(0,-1,0));const hits=floorRay.intersectObjects(floorMeshes,false);if(hits.length)y=hits[0].point.y+.045}
+   positions.push(p.x,y,p.y);
+  }
   for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
  }
  const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
