@@ -1728,49 +1728,64 @@ function updateSCPTrailLine(obj,points){
 }
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
- if(!target||speed<=0){ud.velocity?.multiplyScalar(Math.exp(-8*dt));if(ud.scpTrailGizmo)ud.scpTrailGizmo.line.visible=false;return false}
+ const velocity=ud.velocity||(ud.velocity=new T.Vector3());
+ if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));return false}
+ // Every hunter runs one uninterrupted clockwise 30-unit scan. Hits are
+ // retained per hunter for twelve seconds and reused for local avoidance.
+ ud.objectScanAngle=((ud.objectScanAngle||0)-Math.PI*1.4*Math.max(0,dt))%(Math.PI*2);
+ if(ud.objectScanAngle<0)ud.objectScanAngle+=Math.PI*2;
+ ud.seenObjects||(ud.seenObjects=[]);
+ const rayOrigin=new T.Vector3(obj.position.x,1.15,obj.position.z);
+ const rayDirection=new T.Vector3(Math.sin(ud.objectScanAngle),0,Math.cos(ud.objectScanAngle));
+ const ray=new T.Raycaster(rayOrigin,rayDirection,.05,30);
+ const intersections=ray.intersectObjects(navMeshes,false);
+ if(intersections.length){
+  const object=intersections[0].object,old=ud.seenObjects.find(e=>e.object===object);
+  if(old)old.lastSeen=performance.now();else ud.seenObjects.push({object,lastSeen:performance.now()});
+ }
  const now=performance.now();
- if(!scpPolygonMesh.nodes.length||now-(ud.scpPolyBuildAt||0)>650){
-  buildSCPPolygonNavmesh(obj.position.x,obj.position.z,target.position.x,target.position.z);ud.scpPolyBuildAt=now;
- }
- const current=nearestSCPPolygon(obj.position.x,obj.position.z),goal=nearestSCPPolygon(target.position.x,target.position.z);
- if(!current||!goal){ud.velocity?.multiplyScalar(.25);return false}
- const dx=target.position.x-obj.position.x,dz=target.position.z-obj.position.z,d=Math.hypot(dx,dz);
- let trailPoints=[];
- if(current.key===goal.key||scpBridgeClear(obj.position.x,obj.position.z,target.position.x,target.position.z,.48)){
-  ud.scpPolyPath=null;ud.scpPolyPathActive=null;ud.scpPolyRouteKey='';ud.scpBoundsDetour=null;
-  trailPoints=[{x:target.position.x,z:target.position.z}];
- }else{
-  const routeKey=current.key+'>'+goal.key+'@'+(scpPolygonMesh.signature||'');
-  if(ud.scpPolyRouteKey!==routeKey||!ud.scpPolyPath?.length){
-   ud.scpPolyPath=scpPolygonPath(current,goal);ud.scpPolyRouteKey=routeKey;ud.scpBoundsDetour=null;ud.scpBoundsVisited=[];
+ ud.seenObjects=ud.seenObjects.filter(e=>e.object&&e.object.parent&&now-e.lastSeen<12000);
+ const dx=target.position.x-obj.position.x,dz=target.position.z-obj.position.z,distance=Math.hypot(dx,dz);
+ if(distance<.05){velocity.multiplyScalar(.5);return false}
+ const desired=Math.atan2(dx,dz);
+ // Choose a clear heading biased toward the target. Remembered meshes are
+ // tested using their world-space box bounds; current collision bounds remain
+ // the final safety check before movement.
+ let bestYaw=desired,bestScore=Infinity;
+ for(let i=-14;i<=14;i++){
+  const yaw=desired+i*(Math.PI/28),vx=Math.sin(yaw),vz=Math.cos(yaw);
+  let penalty=Math.abs(i)*.045,clear=true;
+  for(const entry of ud.seenObjects){
+   const box=new T.Box3().setFromObject(entry.object);
+   const c=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3());
+   const ox=c.x-obj.position.x,oz=c.z-obj.position.z,along=ox*vx+oz*vz;
+   if(along<-.5||along>Math.min(9,distance))continue;
+   const side=Math.abs(ox*vz-oz*vx),safe=Math.max(size.x,size.z)*.5+.85;
+   if(side<safe){clear=false;penalty+=(safe-side)*3+(9-along)*.07}
   }
-  const route=ud.scpPolyPath;
-  if(!route||route.length<2){ud.velocity?.multiplyScalar(.2);return false}
-  for(let i=1;i<route.length;i++)if(route[i].via)trailPoints.push({x:route[i].via.x,z:route[i].via.z});
-  trailPoints.push({x:target.position.x,z:target.position.z});
+  const step=Math.min(1.1,speed*Math.max(dt,.016)),nx=obj.position.x+vx*step,nz=obj.position.z+vz*step;
+  if(hit(nx,nz,.48)){clear=false;penalty+=100}
+  if(!clear)penalty+=20;
+  if(penalty<bestScore){bestScore=penalty;bestYaw=yaw}
  }
- const trailGizmo=updateSCPTrailLine(obj,trailPoints);
- const guide=trailGizmo?.steeringTarget;if(!guide)return false;
- const sx=guide.x-obj.position.x,sz=guide.z-obj.position.z,sd=Math.hypot(sx,sz);
- if(sd<.01){ud.velocity?.multiplyScalar(.5);return false}
- const dirX=sx/sd,dirZ=sz/sd;
- // Smooth acceleration and physical turning follow the continuous line tangent.
- const velocity=ud.velocity||(ud.velocity=new T.Vector3()),desiredSpeed=Math.min(speed,Math.sqrt(2*9.5*Math.max(.02,sd-.08)));
- const desiredX=dirX*desiredSpeed,desiredZ=dirZ*desiredSpeed,acc=9.5*Math.max(0,Math.min(dt,.05));
+ const dirX=Math.sin(bestYaw),dirZ=Math.cos(bestYaw);
+ const desiredX=dirX*speed,desiredZ=dirZ*speed,acc=9.5*Math.max(0,Math.min(dt,.05));
  let ax=desiredX-velocity.x,az=desiredZ-velocity.z,change=Math.hypot(ax,az);
  if(change>acc&&change>0){ax*=acc/change;az*=acc/change}
  velocity.x+=ax;velocity.z+=az;
  const nx=obj.position.x+velocity.x*dt,nz=obj.position.z+velocity.z*dt;
- if(scpBridgeClear(obj.position.x,obj.position.z,nx,nz,.48)&&!hit(nx,nz,.48)){
-  obj.position.x=nx;obj.position.z=nz;turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);return Math.hypot(velocity.x,velocity.z)>.04;
+ if(!hit(nx,nz,.48)){
+  obj.position.x=nx;obj.position.z=nz;turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
+  return Math.hypot(velocity.x,velocity.z)>.04;
  }
- // If a new obstacle enters the line, invalidate the route so the next frame
- // recomputes a trail around the newly blocked bounds.
- ud.scpPolyRouteKey='';ud.scpPolyPath=null;velocity.multiplyScalar(.35);
+ // If the chosen heading is still blocked, turn in place until a later scan
+ // or remembered obstacle gives a clear direction.
+ velocity.multiplyScalar(.25);
+ const turnYaw=Math.atan2(dirX,dirZ);
+ let turn=Math.atan2(Math.sin(turnYaw-obj.rotation.y),Math.cos(turnYaw-obj.rotation.y));
+ obj.rotation.y+=(Math.sign(turn)*Math.min(Math.abs(turn),Math.max(.015,dt*2.8)));
  return false;
 }
-
 function respawnPlayer(now){
  playerHP=playerMaxHP;
  const p=ctl.getObject();
