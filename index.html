@@ -1695,6 +1695,8 @@ function updateSCPTrailLine(obj,points){
  if(path.length<2)path.push(path[0].clone());
  const geometry=new T.BufferGeometry().setFromPoints(path);
  scpTrailGizmo.line.geometry.dispose();scpTrailGizmo.line.geometry=geometry;
+ // A previous no-target frame may have hidden the line; every valid route redraw re-enables it.
+ scpTrailGizmo.line.visible=true;
  // Project SCP onto the actual rendered line, then look ahead along its vertices.
  const vertices=geometry.attributes.position,count=vertices.count;
  let best=Infinity,bestIndex=0,bestT=0;
@@ -1735,7 +1737,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
    ud.scpPolyPath=scpPolygonPath(current,goal);ud.scpPolyRouteKey=routeKey;ud.scpBoundsDetour=null;ud.scpBoundsVisited=[];
   }
   const route=ud.scpPolyPath;
-  if(!route||route.length<2){ud.velocity?.multiplyScalar(.2);if(scpTrailGizmo)scpTrailGizmo.line.visible=false;return false}
+  if(!route||route.length<2){ud.velocity?.multiplyScalar(.2);return false}
   for(let i=1;i<route.length;i++)if(route[i].via)trailPoints.push({x:route[i].via.x,z:route[i].via.z});
   trailPoints.push({x:target.position.x,z:target.position.z});
  }
