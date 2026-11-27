@@ -1747,8 +1747,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const ray=new T.Raycaster(rayOrigin,rayDirection,.05,30);
  const intersections=ray.intersectObjects(navMeshes,false);
  if(intersections.length){
-  const object=intersections[0].object,old=ud.seenObjects.find(e=>e.object===object);
-  if(old)old.lastSeen=performance.now();else ud.seenObjects.push({object,lastSeen:performance.now()});
+  const object=intersections[0].object,old=ud.seenObjects.find(e=>e.object===object),bounds=new T.Box3().setFromObject(object),contour={minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z};
+  if(old){old.lastSeen=performance.now();old.contour=contour}else ud.seenObjects.push({object,lastSeen:performance.now(),contour});
  }
  const now=performance.now();
  ud.seenObjects=ud.seenObjects.filter(e=>e.object&&e.object.parent&&now-e.lastSeen<12000);
@@ -1763,12 +1763,12 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   const yaw=desired+i*(Math.PI/28),vx=Math.sin(yaw),vz=Math.cos(yaw);
   let penalty=Math.abs(i)*.045+failedDirectionPenalty(yaw),clear=true;
   for(const entry of ud.seenObjects){
-   const box=new T.Box3().setFromObject(entry.object);
-   const c=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3());
-   const ox=c.x-obj.position.x,oz=c.z-obj.position.z,along=ox*vx+oz*vz;
-   if(along<-.5||along>Math.min(9,distance))continue;
-   const side=Math.abs(ox*vz-oz*vx),safe=Math.max(size.x,size.z)*.5+.85;
-   if(side<safe){clear=false;penalty+=(safe-side)*3+(9-along)*.07}
+   const b=entry.contour,pad=.85,look=Math.min(9,distance),endX=obj.position.x+vx*look,endZ=obj.position.z+vz*look;let lo=0,hi=1,intersects=true;
+   for(const [origin,delta,min,max] of [[obj.position.x,endX-obj.position.x,b.minX-pad,b.maxX+pad],[obj.position.z,endZ-obj.position.z,b.minZ-pad,b.maxZ+pad]]){
+    if(Math.abs(delta)<1e-8){if(origin<min||origin>max){intersects=false;break}}
+    else{let a=(min-origin)/delta,q=(max-origin)/delta;if(a>q){const t=a;a=q;q=t}lo=Math.max(lo,a);hi=Math.min(hi,q);if(hi<lo){intersects=false;break}}
+   }
+   if(intersects){clear=false;penalty+=24+(1-hi)*8}
   }
   const step=Math.min(1.1,speed*Math.max(dt,.016)),nx=obj.position.x+vx*step,nz=obj.position.z+vz*step;
   if(hit(nx,nz,.48)){clear=false;penalty+=100}
