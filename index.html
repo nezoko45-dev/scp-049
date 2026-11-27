@@ -8,6 +8,9 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d});navMeshes.push(a)}}
+const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
+function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
+function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
 // The fixed starter map is removed; the entire facility is generated from streamed chunks.
 let bad=new T.Group();bad.position.set(0,0,-45);scene.add(bad);
 // SCP boss theme: the repository's existing track, audible only while SCP-049 faces the player.
@@ -1737,20 +1740,10 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const rememberFailedDirection=yaw=>{const old=ud.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=performance.now();else ud.failedDirections.push({yaw,at:performance.now()})};
  const failedDirectionPenalty=yaw=>{let p=0;for(const e of ud.failedDirections){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.62)p+=((.62-d)/.62)*7}return p};
  if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));return false}
- // Every hunter runs one uninterrupted clockwise 30-unit scan. Hits are
- // retained per hunter for twelve seconds and reused for local avoidance.
- ud.objectScanAngle=((ud.objectScanAngle||0)-Math.PI*1.4*Math.max(0,dt))%(Math.PI*2);
- if(ud.objectScanAngle<0)ud.objectScanAngle+=Math.PI*2;
+ // Shared global spatial map replaces the rotating 30-unit ray for SCP and zombies.
  ud.seenObjects||(ud.seenObjects=[]);
- const rayOrigin=new T.Vector3(obj.position.x,1.15,obj.position.z);
- const rayDirection=new T.Vector3(Math.sin(ud.objectScanAngle),0,Math.cos(ud.objectScanAngle));
- const ray=new T.Raycaster(rayOrigin,rayDirection,.05,30);
- const intersections=ray.intersectObjects(navMeshes,false);
- if(intersections.length){
-  const object=intersections[0].object,old=ud.seenObjects.find(e=>e.object===object),bounds=new T.Box3().setFromObject(object),contour={minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z};
-  if(old){old.lastSeen=performance.now();old.contour=contour}else ud.seenObjects.push({object,lastSeen:performance.now(),contour});
- }
- const now=performance.now();
+ const now=performance.now(),nearbyMapEntries=querySCPGlobalObstacleMap(obj.position.x,obj.position.z,30);
+ for(const entry of nearbyMapEntries){const object=entry.object,old=ud.seenObjects.find(e=>e.object===object);if(old){old.lastSeen=now;old.contour=entry.contour}else ud.seenObjects.push({object,lastSeen:now,contour:entry.contour})}
  ud.seenObjects=ud.seenObjects.filter(e=>e.object&&e.object.parent&&now-e.lastSeen<12000);
  const dx=target.position.x-obj.position.x,dz=target.position.z-obj.position.z,distance=Math.hypot(dx,dz);
  if(distance<.05){velocity.multiplyScalar(.5);return false}
