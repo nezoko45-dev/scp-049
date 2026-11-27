@@ -30,7 +30,7 @@ function scpClippedNavBuild(){
  for(const source of navMeshes){if(source.userData?.navigationFloor)continue;const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh||m.userData?.navigationFloor)continue;const p=scpClippedNavFootprint(m);if(p)clips.push(p)}}
  // Build the walkable base from the exact set of generated 40m facility chunks.
  const floorPolys=[];
- for(const key of (typeof facilityChunks!=='undefined'?facilityChunks:[])){
+ for(const key of (window.scpFacilityChunks||[])){
   const [cx,cz]=key.split(',').map(Number);if(!Number.isFinite(cx)||!Number.isFinite(cz))continue;
   floorPolys.push([[[cx,cz],[cx+40,cz],[cx+40,cz+40],[cx,cz+40],[cx,cz]]]);
  }
@@ -811,7 +811,7 @@ function scoreDirectionMove(obj,tx,tz,speed,dt,r=.42){
 }
 document.querySelector('#start').disabled=true;document.querySelector('#start').textContent='LOADING FACILITY JSON…';buildNavigation();
 // Infinite facility streaming: add 40m corridor chunks ahead and extend the A* grid.
-const facilityChunks=new Set();let streamedNorth=-95,streamedSouth=25,streamedWest=-39,streamedEast=39;
+const facilityChunks=new Set();window.scpFacilityChunks=facilityChunks;let streamedNorth=-95,streamedSouth=25,streamedWest=-39,streamedEast=39;
 function growNav(dir){
  if(dir==='N'){navData.grid.unshift(...Array.from({length:40},()=>Array(navData.width).fill(1)));navData.origin.z-=40;navData.height+=40}
  if(dir==='S'){navData.grid.push(...Array.from({length:40},()=>Array(navData.width).fill(1)));navData.height+=40}
@@ -874,6 +874,9 @@ function makeFacilityChunk(cx,cz){
  invalidateGlobalGridChunk(cx,cz);
  // Lamps and props.
  let lamp=new T.PointLight(0x8cb8d2,2.2,16);lamp.position.set(cx+20,3,cz+20);scene.add(lamp);/* Local grid backend disabled: JSON score map is authoritative. */
+ // Rebuild immediately after each streamed chunk so the visible mesh and AI
+ // never wait for an unrelated obstacle-count refresh.
+ scpClippedNavBuild();
 }
 let backendGridSyncAt=0,backendGridOnline=false;async function syncGridBackend(now){if(now-backendGridSyncAt<250)return;backendGridSyncAt=now;try{let r=await fetch('http://127.0.0.1:8766/map.json?refresh='+now,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);let g=await r.json();if(!g.grid||!g.width||!g.height)throw Error('Invalid grid');const changed=!navData||navData.width!==g.width||navData.height!==g.height||navData.origin?.x!==g.origin?.x||navData.origin?.z!==g.origin?.z;navData=g;navReady=true;backendGridOnline=true;if(changed){navPath=[];navPathAt=0;allies.forEach(a=>{a.userData.path=[];a.userData.pathIndex=0});zombies.forEach(z=>{z.userData.path=[];z.userData.pathIndex=0});}document.querySelector('#head').textContent='LAST SHIFT / GRID EXE ONLINE · AI USING LIVE GRID';}catch(e){backendGridOnline=false;document.querySelector('#head').textContent='LAST SHIFT / GRID EXE OFFLINE · AI USING FALLBACK';}}
 function streamFacility(now){
