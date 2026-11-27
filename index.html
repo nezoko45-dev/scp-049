@@ -1736,9 +1736,9 @@ function updateSCPTrailLine(obj,points){
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
- ud.failedDirections||(ud.failedDirections=[]);const nowFailed=performance.now();ud.failedDirections=ud.failedDirections.filter(e=>nowFailed-e.at<5000);
+ ud.failedDirections||(ud.failedDirections=[]);const nowFailed=performance.now();ud.failedDirections=ud.failedDirections.filter(e=>nowFailed-e.at<12000);
  const rememberFailedDirection=yaw=>{const old=ud.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=performance.now();else ud.failedDirections.push({yaw,at:performance.now()})};
- const failedDirectionPenalty=yaw=>{let p=0;for(const e of ud.failedDirections){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.62)p+=((.62-d)/.62)*7}return p};
+ const failedDirectionPenalty=yaw=>{let p=0;for(const e of ud.failedDirections){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.8)p+=((.8-d)/.8)*48}return p};
  if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));return false}
  // Shared global spatial map replaces the rotating 30-unit ray for SCP and zombies.
  ud.seenObjects||(ud.seenObjects=[]);
@@ -1748,24 +1748,31 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const dx=target.position.x-obj.position.x,dz=target.position.z-obj.position.z,distance=Math.hypot(dx,dz);
  if(distance<.05){velocity.multiplyScalar(.5);return false}
  const desired=Math.atan2(dx,dz);
- // Choose a clear heading biased toward the target. Remembered meshes are
- // tested using their world-space box bounds; current collision bounds remain
- // the final safety check before movement.
+ // Detect sustained lack of displacement. A wall collision teaches this agent
+ // to avoid the attempted bearing for 12 seconds, even if target direction stays fixed.
+ const movedSinceLast=Math.hypot(obj.position.x-(ud.lastAvoidX??obj.position.x),obj.position.z-(ud.lastAvoidZ??obj.position.z));
+ if(movedSinceLast>.035){ud.lastAvoidX=obj.position.x;ud.lastAvoidZ=obj.position.z;ud.stuckFor=0}
+ else{ud.stuckFor=(ud.stuckFor||0)+dt;if(ud.stuckFor>.55){rememberFailedDirection(desired);rememberFailedDirection(Math.atan2(velocity.x,velocity.z));ud.stuckFor=0;velocity.multiplyScalar(.08)}}
+ // Score a full 360-degree set of headings. Check the entire look-ahead corridor
+ // against both remembered map contours and live collision bounds, not just one step.
  let bestYaw=desired,bestScore=Infinity;
- for(let i=-14;i<=14;i++){
+ for(let i=-28;i<28;i++){
   const yaw=desired+i*(Math.PI/28),vx=Math.sin(yaw),vz=Math.cos(yaw);
-  let penalty=Math.abs(i)*.045+failedDirectionPenalty(yaw),clear=true;
+  let penalty=failedDirectionPenalty(yaw),clear=true;
+  const look=Math.min(9,Math.max(2,distance)),endX=obj.position.x+vx*look,endZ=obj.position.z+vz*look;
   for(const entry of ud.seenObjects){
-   const b=entry.contour,pad=.85,look=Math.min(9,distance),endX=obj.position.x+vx*look,endZ=obj.position.z+vz*look;let lo=0,hi=1,intersects=true;
+   const b=entry.contour,pad=.85;let lo=0,hi=1,intersects=true;
    for(const [origin,delta,min,max] of [[obj.position.x,endX-obj.position.x,b.minX-pad,b.maxX+pad],[obj.position.z,endZ-obj.position.z,b.minZ-pad,b.maxZ+pad]]){
     if(Math.abs(delta)<1e-8){if(origin<min||origin>max){intersects=false;break}}
     else{let a=(min-origin)/delta,q=(max-origin)/delta;if(a>q){const t=a;a=q;q=t}lo=Math.max(lo,a);hi=Math.min(hi,q);if(hi<lo){intersects=false;break}}
    }
-   if(intersects){clear=false;penalty+=24+(1-hi)*8}
+   if(intersects){clear=false;penalty+=34+(1-hi)*12}
   }
-  const step=Math.min(1.1,speed*Math.max(dt,.016)),nx=obj.position.x+vx*step,nz=obj.position.z+vz*step;
-  if(hit(nx,nz,.48)){clear=false;penalty+=100}
-  if(!clear)penalty+=20;
+  // Live swept collision samples catch walls omitted by stale or coarse map bounds.
+  for(let d=.35;d<=look;d+=.35){if(hit(obj.position.x+vx*d,obj.position.z+vz*d,.48)){clear=false;penalty+=120+(look-d)*3;break}}
+  const headingToTarget=(vx*dx+vz*dz)/(distance||1);
+  penalty+= (1-headingToTarget)*2.2;
+  if(!clear)penalty+=30;
   if(penalty<bestScore){bestScore=penalty;bestYaw=yaw}
  }
  const dirX=Math.sin(bestYaw),dirZ=Math.cos(bestYaw);
