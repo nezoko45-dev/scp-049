@@ -1774,63 +1774,53 @@ function updateSCPTrailLine(obj,points){
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
- ud.failedDirections||(ud.failedDirections=[]);const nowFailed=performance.now();ud.failedDirections=ud.failedDirections.filter(e=>nowFailed-e.at<12000);
- const rememberFailedDirection=yaw=>{const old=ud.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=performance.now();else ud.failedDirections.push({yaw,at:performance.now()})};
- const failedDirectionPenalty=yaw=>{let p=0;for(const e of ud.failedDirections){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.8)p+=((.8-d)/.8)*48}return p};
  if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));return false}
- // Shared global spatial map replaces the rotating 30-unit ray for SCP and zombies.
- ud.seenObjects||(ud.seenObjects=[]);
- const now=performance.now(),nearbyMapEntries=querySCPGlobalObstacleMap(obj.position.x,obj.position.z,30);
- for(const entry of nearbyMapEntries){const object=entry.object,old=ud.seenObjects.find(e=>e.object===object);if(old){old.lastSeen=now;old.contour=entry.contour}else ud.seenObjects.push({object,lastSeen:now,contour:entry.contour})}
- ud.seenObjects=ud.seenObjects.filter(e=>e.object&&e.object.parent&&now-e.lastSeen<12000);
- const dx=target.position.x-obj.position.x,dz=target.position.z-obj.position.z,distance=Math.hypot(dx,dz);
- if(distance<.05){velocity.multiplyScalar(.5);return false}
+ // The clipped blue navigation surface is the movement authority.
+ // No obstacle raycasts or hit() probes are used to choose a heading.
+ const px=obj.position.x,pz=obj.position.z;
+ const dx=target.position.x-px,dz=target.position.z-pz;
+ const distance=Math.hypot(dx,dz);
+ if(distance<.05){velocity.multiplyScalar(Math.exp(-5*dt));return false}
  const desired=Math.atan2(dx,dz);
- // Detect sustained lack of displacement. A wall collision teaches this agent
- // to avoid the attempted bearing for 12 seconds, even if target direction stays fixed.
- const movedSinceLast=Math.hypot(obj.position.x-(ud.lastAvoidX??obj.position.x),obj.position.z-(ud.lastAvoidZ??obj.position.z));
- if(movedSinceLast>.035){ud.lastAvoidX=obj.position.x;ud.lastAvoidZ=obj.position.z;ud.stuckFor=0}
- else{ud.stuckFor=(ud.stuckFor||0)+dt;if(ud.stuckFor>.55){rememberFailedDirection(desired);rememberFailedDirection(Math.atan2(velocity.x,velocity.z));ud.stuckFor=0;velocity.multiplyScalar(.08)}}
- // Score a full 360-degree set of headings. Check the entire look-ahead corridor
- // against both remembered map contours and live collision bounds, not just one step.
- let bestYaw=desired,bestScore=Infinity;
- for(let i=-15;i<15;i++){
-  const yaw=desired+i*(Math.PI/15),vx=Math.sin(yaw),vz=Math.cos(yaw);
-  let penalty=failedDirectionPenalty(yaw),clear=true;
-  const look=Math.min(9,Math.max(2,distance)),endX=obj.position.x+vx*look,endZ=obj.position.z+vz*look;
-  for(const entry of ud.seenObjects){
-   const b=entry.contour,pad=.85;let lo=0,hi=1,intersects=true;
-   for(const [origin,delta,min,max] of [[obj.position.x,endX-obj.position.x,b.minX-pad,b.maxX+pad],[obj.position.z,endZ-obj.position.z,b.minZ-pad,b.maxZ+pad]]){
-    if(Math.abs(delta)<1e-8){if(origin<min||origin>max){intersects=false;break}}
-    else{let a=(min-origin)/delta,q=(max-origin)/delta;if(a>q){const t=a;a=q;q=t}lo=Math.max(lo,a);hi=Math.min(hi,q);if(hi<lo){intersects=false;break}}
+ const previous=Math.atan2(velocity.x,velocity.z);
+ const hasMomentum=velocity.lengthSq()>.04;
+ let best=null,bestScore=-Infinity;
+ const radii=[Math.min(8,Math.max(2,distance)),5,3,1.6,.85];
+ for(const look of radii){
+  best=null;bestScore=-Infinity;
+  for(let i=-36;i<=36;i++){
+   const yaw=desired+i*(Math.PI/36),vx=Math.sin(yaw),vz=Math.cos(yaw);
+   const ex=px+vx*look,ez=pz+vz*look;
+   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.22))continue;
+   // Keep the full swept body on the walkable region, not just its center.
+   let clear=true;
+   const samples=Math.max(2,Math.ceil(look/.28));
+   for(let q=1;q<=samples;q++){
+    const t=q/samples;
+    if(scpGroundScore(px+(ex-px)*t,pz+(ez-pz)*t,.46)!==1){clear=false;break}
    }
-   if(intersects){clear=false;penalty+=34+(1-hi)*12}
+   if(!clear)continue;
+   const toward=(vx*dx+vz*dz)/(distance||1);
+   const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
+   const score=toward*4.2+momentum*1.15-Math.abs(i)*.002;
+   if(score>bestScore){bestScore=score;best={vx,vz,yaw,look}}
   }
-  // Live swept collision samples catch walls omitted by stale or coarse map bounds.
-  for(const d of [.8,2.4,4.8,7.8]){if(d<=look&&hit(obj.position.x+vx*d,obj.position.z+vz*d,.48)){clear=false;penalty+=120+(look-d)*3;break}}
-  const headingToTarget=(vx*dx+vz*dz)/(distance||1);
-  penalty+= (1-headingToTarget)*2.2;
-  if(!clear)penalty+=30;
-  if(penalty<bestScore){bestScore=penalty;bestYaw=yaw}
+  if(best)break;
  }
- const dirX=Math.sin(bestYaw),dirZ=Math.cos(bestYaw);
- const desiredX=dirX*speed,desiredZ=dirZ*speed,acc=9.5*Math.max(0,Math.min(dt,.05));
- let ax=desiredX-velocity.x,az=desiredZ-velocity.z,change=Math.hypot(ax,az);
- if(change>acc&&change>0){ax*=acc/change;az*=acc/change}
+ if(!best){velocity.multiplyScalar(Math.exp(-7*dt));ud.meshBlockedAt=performance.now();return false}
+ const acceleration=8.5,desiredX=best.vx*speed,desiredZ=best.vz*speed;
+ let ax=desiredX-velocity.x,az=desiredZ-velocity.z,change=Math.hypot(ax,az),maxChange=acceleration*Math.min(dt,.05);
+ if(change>maxChange&&change>0){ax*=maxChange/change;az*=maxChange/change}
  velocity.x+=ax;velocity.z+=az;
- const nx=obj.position.x+velocity.x*dt,nz=obj.position.z+velocity.z*dt;
- if(!hit(nx,nz,.48)){
-  obj.position.x=nx;obj.position.z=nz;turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
+ const step=Math.min(1,speed>0?1:0),nx=px+velocity.x*dt*step,nz=pz+velocity.z*dt*step;
+ if(scpClippedNavSegmentClear(px,pz,nx,nz,.18)&&scpGroundScore(nx,nz,.46)===1){
+  obj.position.x=nx;obj.position.z=nz;
+  turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
+  ud.meshBlockedAt=0;ud.navigationMode='clipped-mesh';
   return Math.hypot(velocity.x,velocity.z)>.04;
  }
- // Remember the failed heading so this hunter does not keep retrying it.
- rememberFailedDirection(Math.atan2(velocity.x,velocity.z));
- // If the chosen heading is still blocked, turn in place until a later scan
- // or remembered obstacle gives a clear direction.
- velocity.multiplyScalar(.25);
- const turnYaw=Math.atan2(dirX,dirZ);
- let turn=Math.atan2(Math.sin(turnYaw-obj.rotation.y),Math.cos(turnYaw-obj.rotation.y));
- obj.rotation.y+=(Math.sign(turn)*Math.min(Math.abs(turn),Math.max(.015,dt*2.8)));
+ velocity.multiplyScalar(.18);
+ ud.meshBlockedAt=performance.now();
  return false;
 }
 function respawnPlayer(now){
