@@ -1756,8 +1756,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // Score a full 360-degree set of headings. Check the entire look-ahead corridor
  // against both remembered map contours and live collision bounds, not just one step.
  let bestYaw=desired,bestScore=Infinity;
- for(let i=-28;i<28;i++){
-  const yaw=desired+i*(Math.PI/28),vx=Math.sin(yaw),vz=Math.cos(yaw);
+ for(let i=-15;i<15;i++){
+  const yaw=desired+i*(Math.PI/15),vx=Math.sin(yaw),vz=Math.cos(yaw);
   let penalty=failedDirectionPenalty(yaw),clear=true;
   const look=Math.min(9,Math.max(2,distance)),endX=obj.position.x+vx*look,endZ=obj.position.z+vz*look;
   for(const entry of ud.seenObjects){
@@ -1769,7 +1769,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
    if(intersects){clear=false;penalty+=34+(1-hi)*12}
   }
   // Live swept collision samples catch walls omitted by stale or coarse map bounds.
-  for(let d=.35;d<=look;d+=.35){if(hit(obj.position.x+vx*d,obj.position.z+vz*d,.48)){clear=false;penalty+=120+(look-d)*3;break}}
+  for(const d of [.8,2.4,4.8,7.8]){if(d<=look&&hit(obj.position.x+vx*d,obj.position.z+vz*d,.48)){clear=false;penalty+=120+(look-d)*3;break}}
   const headingToTarget=(vx*dx+vz*dz)/(distance||1);
   penalty+= (1-headingToTarget)*2.2;
   if(!clear)penalty+=30;
