@@ -1005,6 +1005,9 @@ function liveGridAvoidStep(obj,tx,tz,speed){
   ud.gridRoute=gridRoute(c,target);ud.gridRouteKey=stamp;ud.gridRouteAt=performance.now();ud.gridRouteIndex=1;
  }
  const path=ud.gridRoute;let index=ud.gridRouteIndex??1;
+ ud.failedDirections||(ud.failedDirections=[]);const failedNow=performance.now();ud.failedDirections=ud.failedDirections.filter(e=>failedNow-e.at<5000);
+ const failedPenalty=yaw=>{let p=0;for(const e of ud.failedDirections){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.62)p+=((.62-d)/.62)*4}return p};
+ const rememberGridFailure=yaw=>{const old=ud.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=performance.now();else ud.failedDirections.push({yaw,at:performance.now()})};
  while(index<path.length){
   const q=center(path[index].x,path[index].z);
   if(Math.hypot(q.x-obj.position.x,q.z-obj.position.z)>.20)break;
@@ -1017,10 +1020,11 @@ function liveGridAvoidStep(obj,tx,tz,speed){
  if(d<.01)return false;
  const step=Math.min(speed*frameDelta,d),nx=x+dx/d*step,nz=z+dz/d*step;
  if(!rayOpen(x,z,{x:nx,z:nz})){
+  rememberGridFailure(Math.atan2(dx,dz));
   // Keep the JSON route and try the next reachable cell-center waypoint;
   // never invent a detour particle or steer toward the target through a wall.
   let skip=-1;
-  for(let j=index+1;j<path.length;j++){const q=center(path[j].x,path[j].z);if(rayOpen(x,z,q)){skip=j;break}}
+  for(let j=index+1;j<path.length;j++){const q=center(path[j].x,path[j].z);if(rayOpen(x,z,q)&&failedPenalty(Math.atan2(q.x-x,q.z-z))<1){skip=j;break}}
   if(skip<0){ud.gridRouteKey='';ud.gridRoute=[];return false}
   ud.gridRouteIndex=skip;
   const q=center(path[skip].x,path[skip].z),qx=q.x-x,qz=q.z-z,qd=Math.hypot(qx,qz),n=Math.min(speed*frameDelta,qd);
@@ -1729,6 +1733,9 @@ function updateSCPTrailLine(obj,points){
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
+ ud.failedDirections||(ud.failedDirections=[]);const nowFailed=performance.now();ud.failedDirections=ud.failedDirections.filter(e=>nowFailed-e.at<5000);
+ const rememberFailedDirection=yaw=>{const old=ud.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=performance.now();else ud.failedDirections.push({yaw,at:performance.now()})};
+ const failedDirectionPenalty=yaw=>{let p=0;for(const e of ud.failedDirections){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.62)p+=((.62-d)/.62)*7}return p};
  if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));return false}
  // Every hunter runs one uninterrupted clockwise 30-unit scan. Hits are
  // retained per hunter for twelve seconds and reused for local avoidance.
@@ -1754,7 +1761,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  let bestYaw=desired,bestScore=Infinity;
  for(let i=-14;i<=14;i++){
   const yaw=desired+i*(Math.PI/28),vx=Math.sin(yaw),vz=Math.cos(yaw);
-  let penalty=Math.abs(i)*.045,clear=true;
+  let penalty=Math.abs(i)*.045+failedDirectionPenalty(yaw),clear=true;
   for(const entry of ud.seenObjects){
    const box=new T.Box3().setFromObject(entry.object);
    const c=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3());
@@ -1778,6 +1785,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   obj.position.x=nx;obj.position.z=nz;turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
   return Math.hypot(velocity.x,velocity.z)>.04;
  }
+ // Remember the failed heading so this hunter does not keep retrying it.
+ rememberFailedDirection(Math.atan2(velocity.x,velocity.z));
  // If the chosen heading is still blocked, turn in place until a later scan
  // or remembered obstacle gives a clear direction.
  velocity.multiplyScalar(.25);
