@@ -1967,14 +1967,16 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(movedSinceCheck>.12){
   ud.stuckCheckPosition.set(p.x,p.z);
   ud.stuckCheckAt=now;
+  // Movement has resumed, so allow a fresh obstacle bypass lock.
+  ud.stuckPausedBypass=false;
  }else if(!ud.stuckCheckAt){
   ud.stuckCheckAt=now;
- }else if(now-ud.stuckCheckAt>=1000){
+ }else if(now-ud.stuckCheckAt>=1000&&!ud.stuckPausedBypass){
+  // Latch the cancellation: LOS must not immediately recreate the timer
+  // while SCP remains stationary. Resume bypass logic only after real movement.
   ud.bypassVectorUntil=0;
   ud.bypassVector=null;
-  ud.losWasBlocked=false;
-  ud.stuckCheckPosition.set(p.x,p.z);
-  ud.stuckCheckAt=now;
+  ud.stuckPausedBypass=true;
  }
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(ud.motionHeading)?ud.motionHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
@@ -2035,11 +2037,11 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  }
  const losBlocked=!!losBlocker;
  const newLOSBlock=losBlocked&&!ud.losWasBlocked;
- if(losBlocked){
+ if(losBlocked&&!ud.stuckPausedBypass){
   // Keep the selected bypass heading locked for eight seconds while target
-  // line-of-sight remains obstructed; refresh the window as blockage persists.
+  // line-of-sight remains obstructed; refresh only while SCP is making progress.
   ud.bypassVectorUntil=now+8000;
- }else{
+ }else if(!losBlocked){
   // Clear LOS immediately cancels the timer and releases the locked ray.
   ud.bypassVectorUntil=0;
   ud.bypassVector=null;
@@ -2131,7 +2133,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // When an object bound enters SCP's 90-degree FOV and target LOS is
  // blocked, commit to the clearest direction inside that FOV. Hold it until
  // target LOS clears (or the eight-second lock window expires).
- if((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked){
+ if(!ud.stuckPausedBypass&&((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked)){
   // Lock the best candidate only after checking its near-term swept corridor.
   // Never capture raw repulsion if it points into the obstacle itself.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
