@@ -13,28 +13,33 @@ let scpClippedNavGizmosVisible=false;
 function toggleSCPClippedNavGizmos(){scpClippedNavGizmosVisible=!scpClippedNavGizmosVisible;if(scpClippedNavMesh)scpClippedNavMesh.visible=scpClippedNavGizmosVisible;}
 let scpProbeGizmosVisible=false;
 function toggleSCPProbeGizmos(){scpProbeGizmosVisible=!scpProbeGizmosVisible;scene.traverse(o=>{if(o.userData?.isSCPProbeGizmo)o.visible=scpProbeGizmosVisible;});}
-function updateSCPProbeGizmo(obj,samples){
+function updateSCPProbeGizmo(obj){
  const ud=obj.userData||(obj.userData={});
  let line=ud.scpProbeGizmo;
  if(!line){
-  const positions=new Float32Array(10*2*3),colors=new Float32Array(10*2*3);
+  const count=32,positions=new Float32Array(count*2*3),colors=new Float32Array(count*2*3);
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
   geometry.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
   line=new T.LineSegments(geometry,new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.9,depthTest:true,depthWrite:false}));
-  line.name='SCP navmesh probe gizmos';line.userData.isSCPProbeGizmo=true;line.frustumCulled=false;line.renderOrder=5;line.visible=scpProbeGizmosVisible;
+  line.name='SCP radial navmesh probe gizmos';line.userData.isSCPProbeGizmo=true;line.frustumCulled=false;line.renderOrder=5;line.visible=scpProbeGizmosVisible;
   ud.scpProbeGizmo=line;scene.add(line);
  }
+ // Cast evenly spaced downward probes in every direction around this character.
+ // Green = walkable navmesh beneath the sample; red = outside the clipped surface.
+ const count=32,radius=2.2,baseY=obj.position.y+4.5;
  const p=line.geometry.attributes.position.array,c=line.geometry.attributes.color.array;
- let n=0;
- for(const sample of samples){
-  if(n>=10)break;
-  const k=n++*6,x=sample.x,z=sample.z,y=sample.y;
-  p[k]=x;p[k+1]=y;p[k+2]=z;p[k+3]=x;p[k+4]=y-12;p[k+5]=z;
-  const color=sample.hit?[.12,1,.38]:[1,.16,.12];
-  c[k]=color[0];c[k+1]=color[1];c[k+2]=color[2];c[k+3]=color[0];c[k+4]=color[1];c[k+5]=color[2];
+ for(let i=0;i<count;i++){
+  const a=i/count*Math.PI*2,x=obj.position.x+Math.sin(a)*radius,z=obj.position.z+Math.cos(a)*radius;
+  scpNavProbeOrigin.set(x,baseY,z);scpNavProbeRay.set(scpNavProbeOrigin,scpNavProbeDown);
+  scpNavProbeRay.near=0;scpNavProbeRay.far=12;
+  const hit=!!(scpClippedNavMesh&&scpNavProbeRay.intersectObject(scpClippedNavMesh,false).length);
+  const k=i*6;
+  p[k]=x;p[k+1]=baseY;p[k+2]=z;p[k+3]=x;p[k+4]=baseY-12;p[k+5]=z;
+  const color=hit?[.12,1,.38]:[1,.16,.12];
+  for(let j=0;j<2;j++){const q=k+j*3;c[q]=color[0];c[q+1]=color[1];c[q+2]=color[2]}
  }
- line.geometry.attributes.position.needsUpdate=true;line.geometry.attributes.color.needsUpdate=true;line.geometry.setDrawRange(0,n*2);
+ line.geometry.attributes.position.needsUpdate=true;line.geometry.attributes.color.needsUpdate=true;line.geometry.setDrawRange(0,count*2);
 }
 let scpClippedNavMesh=null,scpClippedNavRegions=[],scpClippedNavSignature='',scpClippedNavBoundaryEdges=[];
 function scpClippedNavHull(points){
@@ -1839,7 +1844,7 @@ function scpClippedNavRayReach(obj,dx,dz,maxDistance){
   if(!hit){blocked=true;break}
   safe=d;
  }
- if(scpProbeGizmosVisible)updateSCPProbeGizmo(obj,samples);
+ if(scpProbeGizmosVisible)updateSCPProbeGizmo(obj);
  else if(obj.userData?.scpProbeGizmo)obj.userData.scpProbeGizmo.visible=false;
  return blocked?safe:maxDistance;
 }
