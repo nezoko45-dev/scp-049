@@ -2084,14 +2084,38 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  }
  const losBlocked=!!losBlocker;
  const newLOSBlock=losBlocked&&!ud.losWasBlocked;
+ // Every distinct object encountered during this blocked-LOS episode adds
+ // its own randomized bypass time. Larger bounds contribute more time.
+ // Durations accumulate across objects and are capped at 30 seconds.
+ if(newLOSBlock||!ud.obstacleTimerEpisode)ud.obstacleTimerEpisode={seen:new Set(),seconds:0};
+ const timerEpisode=ud.obstacleTimerEpisode;
+ const registerTimerObstacle=obstacle=>{
+  if(!obstacle||timerEpisode.seen.has(obstacle))return;
+  timerEpisode.seen.add(obstacle);
+  const width=Math.max(.25,(obstacle.maxX??0)-(obstacle.minX??0));
+  const depth=Math.max(.25,(obstacle.maxZ??0)-(obstacle.minZ??0));
+  const size=Math.hypot(width,depth);
+  const objectSeconds=2+Math.min(9,size*1.2)+Math.random()*2.5;
+  timerEpisode.seconds=Math.min(30,timerEpisode.seconds+objectSeconds);
+ };
  if(losBlocked&&!ud.stuckPausedBypass){
-  // Keep the selected bypass heading locked for eight seconds while target
-  // line-of-sight remains obstructed; refresh only while SCP is making progress.
-  ud.bypassVectorUntil=now+8000;
+  registerTimerObstacle(losBlocker);
+  // Count other distinct objects SCP encounters in his forward 90-degree FOV.
+  for(const obstacle of nearby){
+   const cx=T.MathUtils.clamp(p.x,obstacle.minX-radius,obstacle.maxX+radius);
+   const cz=T.MathUtils.clamp(p.z,obstacle.minZ-radius,obstacle.maxZ+radius);
+   const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
+   if(d>.001&&d<=centerRayRange){
+    const relative=Math.atan2(Math.sin(Math.atan2(ox,oz)-current),Math.cos(Math.atan2(ox,oz)-current));
+    if(Math.abs(relative)<=Math.PI/4)registerTimerObstacle(obstacle);
+   }
+  }
+  ud.bypassVectorUntil=now+Math.max(1000,timerEpisode.seconds*1000);
  }else if(!losBlocked){
-  // Clear LOS immediately cancels the timer and releases the locked ray.
+  // Clear LOS ends the episode and releases the heading lock immediately.
   ud.bypassVectorUntil=0;
   ud.bypassVector=null;
+  ud.obstacleTimerEpisode=null;
  }
  ud.losWasBlocked=losBlocked;
  let bypassActive=losBlocked&&(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
