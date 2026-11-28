@@ -2032,14 +2032,22 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   ud.bypassVectorUntil=now+8000;
  }
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
- // Adaptive four-ray fan: the two center rays stay almost parallel while
- // the outer pair progressively opens as the blocking object gets closer.
- // The scored samples between them form a smooth, widening fan rather than
- // an all-direction spin search.
- const blockerDistance=losBlocked?losBlockerT*goalDistance:lookAhead;
- const fanProximity=T.MathUtils.clamp((5.5-blockerDistance)/5.5,0,1);
- const rayFanHalfAngle=(7+fanProximity*68)*Math.PI/180;
- const searchHalfArc=bypassActive?0:rayFanHalfAngle;
+ // Two tightly paired center rays keep pointing straight ahead during normal
+ // travel. Only when BOTH encounter an obstacle inside the close range do
+ // they open into a full 360-degree direction search.
+ const centerRayAngle=2.5*Math.PI/180;
+ const centerRayRange=Math.min(4.5,lookAhead);
+ const centerRayA= !scpBridgeClear(p.x,p.z,
+  p.x+Math.sin(current-centerRayAngle)*centerRayRange,
+  p.z+Math.cos(current-centerRayAngle)*centerRayRange,radius);
+ const centerRayB= !scpBridgeClear(p.x,p.z,
+  p.x+Math.sin(current+centerRayAngle)*centerRayRange,
+  p.z+Math.cos(current+centerRayAngle)*centerRayRange,radius);
+ const centerRaysBlocked=centerRayA&&centerRayB;
+ const openFullFan=!bypassActive&&(centerRaysBlocked||lockedPathBlocked);
+ // When clear, the two center rays stay nearly parallel. When close to an
+ // obstacle, sweep all directions and select the candidate with best clearance.
+ const searchHalfArc=bypassActive?0:(openFullFan?Math.PI:centerRayAngle);
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
@@ -2085,10 +2093,10 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus+repulsionAlignment*repulsionWeight+(bypassActive?vectorAlignment*7.5:0);
   if(score>bestScore){bestScore=score;bestAngle=angle}
  }
- // When the center rays meet an obstruction, commit to the best clear
- // outer ray. Keep that side heading locked while the obstacle remains in
- // the target line; release naturally after LOS clears and the lock expires.
- if(newLOSBlock||lockedPathBlocked){
+ // When both forward center rays are blocked, commit to the clearest
+ // direction from the full 360-degree sweep. Keep that heading locked while
+ // bypassing; the existing eight-second LOS refresh remains in control.
+ if(newLOSBlock||lockedPathBlocked||centerRaysBlocked){
   // Lock the best candidate only after checking its near-term swept corridor.
   // Never capture raw repulsion if it points into the obstacle itself.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
