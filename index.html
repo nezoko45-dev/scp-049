@@ -2084,48 +2084,58 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   }
  }
  const losBlocked=!!losBlocker;
- const newLOSBlock=losBlocked&&!ud.losWasBlocked;
- // Every distinct object encountered during this blocked-LOS episode adds
- // its own randomized bypass time. Larger bounds contribute more time.
- // Durations accumulate across objects and are capped at 30 seconds.
- if(newLOSBlock||!ud.obstacleTimerEpisode)ud.obstacleTimerEpisode={seen:new Set(),seconds:0};
- const timerEpisode=ud.obstacleTimerEpisode;
- const registerTimerObstacle=obstacle=>{
-  if(!obstacle||timerEpisode.seen.has(obstacle))return;
-  timerEpisode.seen.add(obstacle);
-  const width=Math.max(.25,(obstacle.maxX??0)-(obstacle.minX??0));
-  const depth=Math.max(.25,(obstacle.maxZ??0)-(obstacle.minZ??0));
-  const size=Math.hypot(width,depth);
-  const objectSeconds=size<2.2?2+Math.random()*2:size<5.5?5+Math.random()*4:10+Math.random()*5;
-  timerEpisode.seconds=Math.min(30,timerEpisode.seconds+objectSeconds);
- };
- if(losBlocked&&!ud.stuckPausedBypass){
-  registerTimerObstacle(losBlocker);
-  // Count other distinct objects SCP encounters in his forward 90-degree FOV.
-  for(const obstacle of nearby){
-   const cx=T.MathUtils.clamp(p.x,obstacle.minX-radius,obstacle.maxX+radius);
-   const cz=T.MathUtils.clamp(p.z,obstacle.minZ-radius,obstacle.maxZ+radius);
-   const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
-   if(d>.001&&d<=centerRayRange){
-    const relative=Math.atan2(Math.sin(Math.atan2(ox,oz)-current),Math.cos(Math.atan2(ox,oz)-current));
-    if(Math.abs(relative)<=Math.PI/4)registerTimerObstacle(obstacle);
-   }
+ // TWO-RAY STEERING:
+ // Ray 1 always points at the target. Ray 2 scans every generated facility
+ // obstacle and points toward the closest wall, with no fixed distance cutoff.
+ const targetRayLength=Math.hypot(dx,dz)||1;
+ ud.targetRay||(ud.targetRay=new T.Vector2());
+ ud.targetRay.set(dx/targetRayLength,dz/targetRayLength);
+ const wallMap=scpGlobalObstacleMap;
+ if(wallMap.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();
+ let nearestWall=null,nearestWallPoint=null,nearestWallDistance=Infinity;
+ const scannedWalls=new Set();
+ for(const bucket of wallMap.cells.values())for(const entry of bucket){
+  if(scannedWalls.has(entry.object))continue;
+  scannedWalls.add(entry.object);
+  const b=entry.contour;
+  const cx=T.MathUtils.clamp(p.x,b.minX-radius,b.maxX+radius);
+  const cz=T.MathUtils.clamp(p.z,b.minZ-radius,b.maxZ+radius);
+  let wx=cx-p.x,wz=cz-p.z,d=Math.hypot(wx,wz);
+  if(d<1e-5){
+   const faces=[{d:Math.abs(p.x-(b.minX-radius)),x:-1,z:0},{d:Math.abs((b.maxX+radius)-p.x),x:1,z:0},{d:Math.abs(p.z-(b.minZ-radius)),x:0,z:-1},{d:Math.abs((b.maxZ+radius)-p.z),x:0,z:1}].sort((a,b)=>a.d-b.d);
+   wx=faces[0].x;wz=faces[0].z;d=0;
   }
-  if(newLOSBlock||timerEpisode.seen.size>(ud.lastWallFollowObjectCount||0)){
-   ud.bypassVectorUntil=Math.max(ud.bypassVectorUntil||0,now+Math.max(1000,timerEpisode.seconds*1000));
-   ud.lastWallFollowObjectCount=timerEpisode.seen.size;
+  if(d<nearestWallDistance){nearestWallDistance=d;nearestWall=entry;nearestWallPoint={x:wx,z:wz}}
+ }
+ ud.wallRay||(ud.wallRay=new T.Vector2());
+ ud.wallTangentVector||(ud.wallTangentVector=new T.Vector2());
+ if(nearestWallPoint){
+  const wallLength=Math.hypot(nearestWallPoint.x,nearestWallPoint.z)||1;
+  ud.wallRay.set(nearestWallPoint.x/wallLength,nearestWallPoint.z/wallLength);
+  // The nearest wall determines the side dynamically. Choose its tangent that
+  // keeps SCP moving toward the target, and switch sides when another wall is nearer.
+  const tx=-ud.wallRay.y,tz=ud.wallRay.x;
+  let bestTangent=null,bestTangentScore=-Infinity;
+  for(const sign of [-1,1]){
+   const vx=tx*sign,vz=tz*sign,probe=Math.max(1.2,Math.min(2.5,speed*.6));
+   if(!scpBridgeClear(p.x,p.z,p.x+vx*probe,p.z+vz*probe,radius))continue;
+   const progress=goalDistance-Math.hypot(target.position.x-(p.x+vx*probe),target.position.z-(p.z+vz*probe));
+   const score=progress+(ud.wallRaySide===sign?.12:0);
+   if(score>bestTangentScore){bestTangentScore=score;bestTangent={x:vx,z:vz,side:sign}}
   }
-  // Select a safe tangent along the nearest blocker AABB, favoring target progress.
-  const b=losBlocker,minX=b.minX-radius-.22,maxX=b.maxX+radius+.22,minZ=b.minZ-radius-.22,maxZ=b.maxZ+radius+.22;
-  const faces=[{d:Math.abs(p.x-minX),x:0,z:1},{d:Math.abs(maxX-p.x),x:0,z:1},{d:Math.abs(p.z-minZ),x:1,z:0},{d:Math.abs(maxZ-p.z),x:1,z:0}].sort((a,b)=>a.d-b.d);
-  const tangent=faces[0];let chosen=null,chosenScore=-Infinity;
-  for(const sign of [-1,1]){const vx=tangent.x*sign,vz=tangent.z*sign,probe=Math.min(2.8,Math.max(1.4,speed*.65));const ex=p.x+vx*probe,ez=p.z+vz*probe;if(!scpBridgeClear(p.x,p.z,ex,ez,radius))continue;const progress=goalDistance-Math.hypot(target.position.x-ex,target.position.z-ez);const score=progress+(ud.wallFollowSide===sign?.18:0);if(score>chosenScore){chosenScore=score;chosen={x:vx,z:vz,side:sign}}}
-  if(chosen){ud.wallFollowVector||(ud.wallFollowVector=new T.Vector2());ud.wallFollowVector.set(chosen.x,chosen.z).normalize();ud.wallFollowSide=chosen.side;ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallFollowVector)}
+  if(bestTangent){
+   ud.wallTangentVector.set(bestTangent.x,bestTangent.z).normalize();
+   ud.wallRaySide=bestTangent.side;
+  }
+ }
+ // When the target ray is blocked, use the nearest-wall tangent as the steering
+ // ray. The wall scan itself remains active even when the wall is far away.
+ if(losBlocked&&nearestWall&&ud.wallTangentVector.lengthSq()>.001){
+  ud.bypassVector||(ud.bypassVector=new T.Vector2());
+  ud.bypassVector.copy(ud.wallTangentVector);
+  ud.bypassVectorUntil=now+250;
  }else if(!losBlocked){
-  // Clear LOS ends the episode and releases the heading lock immediately.
-  ud.bypassVectorUntil=0;
-  ud.bypassVector=null;
-  ud.obstacleTimerEpisode=null;ud.wallFollowVector=null;ud.lastWallFollowObjectCount=0;ud.wallFollowSide=0;
+  ud.bypassVectorUntil=0;ud.bypassVector=null;
  }
  ud.losWasBlocked=losBlocked;
  let bypassActive=losBlocked&&(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
