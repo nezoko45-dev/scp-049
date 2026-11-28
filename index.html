@@ -1958,7 +1958,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(ud.motionHeading)?ud.motionHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
  const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
- const radius=obj===bad?.48:.42;
+ const radius=obj===bad ? .48 : .42;
  const nearby=nearbySolid(p.x,p.z,lookAhead+2);
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
