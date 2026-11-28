@@ -2021,7 +2021,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
  // During the lock, keep candidate steering inside a 74-degree corridor
  // around the captured vector. Clearance scoring can still choose either edge.
- const searchHalfArc=bypassActive?.65:Math.PI;
+ // Hold the captured world-space bypass heading fixed for the entire refreshed timer.
+ const searchHalfArc=bypassActive?0:Math.PI;
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
@@ -2069,7 +2070,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   ud.bypassVector.set(Math.sin(captureAngle),Math.cos(captureAngle)).normalize();
  }
  if((ud.bypassVectorUntil||0)<=now)ud.bypassVector=null;
- const turnDelta=Math.atan2(Math.sin(bestAngle-current),Math.cos(bestAngle-current));
+ const lockedHeading=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):bestAngle;
+ const turnDelta=Math.atan2(Math.sin(lockedHeading-current),Math.cos(lockedHeading-current));
  ud.motionHeading=current+T.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
  obj.rotation.y=ud.motionHeading;
  const moveX=Math.sin(ud.motionHeading),moveZ=Math.cos(ud.motionHeading);
