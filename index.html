@@ -1785,8 +1785,9 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));return false}
- // The clipped blue navigation surface is the movement authority.
- // No obstacle raycasts or hit() probes are used to choose a heading.
+ // Navmesh-constrained steering: drive straight toward the target whenever
+ // the swept path stays on the clipped walkable surface. Only when a clipped
+ // boundary blocks that direction do we steer along a clear nearby heading.
  const px=obj.position.x,pz=obj.position.z;
  const dx=target.position.x-px,dz=target.position.z-pz;
  const distance=Math.hypot(dx,dz);
@@ -1794,37 +1795,38 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const desired=Math.atan2(dx,dz);
  const previous=Math.atan2(velocity.x,velocity.z);
  const hasMomentum=velocity.lengthSq()>.04;
- let best=null,bestScore=-Infinity;
- // Bounded steering search: 25 headings and three look-ahead distances.
- // Replaces the old 73 x 5 scan and dense repeated body sampling for every
- // hunter on every rendered frame.
- const radii=[Math.min(6,Math.max(1.5,distance)),2.8,1.1];
- for(const look of radii){
-  best=null;bestScore=-Infinity;
-  for(let i=-12;i<=12;i++){
-   const yaw=desired+i*(Math.PI/12),vx=Math.sin(yaw),vz=Math.cos(yaw);
+ const look=Math.min(2.4,Math.max(.85,distance));
+ let chosen=null;
+ const directX=Math.sin(desired),directZ=Math.cos(desired);
+ const directEndX=px+directX*look,directEndZ=pz+directZ*look;
+ // Prefer the exact target direction; don't fan-scan while the navmesh is clear.
+ if(scpClippedNavSegmentClear(px,pz,directEndX,directEndZ,.35)&&scpGroundScore(directEndX,directEndZ,.38)===1){
+  chosen={vx:directX,vz:directZ,yaw:desired};
+ }else{
+  let bestScore=-Infinity;
+  // Search both sides of the blocked boundary in progressively wider angles.
+  // Candidate paths are accepted only when the clipped navmesh contains them.
+  for(const angle of [Math.PI/12,-Math.PI/12,Math.PI/6,-Math.PI/6,Math.PI/4,-Math.PI/4,Math.PI/3,-Math.PI/3,Math.PI/2,-Math.PI/2,Math.PI]){
+   const yaw=desired+angle,vx=Math.sin(yaw),vz=Math.cos(yaw);
    const ex=px+vx*look,ez=pz+vz*look;
-   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.5))continue;
-   // Validate the clipped surface along the segment and check body clearance
-   // once at the endpoint instead of at every sample along the candidate.
-   if(scpGroundScore(ex,ez,.34)!==1)continue;
+   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.35)||scpGroundScore(ex,ez,.38)!==1)continue;
    const toward=(vx*dx+vz*dz)/(distance||1);
    const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
-   const score=toward*4.2+momentum*1.15-Math.abs(i)*.002;
-   if(score>bestScore){bestScore=score;best={vx,vz,yaw,look}}
+   const score=toward*4.2+momentum*.7-Math.abs(angle)*.08;
+   if(score>bestScore){bestScore=score;chosen={vx,vz,yaw}}
   }
-  if(best)break;
  }
- if(!best){velocity.multiplyScalar(Math.exp(-7*dt));ud.meshBlockedAt=performance.now();return false}
- const acceleration=8.5,desiredX=best.vx*speed,desiredZ=best.vz*speed;
+ if(!chosen){velocity.multiplyScalar(Math.exp(-7*dt));ud.meshBlockedAt=performance.now();return false}
+ const acceleration=8.5,desiredX=chosen.vx*speed,desiredZ=chosen.vz*speed;
  let ax=desiredX-velocity.x,az=desiredZ-velocity.z,change=Math.hypot(ax,az),maxChange=acceleration*Math.min(dt,.05);
  if(change>maxChange&&change>0){ax*=maxChange/change;az*=maxChange/change}
  velocity.x+=ax;velocity.z+=az;
- const step=Math.min(1,speed>0?1:0),nx=px+velocity.x*dt*step,nz=pz+velocity.z*dt*step;
- if(scpClippedNavSegmentClear(px,pz,nx,nz,.18)&&scpGroundScore(nx,nz,.46)===1){
+ // Final swept-step guard: never advance outside the clipped navmesh.
+ const nx=px+velocity.x*dt,nz=pz+velocity.z*dt;
+ if(scpClippedNavSegmentClear(px,pz,nx,nz,.18)&&scpGroundScore(nx,nz,.42)===1){
   obj.position.x=nx;obj.position.z=nz;
   turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
-  ud.meshBlockedAt=0;ud.navigationMode='clipped-mesh';
+  ud.meshBlockedAt=0;ud.navigationMode='clipped-mesh-constrained';
   return Math.hypot(velocity.x,velocity.z)>.04;
  }
  velocity.multiplyScalar(.18);
