@@ -56,11 +56,12 @@ function scpClippedNavBuild(){
  scpClippedNavRegions=regions;
   // Cache inner-ring edges from obstacle cutouts for contour-following steering.
   scpClippedNavBoundaryEdges=[];
+  let boundaryRingId=0;
   for(const poly of regions)for(let h=1;h<poly.length;h++){
-   const ring=poly[h];
-   for(let i=0;i<ring.length-1;i++){
+   const ring=poly[h],ringId=boundaryRingId++,ringCount=ring.length-1;
+   for(let i=0;i<ringCount;i++){
     const a=ring[i],b=ring[i+1],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);
-    if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len});
+    if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len,ringId,ringIndex:i,ringCount});
    }
   }
  if(scpClippedNavMesh){scene.remove(scpClippedNavMesh);scpClippedNavMesh.geometry.dispose()}
@@ -1835,28 +1836,30 @@ function moveSCPPolygonAI(obj,target,speed,dt){
    const cx=edge.ax+ux*et,cz=edge.az+uz*et,d=Math.hypot(qx-cx,qz-cz);
    if(d<nearestD){nearestD=d;nearestEdge=edge;nearestIndex=ei}
   }
-  // Once a cutout blocks the target path, prioritize a short, validated
-  // contour-following step. Keep the selected side stable to prevent flipping.
+  // Follow the complete connected cutout ring. Edge indices change as the
+  // character advances, so persist the chosen side by ring identity rather
+  // than by one tiny edge segment; this prevents long-wall direction flipping.
   let contourChoice=null,contourScore=-Infinity;
-  if(nearestEdge&&nearestD<Math.max(3.8,look+1.2)){
-   const traceLook=Math.min(1.15,Math.max(.65,look*.55));
-   for(const sign of [ud.scpTraceEdge===nearestIndex?ud.scpTraceSign:0,1,-1]){
+  if(nearestEdge&&nearestD<Math.max(5.5,look+2)){
+   const traceLook=Math.min(2.0,Math.max(1.0,look*.8));
+   const sameRing=ud.scpTraceRing===nearestEdge.ringId;
+   for(const sign of [sameRing?ud.scpTraceSign:0,1,-1]){
     if(!sign)continue;
     const vx=nearestEdge.tx*sign,vz=nearestEdge.tz*sign;
     const tx=px+vx*traceLook,tz=pz+vz*traceLook;
-    if(!scpClippedNavSegmentClear(px,pz,tx,tz,.16)||scpGroundScore(tx,tz,.34)!==1)continue;
+    if(!scpClippedNavSegmentClear(px,pz,tx,tz,.14)||scpGroundScore(tx,tz,.32)!==1)continue;
     const toward=(vx*dx+vz*dz)/(distance||1);
     const yaw=Math.atan2(vx,vz);
     const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
-    const keepSide=ud.scpTraceEdge===nearestIndex&&ud.scpTraceSign===sign?.9:0;
-    const score=toward*1.4+momentum*.45+keepSide;
-    if(score>contourScore){contourScore=score;contourChoice={vx,vz,yaw,source:'cutout-contour',edge:nearestIndex,sign}}
+    const keepSide=sameRing&&ud.scpTraceSign===sign?1.35:0;
+    const score=toward*1.8+momentum*.55+keepSide;
+    if(score>contourScore){contourScore=score;contourChoice={vx,vz,yaw,source:'cutout-contour',edge:nearestIndex,ring:nearestEdge.ringId,sign}}
    }
   }
   if(contourChoice){
    chosen=contourChoice;
-   ud.scpTraceEdge=contourChoice.edge;ud.scpTraceSign=contourChoice.sign;
-   ud.scpTraceUntil=performance.now()+850;
+   ud.scpTraceEdge=contourChoice.edge;ud.scpTraceRing=contourChoice.ring;ud.scpTraceSign=contourChoice.sign;
+   ud.scpTraceUntil=performance.now()+1400;
   }else{
    // If the tangent is blocked at a corner, use only headings validated
    // against the clipped mesh, then resume contour tracing on the next frame.
@@ -1881,7 +1884,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(scpClippedNavSegmentClear(px,pz,nx,nz,.18)&&scpGroundScore(nx,nz,.42)===1){
   obj.position.x=nx;obj.position.z=nz;
   turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
-  ud.meshBlockedAt=0;ud.navigationMode=chosen.source==='cutout-contour'?'cutout-boundary-tracing':'clipped-mesh-constrained';if(chosen.source!=='cutout-contour'&&performance.now()>(ud.scpTraceUntil||0)){ud.scpTraceEdge=-1;ud.scpTraceSign=0;}
+  ud.meshBlockedAt=0;ud.navigationMode=chosen.source==='cutout-contour'?'cutout-boundary-tracing':'clipped-mesh-constrained';if(chosen.source!=='cutout-contour'&&performance.now()>(ud.scpTraceUntil||0)){ud.scpTraceEdge=-1;ud.scpTraceRing=-1;ud.scpTraceSign=0;}
   return Math.hypot(velocity.x,velocity.z)>.04;
  }
  velocity.multiplyScalar(.18);
