@@ -1796,6 +1796,24 @@ function updateSCPTrailLine(obj,points){
  trailGizmo.steeringTarget.set(x,0,z);
  return trailGizmo;
 }
+// Downward probes against the rendered clipped navmesh. A missing hit means
+// the forward sample lies over a carved cutout, so the usable look-ahead ends
+// at the last confirmed walkable sample.
+const scpNavProbeRay=new T.Raycaster();
+const scpNavProbeOrigin=new T.Vector3(),scpNavProbeDown=new T.Vector3(0,-1,0);
+function scpClippedNavRayReach(obj,dx,dz,maxDistance){
+ if(!scpClippedNavMesh||!scpClippedNavRegions.length)return maxDistance;
+ const step=.28,baseY=obj.position.y+4.5;
+ let safe=0;
+ for(let d=.28;d<=maxDistance+.001;d+=step){
+  scpNavProbeOrigin.set(obj.position.x+dx*d,baseY,obj.position.z+dz*d);
+  scpNavProbeRay.set(scpNavProbeOrigin,scpNavProbeDown);
+  scpNavProbeRay.near=0;scpNavProbeRay.far=12;
+  if(!scpNavProbeRay.intersectObject(scpClippedNavMesh,false).length)return safe;
+  safe=d;
+ }
+ return maxDistance;
+}
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
@@ -1813,9 +1831,13 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const look=Math.min(2.4,Math.max(.85,distance));
  let chosen=null;
  const directX=Math.sin(desired),directZ=Math.cos(desired);
- const directEndX=px+directX*look,directEndZ=pz+directZ*look;
- // Prefer the exact target direction; don't fan-scan while the navmesh is clear.
- if(scpClippedNavSegmentClear(px,pz,directEndX,directEndZ,.35)&&scpGroundScore(directEndX,directEndZ,.38)===1){
+ const rayReach=scpClippedNavRayReach(obj,directX,directZ,look);
+ const directLook=Math.min(look,rayReach);
+ const directEndX=px+directX*directLook,directEndZ=pz+directZ*directLook;
+ // Only continue straight when downward navmesh probes confirm walkable
+ // surface for the full look-ahead. A cutout shortens the usable ray and
+ // activates boundary tracing before SCP reaches the missing floor polygon.
+ if(rayReach>=look-.02&&scpClippedNavSegmentClear(px,pz,directEndX,directEndZ,.35)&&scpGroundScore(directEndX,directEndZ,.38)===1){
   chosen={vx:directX,vz:directZ,yaw:desired};
  }else{
   // Identify the cutout edge nearest the blocked direct path, not merely the
