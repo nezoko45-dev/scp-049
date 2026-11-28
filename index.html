@@ -11,7 +11,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
 let scpClippedNavGizmosVisible=false;
 function toggleSCPClippedNavGizmos(){scpClippedNavGizmosVisible=!scpClippedNavGizmosVisible;if(scpClippedNavMesh)scpClippedNavMesh.visible=scpClippedNavGizmosVisible;}
-let scpClippedNavMesh=null,scpClippedNavRegions=[],scpClippedNavSignature='';
+let scpClippedNavMesh=null,scpClippedNavRegions=[],scpClippedNavSignature='',scpClippedNavBoundaryEdges=[];
 function scpClippedNavHull(points){
  points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],hi=[];
  for(const p of points){while(lo.length>1&&cross(lo[lo.length-2],lo[lo.length-1],p)<=1e-7)lo.pop();lo.push(p)}
@@ -55,6 +55,15 @@ function scpClippedNavBuild(){
  let regions=floorPolys.length?polygonClipping.union(...floorPolys):[];
  if(clips.length&&regions.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
  scpClippedNavRegions=regions;
+  // Cache inner-ring edges from obstacle cutouts for contour-following steering.
+  scpClippedNavBoundaryEdges=[];
+  for(const poly of regions)for(let h=1;h<poly.length;h++){
+   const ring=poly[h];
+   for(let i=0;i<ring.length-1;i++){
+    const a=ring[i],b=ring[i+1],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);
+    if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len});
+   }
+  }
  if(scpClippedNavMesh){scene.remove(scpClippedNavMesh);scpClippedNavMesh.geometry.dispose()}
  const positions=[],indices=[];let base=0;
  const floorRay=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,2000);
@@ -1810,16 +1819,32 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   chosen={vx:directX,vz:directZ,yaw:desired};
  }else{
   let bestScore=-Infinity;
-  // Search both sides of the blocked boundary in progressively wider angles.
-  // Candidate paths are accepted only when the clipped navmesh contains them.
+  // Find the nearest carved-hole edge to the blocked look-ahead point, then
+  // try both directions along that contour to slide around the cutout.
+  const probeX=px+directX*look,probeZ=pz+directZ*look;
+  let nearestEdge=null,nearestD=Infinity;
+  for(const edge of scpClippedNavBoundaryEdges){
+   const ex=edge.bx-edge.ax,ez=edge.bz-edge.az,lenSq=ex*ex+ez*ez;
+   const t=Math.max(0,Math.min(1,((probeX-edge.ax)*ex+(probeZ-edge.az)*ez)/(lenSq||1)));
+   const qx=edge.ax+ex*t,qz=edge.az+ez*t,d=Math.hypot(probeX-qx,probeZ-qz);
+   if(d<nearestD){nearestD=d;nearestEdge=edge}
+  }
+  const candidates=[];
+  if(nearestEdge&&nearestD<Math.max(3.2,look+1)){
+   for(const sign of [1,-1])candidates.push({vx:nearestEdge.tx*sign,vz:nearestEdge.tz*sign,source:'cutout-contour'});
+  }
+  // Retain a clipped-heading fallback for corners and complex intersections.
   for(const angle of [Math.PI/12,-Math.PI/12,Math.PI/6,-Math.PI/6,Math.PI/4,-Math.PI/4,Math.PI/3,-Math.PI/3,Math.PI/2,-Math.PI/2,Math.PI]){
-   const yaw=desired+angle,vx=Math.sin(yaw),vz=Math.cos(yaw);
-   const ex=px+vx*look,ez=pz+vz*look;
-   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.35)||scpGroundScore(ex,ez,.38)!==1)continue;
-   const toward=(vx*dx+vz*dz)/(distance||1);
+   const yaw=desired+angle;candidates.push({vx:Math.sin(yaw),vz:Math.cos(yaw),source:'mesh-heading'});
+  }
+  for(const candidate of candidates){
+   const vx=candidate.vx,vz=candidate.vz,ex=px+vx*look,ez=pz+vz*look;
+   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.25)||scpGroundScore(ex,ez,.38)!==1)continue;
+   const toward=(vx*dx+vz*dz)/(distance||1),yaw=Math.atan2(vx,vz);
    const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
-   const score=toward*4.2+momentum*.7-Math.abs(angle)*.08;
-   if(score>bestScore){bestScore=score;chosen={vx,vz,yaw}}
+   const contourBonus=candidate.source==='cutout-contour'?.38:0;
+   const score=toward*4.2+momentum*.7+contourBonus;
+   if(score>bestScore){bestScore=score;chosen={vx,vz,yaw,source:candidate.source}}
   }
  }
  if(!chosen){velocity.multiplyScalar(Math.exp(-7*dt));ud.meshBlockedAt=performance.now();return false}
@@ -1832,7 +1857,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(scpClippedNavSegmentClear(px,pz,nx,nz,.18)&&scpGroundScore(nx,nz,.42)===1){
   obj.position.x=nx;obj.position.z=nz;
   turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
-  ud.meshBlockedAt=0;ud.navigationMode='clipped-mesh-constrained';
+  ud.meshBlockedAt=0;ud.navigationMode=chosen.source==='cutout-contour'?'cutout-boundary-tracing':'clipped-mesh-constrained';
   return Math.hypot(velocity.x,velocity.z)>.04;
  }
  velocity.multiplyScalar(.18);
