@@ -1981,9 +1981,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(blockingObstacle){
   const sameObstacle=ud.avoidObstacle===blockingObstacle;
   if(!sameObstacle||!ud.avoidUntil||now>=ud.avoidUntil){
-   const awayX=p.x-blockingObstacle.minX,awayZ=p.z-blockingObstacle.minZ;
-   const towardSide=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
-   ud.avoidSide=towardSide>=0?1:-1;
+   const obstacleSide=(cx-p.x)*sideX+(cz-p.z)*sideZ;
+   ud.avoidSide=Math.abs(obstacleSide)>.12?(obstacleSide>0?-1:1):(ud.avoidSide||1);
    ud.avoidObstacle=blockingObstacle;
    ud.avoidUntil=now+Math.min(5200,Math.max(850,700+blockingLength*520));
   }
