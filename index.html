@@ -2018,16 +2018,32 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(losBlocked)ud.bypassVectorUntil=now+8000;
  ud.losWasBlocked=losBlocked;
  let bypassActive=(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
+ // Keep the hard lock until an obstacle is genuinely in the short movement
+ // corridor. Re-plan only at that point, rather than continuously turning.
+ const lockProbeDistance=Math.min(lookAhead,Math.max(1.1,speed*frameDt*4));
+ const lockedPathBlocked=bypassActive&&!scpBridgeClear(
+  p.x,p.z,
+  p.x+ud.bypassVector.x*lockProbeDistance,
+  p.z+ud.bypassVector.y*lockProbeDistance,
+  radius
+ );
+ if(lockedPathBlocked){
+  bypassActive=false;
+  ud.bypassVectorUntil=now+8000;
+ }
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
- // During the lock, keep candidate steering inside a 74-degree corridor
- // around the captured vector. Clearance scoring can still choose either edge.
- // Hold the captured world-space bypass heading fixed for the entire refreshed timer.
+ // A locked heading remains exact while clear. If it becomes obstructed,
+ // open the full scored steering fan once to select a collision-free detour.
  const searchHalfArc=bypassActive?0:Math.PI;
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
   const vx=Math.sin(angle),vz=Math.cos(angle);
   const endX=p.x+vx*lookAhead,endZ=p.z+vz*lookAhead;
+  // Reject any candidate whose immediate swept corridor intersects a solid
+  // AABB. This prevents scoring a direction that points straight into a prop.
+  const probeX=p.x+vx*lockProbeDistance,probeZ=p.z+vz*lockProbeDistance;
+  if(!scpBridgeClear(p.x,p.z,probeX,probeZ,radius))continue;
   const futureDistance=Math.hypot(target.position.x-endX,target.position.z-endZ);
   const progress=goalDistance-futureDistance;
   const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
@@ -2064,10 +2080,11 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // Capture the explicit repulsion direction when LOS first becomes
  // blocked. This preserves the direction that actively pushes SCP away from
  // the blocking geometry for the duration of the refreshed eight-second lock.
- if(newLOSBlock){
+ if(newLOSBlock||lockedPathBlocked){
+  // Lock the best candidate only after checking its near-term swept corridor.
+  // Never capture raw repulsion if it points into the obstacle itself.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
-  const captureAngle=hasRepulsion?repulsionAngle:bestAngle;
-  ud.bypassVector.set(Math.sin(captureAngle),Math.cos(captureAngle)).normalize();
+  ud.bypassVector.set(Math.sin(bestAngle),Math.cos(bestAngle)).normalize();
  }
  if((ud.bypassVectorUntil||0)<=now)ud.bypassVector=null;
  // Re-evaluate after capturing on this frame, so the lock takes effect immediately.
