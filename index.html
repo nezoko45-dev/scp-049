@@ -25,28 +25,46 @@ function scpClippedNavHull(points){
 const SCP_NAV_OBSTACLE_CLEARANCE=.35;
 function scpClippedNavFootprint(mesh){
  mesh.updateMatrixWorld(true);const g=mesh.geometry;if(!g)return null;const pos=g.attributes.position;if(!pos)return null;
- const idx=g.index,triCount=idx?Math.floor(idx.count/3):Math.floor(pos.count/3),triangles=[];
- const v=new T.Vector3();
+ const idx=g.index,triCount=idx?Math.floor(idx.count/3):Math.floor(pos.count/3),triangles=[],allPoints=[];
+ const cleanPoint=(x,z)=>[Math.round(x*1e5)/1e5,Math.round(z*1e5)/1e5];
  for(let ti=0;ti<triCount;ti++){
   const ia=idx?idx.getX(ti*3):ti*3,ib=idx?idx.getX(ti*3+1):ti*3+1,ic=idx?idx.getX(ti*3+2):ti*3+2;
   const a=new T.Vector3().fromBufferAttribute(pos,ia).applyMatrix4(mesh.matrixWorld),b=new T.Vector3().fromBufferAttribute(pos,ib).applyMatrix4(mesh.matrixWorld),c=new T.Vector3().fromBufferAttribute(pos,ic).applyMatrix4(mesh.matrixWorld);
+  if(!Number.isFinite(a.x+a.z+b.x+b.z+c.x+c.z))continue;
   const area=Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));if(area<1e-5)continue;
-  triangles.push([[[a.x,a.z],[b.x,b.z],[c.x,c.z],[a.x,a.z]]]);
+  const ring=[cleanPoint(a.x,a.z),cleanPoint(b.x,b.z),cleanPoint(c.x,c.z)];
+  if(new Set(ring.map(p=>p.join(','))).size<3)continue;
+  ring.push(ring[0]);triangles.push([ring]);allPoints.push(...ring.slice(0,3));
  }
  if(!triangles.length)return null;
- // Union the actual projected mesh triangles. This preserves concave outlines
- // and disconnected pieces instead of replacing every prop with a convex hull.
- let footprint=polygonClipping.union(...triangles);if(!footprint.length)return null;
- // Expand the true boundary by the hunter clearance using edge strips and
- // rounded vertex caps. The offset follows concavities instead of rehulling.
+ // A monotone-chain hull is retained as a defensive fallback for malformed,
+ // self-intersecting or numerically inconsistent source meshes.
+ const convexHull=points=>{
+  const pts=[...new Map(points.filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])).map(p=>[p.join(','),p])).values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  if(pts.length<3)return null;
+  const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const lo=[],hi=[];for(const p of pts){while(lo.length>=2&&cross(lo[lo.length-2],lo[lo.length-1],p)<=1e-9)lo.pop();lo.push(p)}
+  for(let i=pts.length-1;i>=0;i--){const p=pts[i];while(hi.length>=2&&cross(hi[hi.length-2],hi[hi.length-1],p)<=1e-9)hi.pop();hi.push(p)}
+  lo.pop();hi.pop();const hull=lo.concat(hi);if(hull.length<3)return null;hull.push(hull[0]);return [hull];
+ };
+ let footprint;
+ try{footprint=polygonClipping.union(...triangles)}catch(err){footprint=null}
+ if(!footprint?.length){const hull=convexHull(allPoints);if(!hull)return null;footprint=[hull]}
+ // Expand the true boundary by clearance. If the offset union is numerically
+ // unstable, use a clearance-expanded convex hull rather than aborting streaming.
  const pads=[],r=SCP_NAV_OBSTACLE_CLEARANCE,steps=8;
  for(const poly of footprint)for(const ring of poly)for(let i=0;i<ring.length-1;i++){
   const a=ring[i],b=ring[i+1],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);if(len<1e-5)continue;
   const nx=-dz/len*r,nz=dx/len*r;
   pads.push([[[a[0]+nx,a[1]+nz],[b[0]+nx,b[1]+nz],[b[0]-nx,b[1]-nz],[a[0]-nx,a[1]-nz],[a[0]+nx,a[1]+nz]]]);
-  for(const p of [a]){const circle=[];for(let k=0;k<steps;k++){const angle=k*Math.PI*2/steps;circle.push([p[0]+Math.cos(angle)*r,p[1]+Math.sin(angle)*r])}circle.push(circle[0]);pads.push([circle])}
+  const circle=[];for(let k=0;k<steps;k++){const angle=k*Math.PI*2/steps;circle.push([a[0]+Math.cos(angle)*r,a[1]+Math.sin(angle)*r])}circle.push(circle[0]);pads.push([circle]);
  }
- return pads.length?polygonClipping.union(footprint,...pads):footprint;
+ if(!pads.length)return footprint;
+ try{return polygonClipping.union(footprint,...pads)}catch(err){
+  const base=footprint.flatMap(poly=>poly.flatMap(ring=>ring.slice(0,-1)));
+  const expanded=[];for(const p of base)for(let k=0;k<steps;k++){const angle=k*Math.PI*2/steps;expanded.push([p[0]+Math.cos(angle)*r,p[1]+Math.sin(angle)*r])}
+  const hull=convexHull(expanded);return hull?[hull]:footprint;
+ }
 }
 function scpClippedNavBuild(){
  const clips=[];
