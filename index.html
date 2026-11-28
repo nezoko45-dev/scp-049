@@ -2046,29 +2046,26 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // Two tightly paired center rays keep pointing straight ahead during normal
  // travel. Only when BOTH encounter an obstacle inside the close range do
  // they open into a full 360-degree direction search.
- // Measure distance to the nearest expanded obstacle boundary. The two
- // forward rays progressively fan apart as SCP closes in; at minimum range
- // their combined sweep covers the complete 360-degree circle.
- let nearestObstacleDistance=Infinity;
+ // SCP has a 90-degree forward FOV (45 degrees to either side).
+ // Detect expanded object bounds inside that cone and use the FOV sector
+ // itself to choose a safe direction when the target's LOS is obstructed.
+ const fovHalfAngle=Math.PI/4,centerRayRange=Math.min(4.8,lookAhead);
+ let fovObstacleDetected=false,nearestFovObstacle=Infinity;
  for(const obstacle of nearby){
   const cx=T.MathUtils.clamp(p.x,obstacle.minX-radius,obstacle.maxX+radius);
   const cz=T.MathUtils.clamp(p.z,obstacle.minZ-radius,obstacle.maxZ+radius);
-  const d=Math.hypot(p.x-cx,p.z-cz);
-  nearestObstacleDistance=Math.min(nearestObstacleDistance,d);
+  const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
+  if(d>centerRayRange||d<.001)continue;
+  const relative=Math.atan2(Math.sin(Math.atan2(ox,oz)-current),Math.cos(Math.atan2(ox,oz)-current));
+  if(Math.abs(relative)<=fovHalfAngle){
+   fovObstacleDetected=true;
+   nearestFovObstacle=Math.min(nearestFovObstacle,d);
+  }
  }
- const fanStartDistance=4.8,fanFullDistance=.55;
- const fanProgress=T.MathUtils.clamp((fanStartDistance-nearestObstacleDistance)/(fanStartDistance-fanFullDistance),0,1);
- const centerRayAngle=2.5*Math.PI/180;
- const rayFanHalfAngle=centerRayAngle+(Math.PI-centerRayAngle)*fanProgress;
- const centerRayRange=Math.min(4.8,lookAhead);
- const rayAngleA=current-rayFanHalfAngle,rayAngleB=current+rayFanHalfAngle;
- const centerRayA=!scpBridgeClear(p.x,p.z,p.x+Math.sin(rayAngleA)*centerRayRange,p.z+Math.cos(rayAngleA)*centerRayRange,radius);
- const centerRayB=!scpBridgeClear(p.x,p.z,p.x+Math.sin(rayAngleB)*centerRayRange,p.z+Math.cos(rayAngleB)*centerRayRange,radius);
- const centerRaysBlocked=centerRayA&&centerRayB;
- const fanEngaged=fanProgress>.08;
+ const rayAngleA=current-fovHalfAngle,rayAngleB=current+fovHalfAngle;
  ud.rayFanAngles=[rayAngleA,rayAngleB];
- // Search the angular sector currently opened by the two visible rays.
- const searchHalfArc=bypassActive?0:rayFanHalfAngle;
+ // Only scan the 90-degree FOV when an object bound is actually detected.
+ const searchHalfArc=bypassActive?0:(fovObstacleDetected?fovHalfAngle:2.5*Math.PI/180);
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
@@ -2114,10 +2111,10 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus+repulsionAlignment*repulsionWeight+(bypassActive?vectorAlignment*7.5:0);
   if(score>bestScore){bestScore=score;bestAngle=angle}
  }
- // When both forward center rays are blocked, commit to the clearest
- // direction from the full 360-degree sweep. Keep that heading locked while
- // bypassing; the existing eight-second LOS refresh remains in control.
- if((fanEngaged&&!bypassActive)||lockedPathBlocked||centerRaysBlocked){
+ // When an object bound enters SCP's 90-degree FOV and target LOS is
+ // blocked, commit to the clearest direction inside that FOV. Hold it until
+ // target LOS clears (or the eight-second lock window expires).
+ if((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked){
   // Lock the best candidate only after checking its near-term swept corridor.
   // Never capture raw repulsion if it points into the obstacle itself.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
