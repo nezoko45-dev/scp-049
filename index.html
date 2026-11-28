@@ -1795,21 +1795,19 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const previous=Math.atan2(velocity.x,velocity.z);
  const hasMomentum=velocity.lengthSq()>.04;
  let best=null,bestScore=-Infinity;
- const radii=[Math.min(8,Math.max(2,distance)),5,3,1.6,.85];
+ // Bounded steering search: 25 headings and three look-ahead distances.
+ // Replaces the old 73 x 5 scan and dense repeated body sampling for every
+ // hunter on every rendered frame.
+ const radii=[Math.min(6,Math.max(1.5,distance)),2.8,1.1];
  for(const look of radii){
   best=null;bestScore=-Infinity;
-  for(let i=-36;i<=36;i++){
-   const yaw=desired+i*(Math.PI/36),vx=Math.sin(yaw),vz=Math.cos(yaw);
+  for(let i=-12;i<=12;i++){
+   const yaw=desired+i*(Math.PI/12),vx=Math.sin(yaw),vz=Math.cos(yaw);
    const ex=px+vx*look,ez=pz+vz*look;
-   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.22))continue;
-   // Keep the full swept body on the walkable region, not just its center.
-   let clear=true;
-   const samples=Math.max(2,Math.ceil(look/.28));
-   for(let q=1;q<=samples;q++){
-    const t=q/samples;
-    if(scpGroundScore(px+(ex-px)*t,pz+(ez-pz)*t,.46)!==1){clear=false;break}
-   }
-   if(!clear)continue;
+   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.5))continue;
+   // Validate the clipped surface along the segment and check body clearance
+   // once at the endpoint instead of at every sample along the candidate.
+   if(scpGroundScore(ex,ez,.34)!==1)continue;
    const toward=(vx*dx+vz*dz)/(distance||1);
    const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
    const score=toward*4.2+momentum*1.15-Math.abs(i)*.002;
