@@ -2032,9 +2032,14 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   ud.bypassVectorUntil=now+8000;
  }
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
- // A locked heading remains exact while clear. If it becomes obstructed,
- // open the full scored steering fan once to select a collision-free detour.
- const searchHalfArc=bypassActive?0:Math.PI;
+ // Adaptive four-ray fan: the two center rays stay almost parallel while
+ // the outer pair progressively opens as the blocking object gets closer.
+ // The scored samples between them form a smooth, widening fan rather than
+ // an all-direction spin search.
+ const blockerDistance=losBlocked?losBlockerT*goalDistance:lookAhead;
+ const fanProximity=T.MathUtils.clamp((5.5-blockerDistance)/5.5,0,1);
+ const rayFanHalfAngle=(7+fanProximity*68)*Math.PI/180;
+ const searchHalfArc=bypassActive?0:rayFanHalfAngle;
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
@@ -2042,8 +2047,11 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   const endX=p.x+vx*lookAhead,endZ=p.z+vz*lookAhead;
   // Reject any candidate whose immediate swept corridor intersects a solid
   // AABB. This prevents scoring a direction that points straight into a prop.
-  const probeX=p.x+vx*lockProbeDistance,probeZ=p.z+vz*lockProbeDistance;
-  if(!scpBridgeClear(p.x,p.z,probeX,probeZ,radius))continue;
+  // Treat each candidate as a forward ray through the obstacle map.
+  // Center rays remain tight; outer rays open with proximity and must have
+  // a clear swept corridor before SCP can commit to them.
+  const rayProbeX=p.x+vx*lookAhead,rayProbeZ=p.z+vz*lookAhead;
+  if(!scpBridgeClear(p.x,p.z,rayProbeX,rayProbeZ,radius))continue;
   const futureDistance=Math.hypot(target.position.x-endX,target.position.z-endZ);
   const progress=goalDistance-futureDistance;
   const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
@@ -2077,9 +2085,9 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus+repulsionAlignment*repulsionWeight+(bypassActive?vectorAlignment*7.5:0);
   if(score>bestScore){bestScore=score;bestAngle=angle}
  }
- // Capture the explicit repulsion direction when LOS first becomes
- // blocked. This preserves the direction that actively pushes SCP away from
- // the blocking geometry for the duration of the refreshed eight-second lock.
+ // When the center rays meet an obstruction, commit to the best clear
+ // outer ray. Keep that side heading locked while the obstacle remains in
+ // the target line; release naturally after LOS clears and the lock expires.
  if(newLOSBlock||lockedPathBlocked){
   // Lock the best candidate only after checking its near-term swept corridor.
   // Never capture raw repulsion if it points into the obstacle itself.
