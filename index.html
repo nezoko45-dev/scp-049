@@ -1150,7 +1150,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpRayGizmos=!scpRayGizmos;scpSteeringViz.visible=scpRayGizmos;rayHUD.style.display=scpRayGizmos?'block':'none';}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
@@ -1351,12 +1351,15 @@ const scpSteeringViz=new T.Group();scene.add(scpSteeringViz);scpSteeringViz.visi
 // Target attraction and smooth AABB repulsion are blended every frame; no routes or waypoints.
 function drawSCPSteeringVectors(obj){
  if(!scpRayGizmos){scpSteeringViz.visible=false;return}
- while(scpSteeringViz.children.length){const o=scpSteeringViz.children[0];scpSteeringViz.remove(o);o.geometry?.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose()}
- const ud=obj.userData||{},p=obj.position,v=ud.velocity,steer=ud.steeringVector,candidates=ud.steeringCandidates||[];
- const add=(x,z,length,color,y=1.5)=>{const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([p.x,y,p.z,p.x+x*length,y,p.z+z*length],3));scpSteeringViz.add(new T.Line(g,new T.LineBasicMaterial({color,depthTest:false})))};
- for(let i=0;i<candidates.length;i++){const c=candidates[i];add(c.x,c.z,c.length,c.selected?0xffa500:(c.clear?0x32e875:0xff4545),1.42+(i%2)*.015)}
- if(v)add(v.x,v.z,.85,0x00eaff,1.58);if(steer)add(steer.x,steer.z,1.35,0xffb52e,1.62);
- scpSteeringViz.visible=true;rayHUD.textContent='34 STEERING VECTORS · GREEN = CLEAR · RED = BLOCKED · ORANGE = SELECTED (G)';
+ while(scpSteeringViz.children.length){const o=scpSteeringViz.children[0];scpSteeringViz.remove(o);o.geometry?.dispose();o.material?.dispose()}
+ const ud=obj.userData||{},p=obj.position,angles=ud.rayFanAngles||[obj.rotation.y-.0436,obj.rotation.y+.0436];
+ const length=4.8;
+ for(let i=0;i<2;i++){
+  const a=angles[i],x=Math.sin(a),z=Math.cos(a);
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([p.x,1.5,p.z,p.x+x*length,1.5,p.z+z*length],3));
+  scpSteeringViz.add(new T.Line(g,new T.LineBasicMaterial({color:0xff3030,depthTest:false})));
+ }
+ scpSteeringViz.visible=true;rayHUD.textContent='2 OBSTACLE RAYS · RED = SCAN DIRECTION (G)';
 }
 
 const scpFlowCache=new Map();
@@ -2035,19 +2038,29 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // Two tightly paired center rays keep pointing straight ahead during normal
  // travel. Only when BOTH encounter an obstacle inside the close range do
  // they open into a full 360-degree direction search.
+ // Measure distance to the nearest expanded obstacle boundary. The two
+ // forward rays progressively fan apart as SCP closes in; at minimum range
+ // their combined sweep covers the complete 360-degree circle.
+ let nearestObstacleDistance=Infinity;
+ for(const obstacle of nearby){
+  const cx=T.MathUtils.clamp(p.x,obstacle.minX-radius,obstacle.maxX+radius);
+  const cz=T.MathUtils.clamp(p.z,obstacle.minZ-radius,obstacle.maxZ+radius);
+  const d=Math.hypot(p.x-cx,p.z-cz);
+  nearestObstacleDistance=Math.min(nearestObstacleDistance,d);
+ }
+ const fanStartDistance=4.8,fanFullDistance=.55;
+ const fanProgress=T.MathUtils.clamp((fanStartDistance-nearestObstacleDistance)/(fanStartDistance-fanFullDistance),0,1);
  const centerRayAngle=2.5*Math.PI/180;
- const centerRayRange=Math.min(4.5,lookAhead);
- const centerRayA= !scpBridgeClear(p.x,p.z,
-  p.x+Math.sin(current-centerRayAngle)*centerRayRange,
-  p.z+Math.cos(current-centerRayAngle)*centerRayRange,radius);
- const centerRayB= !scpBridgeClear(p.x,p.z,
-  p.x+Math.sin(current+centerRayAngle)*centerRayRange,
-  p.z+Math.cos(current+centerRayAngle)*centerRayRange,radius);
+ const rayFanHalfAngle=centerRayAngle+(Math.PI-centerRayAngle)*fanProgress;
+ const centerRayRange=Math.min(4.8,lookAhead);
+ const rayAngleA=current-rayFanHalfAngle,rayAngleB=current+rayFanHalfAngle;
+ const centerRayA=!scpBridgeClear(p.x,p.z,p.x+Math.sin(rayAngleA)*centerRayRange,p.z+Math.cos(rayAngleA)*centerRayRange,radius);
+ const centerRayB=!scpBridgeClear(p.x,p.z,p.x+Math.sin(rayAngleB)*centerRayRange,p.z+Math.cos(rayAngleB)*centerRayRange,radius);
  const centerRaysBlocked=centerRayA&&centerRayB;
- const openFullFan=!bypassActive&&(centerRaysBlocked||lockedPathBlocked);
- // When clear, the two center rays stay nearly parallel. When close to an
- // obstacle, sweep all directions and select the candidate with best clearance.
- const searchHalfArc=bypassActive?0:(openFullFan?Math.PI:centerRayAngle);
+ const fanEngaged=fanProgress>.08;
+ ud.rayFanAngles=[rayAngleA,rayAngleB];
+ // Search the angular sector currently opened by the two visible rays.
+ const searchHalfArc=bypassActive?0:rayFanHalfAngle;
  let bestAngle=current,bestScore=-Infinity;
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
@@ -2096,7 +2109,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // When both forward center rays are blocked, commit to the clearest
  // direction from the full 360-degree sweep. Keep that heading locked while
  // bypassing; the existing eight-second LOS refresh remains in control.
- if(newLOSBlock||lockedPathBlocked||centerRaysBlocked){
+ if((fanEngaged&&!bypassActive)||lockedPathBlocked||centerRaysBlocked){
   // Lock the best candidate only after checking its near-term swept corridor.
   // Never capture raw repulsion if it points into the obstacle itself.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
@@ -2256,7 +2269,7 @@ function frame(now){
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
    bad.userData.velocity.multiplyScalar(Math.exp(-2.8*dt));
   }
-  if(scpRayGizmos){drawSCPRayGizmos(bad);drawZombieLocalGridGizmos()}
+  if(scpRayGizmos){drawSCPSteeringVectors(bad)}
   if(mixer){mixer.update(dt);let action=scpMoved&&walk?walk:idle;if(action&&action!==bad.userData.a){action.reset().fadeIn(.2).play();bad.userData.a?.fadeOut(.2);bad.userData.a=action}}
   if(dist<1.8&&now-(window.playerLastSCPHit||0)>=3000){window.playerLastSCPHit=now;playerHP=Math.max(0,playerHP-25);if(playerHP<=0)respawnPlayer(now);}allies.forEach(a=>{if(a.userData.hp>0&&Math.hypot(a.position.x-bad.position.x,a.position.z-bad.position.z)<1.8&&now-a.userData.lastSCPHit>=3000){a.userData.lastSCPHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;a.userData.respawnAt=now+6000;if(scpTarget?.kind==='survivor'&&scpTarget.index===allies.indexOf(a)){scpTarget=null;scpTargetUntil=0;navPath=[]}}}});
   document.querySelector('#stats').innerHTML='PLAYER HP '+Math.ceil(playerHP)+'%<br>SURVIVORS '+allies.filter(a=>a.userData.hp>0).map(a=>Math.ceil(a.userData.hp)).join('/')+' HP<br>BOSS '+Math.ceil(bossHP)+' / '+bossMax+' HP ('+Math.ceil(bossHP/bossMax*100)+'%)<br>ALLIES '+allies.length+' · ZOMBIES '+zombies.length+'<br>STAMINA '+Math.floor(stam)+'%';
