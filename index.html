@@ -1360,8 +1360,6 @@ function drawSCPSteeringVectors(obj){
   scpSteeringViz.add(new T.Line(g,new T.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:.95})));
  };
  // Green = target direction; cyan = nearest-wall direction and actual contact distance.
- const targetLength=Math.max(.5,Math.min(30,Math.hypot(ud.targetRay?.x||0,ud.targetRay?.y||0)>0?Math.hypot(ud.targetRay.x,ud.targetRay.y)*Math.hypot(ud.targetRay.x?0:0,0)+Math.hypot(ud.targetRay.x,ud.targetRay.y)*Math.hypot((ud.targetRay.x||0)*0,0):0));
- const goalDistance=ud.targetRay?Math.hypot((ud.targetRay.x||0)*0,(ud.targetRay.y||0)*0):0;
  const targetDist=ud.targetDistance||ud.lastTargetDistance||8;
  if(ud.targetRay)addRay(ud.targetRay.x,ud.targetRay.y,Math.min(30,Math.max(2,targetDist)),0x39ff75);
  if(ud.wallRay)addRay(ud.wallRay.x,ud.wallRay.y,Math.min(30,Math.max(.35,ud.nearestWallDistance||1)),0x00dfff);
