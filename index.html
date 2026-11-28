@@ -2021,7 +2021,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
    const blockCX=(blockingObstacle.minX+blockingObstacle.maxX)*.5;
    const blockCZ=(blockingObstacle.minZ+blockingObstacle.maxZ)*.5;
    const obstacleSide=(blockCX-p.x)*sideX+(blockCZ-p.z)*sideZ;
-   ud.avoidSide=Math.abs(obstacleSide)>.12?(obstacleSide>0?-1:1):(ud.avoidSide||1);
+   if(!(ud.avoidUntil>now&&ud.avoidSide))ud.avoidSide=Math.abs(obstacleSide)>.12?(obstacleSide>0?-1:1):(ud.avoidSide||1);
    ud.avoidObstacle=obstacleKey;
    const remaining=Math.max(0,(ud.avoidUntil||0)-now);
    const addedDuration=Math.min(5200,Math.max(850,700+blockingLength*520));
@@ -2064,8 +2064,10 @@ function moveSCPPolygonAI(obj,target,speed,dt){
    clearanceBonus+=Math.min(1.5,Math.max(0,minDistance-.75))*.025;
   }
   const candidateSide=Math.sign(Math.atan2(Math.sin(angle-desired),Math.cos(angle-desired)));
-  const sideCommitment=ud.avoidUntil>now&&ud.avoidSide&&candidateSide!==ud.avoidSide?2.8:0;
-  const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus-sideCommitment;
+  // Hard-lock every steering candidate to the latched bypass side until its
+  // timer expires; do not merely discourage the opposite side.
+  if(ud.avoidUntil>now&&ud.avoidSide&&candidateSide!==ud.avoidSide)continue;
+  const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus;
   if(score>bestScore){bestScore=score;bestAngle=angle}
  }
  const turnDelta=Math.atan2(Math.sin(bestAngle-current),Math.cos(bestAngle-current));
