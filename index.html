@@ -2018,9 +2018,17 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  }
  const losBlocked=!!losBlocker;
  const newLOSBlock=losBlocked&&!ud.losWasBlocked;
- if(losBlocked)ud.bypassVectorUntil=now+8000;
+ if(losBlocked){
+  // Keep the selected bypass heading locked for eight seconds while target
+  // line-of-sight remains obstructed; refresh the window as blockage persists.
+  ud.bypassVectorUntil=now+8000;
+ }else{
+  // Clear LOS immediately cancels the timer and releases the locked ray.
+  ud.bypassVectorUntil=0;
+  ud.bypassVector=null;
+ }
  ud.losWasBlocked=losBlocked;
- let bypassActive=(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
+ let bypassActive=losBlocked&&(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
  // Keep the hard lock until an obstacle is genuinely in the short movement
  // corridor. Re-plan only at that point, rather than continuously turning.
  const lockProbeDistance=Math.min(lookAhead,Math.max(1.1,speed*frameDt*4));
@@ -2058,7 +2066,6 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const centerRayB=!scpBridgeClear(p.x,p.z,p.x+Math.sin(rayAngleB)*centerRayRange,p.z+Math.cos(rayAngleB)*centerRayRange,radius);
  const centerRaysBlocked=centerRayA&&centerRayB;
  const fanEngaged=fanProgress>.08;
- if(fanEngaged)ud.bypassVectorUntil=now+8000;
  ud.rayFanAngles=[rayAngleA,rayAngleB];
  // Search the angular sector currently opened by the two visible rays.
  const searchHalfArc=bypassActive?0:rayFanHalfAngle;
@@ -2116,9 +2123,9 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
   ud.bypassVector.set(Math.sin(bestAngle),Math.cos(bestAngle)).normalize();
  }
- if((ud.bypassVectorUntil||0)<=now)ud.bypassVector=null;
+ if(!losBlocked||(ud.bypassVectorUntil||0)<=now)ud.bypassVector=null;
  // Re-evaluate after capturing on this frame, so the lock takes effect immediately.
- bypassActive=(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
+ bypassActive=losBlocked&&(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
  const lockedHeading=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):bestAngle;
  if(bypassActive){
   // Hard-lock both the AI heading and root rotation. No per-frame turning,
