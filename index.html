@@ -9,6 +9,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 
 // Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
+let scpClippedNavMesh=null;
 let scpClippedNavRegions=[];
 let scpClippedNavBoundaryEdges=[];
 let scpClippedNavTriangles=[];
