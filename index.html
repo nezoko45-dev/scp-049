@@ -2058,6 +2058,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const centerRayB=!scpBridgeClear(p.x,p.z,p.x+Math.sin(rayAngleB)*centerRayRange,p.z+Math.cos(rayAngleB)*centerRayRange,radius);
  const centerRaysBlocked=centerRayA&&centerRayB;
  const fanEngaged=fanProgress>.08;
+ if(fanEngaged)ud.bypassVectorUntil=now+8000;
  ud.rayFanAngles=[rayAngleA,rayAngleB];
  // Search the angular sector currently opened by the two visible rays.
  const searchHalfArc=bypassActive?0:rayFanHalfAngle;
