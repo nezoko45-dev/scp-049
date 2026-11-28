@@ -1983,6 +1983,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(ud.motionHeading)?ud.motionHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
  const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
+ const centerRayRange=Math.min(4.8,lookAhead);
  const radius=obj===bad ? .48 : .42;
  const nearby=nearbySolid(p.x,p.z,lookAhead+2);
  // Build an explicit repulsion vector away from nearby solid bounds.
@@ -2095,7 +2096,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   const width=Math.max(.25,(obstacle.maxX??0)-(obstacle.minX??0));
   const depth=Math.max(.25,(obstacle.maxZ??0)-(obstacle.minZ??0));
   const size=Math.hypot(width,depth);
-  const objectSeconds=2+Math.min(9,size*1.2)+Math.random()*2.5;
+  const objectSeconds=size<2.2?2+Math.random()*2:size<5.5?5+Math.random()*4:10+Math.random()*5;
   timerEpisode.seconds=Math.min(30,timerEpisode.seconds+objectSeconds);
  };
  if(losBlocked&&!ud.stuckPausedBypass){
@@ -2110,12 +2111,21 @@ function moveSCPPolygonAI(obj,target,speed,dt){
     if(Math.abs(relative)<=Math.PI/4)registerTimerObstacle(obstacle);
    }
   }
-  ud.bypassVectorUntil=now+Math.max(1000,timerEpisode.seconds*1000);
+  if(newLOSBlock||timerEpisode.seen.size>(ud.lastWallFollowObjectCount||0)){
+   ud.bypassVectorUntil=Math.max(ud.bypassVectorUntil||0,now+Math.max(1000,timerEpisode.seconds*1000));
+   ud.lastWallFollowObjectCount=timerEpisode.seen.size;
+  }
+  // Select a safe tangent along the nearest blocker AABB, favoring target progress.
+  const b=losBlocker,minX=b.minX-radius-.22,maxX=b.maxX+radius+.22,minZ=b.minZ-radius-.22,maxZ=b.maxZ+radius+.22;
+  const faces=[{d:Math.abs(p.x-minX),x:0,z:1},{d:Math.abs(maxX-p.x),x:0,z:1},{d:Math.abs(p.z-minZ),x:1,z:0},{d:Math.abs(maxZ-p.z),x:1,z:0}].sort((a,b)=>a.d-b.d);
+  const tangent=faces[0];let chosen=null,chosenScore=-Infinity;
+  for(const sign of [-1,1]){const vx=tangent.x*sign,vz=tangent.z*sign,probe=Math.min(2.8,Math.max(1.4,speed*.65));const ex=p.x+vx*probe,ez=p.z+vz*probe;if(!scpBridgeClear(p.x,p.z,ex,ez,radius))continue;const progress=goalDistance-Math.hypot(target.position.x-ex,target.position.z-ez);const score=progress+(ud.wallFollowSide===sign?.18:0);if(score>chosenScore){chosenScore=score;chosen={x:vx,z:vz,side:sign}}}
+  if(chosen){ud.wallFollowVector||(ud.wallFollowVector=new T.Vector2());ud.wallFollowVector.set(chosen.x,chosen.z).normalize();ud.wallFollowSide=chosen.side;ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallFollowVector)}
  }else if(!losBlocked){
   // Clear LOS ends the episode and releases the heading lock immediately.
   ud.bypassVectorUntil=0;
   ud.bypassVector=null;
-  ud.obstacleTimerEpisode=null;
+  ud.obstacleTimerEpisode=null;ud.wallFollowVector=null;ud.lastWallFollowObjectCount=0;ud.wallFollowSide=0;
  }
  ud.losWasBlocked=losBlocked;
  let bypassActive=losBlocked&&(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
@@ -2130,7 +2140,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  );
  if(lockedPathBlocked){
   bypassActive=false;
-  ud.bypassVectorUntil=now+8000;
+  ud.bypassVectorUntil=Math.max(ud.bypassVectorUntil||0,now+250);
  }
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
  // Two tightly paired center rays keep pointing straight ahead during normal
@@ -2139,7 +2149,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // SCP has a 90-degree forward FOV (45 degrees to either side).
  // Detect expanded object bounds inside that cone and use the FOV sector
  // itself to choose a safe direction when the target's LOS is obstructed.
- const fovHalfAngle=Math.PI/4,centerRayRange=Math.min(4.8,lookAhead);
+ const fovHalfAngle=Math.PI/4;
  let fovObstacleDetected=false,nearestFovObstacle=Infinity;
  for(const obstacle of nearby){
   const cx=T.MathUtils.clamp(p.x,obstacle.minX-radius,obstacle.maxX+radius);
@@ -2204,7 +2214,9 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // When an object bound enters SCP's 90-degree FOV and target LOS is
  // blocked, commit to the clearest direction inside that FOV. Hold it until
  // target LOS clears (or the eight-second lock window expires).
- if(!ud.stuckPausedBypass&&((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked)){
+ if(!ud.stuckPausedBypass&&losBlocked&&ud.wallFollowVector){
+  ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallFollowVector);
+ }else if(!ud.stuckPausedBypass&&((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked)){
   // Lock the best candidate only after checking its near-term swept corridor.
   // Never capture raw repulsion if it points into the obstacle itself.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
@@ -2234,7 +2246,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const actualX=nx-p.x,actualZ=nz-p.z;
  p.x=nx;p.z=nz;
  velocity.set(actualX/frameDt,0,actualZ/frameDt);
- ud.navigationMode='scored-cutout-steering';
+ ud.navigationMode=losBlocked&&ud.wallFollowVector?'aabb-wall-follow':'scored-cutout-steering';
  ud.obstacleBypassRemaining=Math.max(0,((ud.bypassVectorUntil||0)-performance.now())/1000);
  return Math.hypot(actualX,actualZ)>.0001;
 }
