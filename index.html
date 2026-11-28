@@ -128,7 +128,7 @@ function scpClippedNavBuild(){
   }
  }
  scpClippedNavMesh=polygonGizmo;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
- scpClippedNavSignature=String(clips.length)+':'+positions.length;return scpClippedNavRegions;
+ scpClippedNavSignature=String(clips.length)+':'+scpClippedNavBoundaryEdges.length+':'+regions.length;return scpClippedNavRegions;
 }
 
 // Build a portal graph from the exact triangulation of the clipped walkable
