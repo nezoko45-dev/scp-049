@@ -1978,6 +1978,39 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   }
  }
  const now=performance.now();
+ // LOS-driven bypass buildup: if any solid AABB intersects the direct
+ // SCP-to-target segment, accumulate extra side-commitment time. The timer
+ // stops building as soon as the target becomes visible again.
+ const midX=(p.x+target.position.x)*.5,midZ=(p.z+target.position.z)*.5;
+ const losObstacles=querySCPGlobalObstacleMap(midX,midZ,goalDistance*.5+radius+1);
+ let losBlocker=null,losBlockerT=Infinity;
+ for(const obstacle of losObstacles){
+  const minX=obstacle.minX-radius,minZ=obstacle.minZ-radius;
+  const maxX=obstacle.maxX+radius,maxZ=obstacle.maxZ+radius;
+  let tMin=0,tMax=1;
+  const segX=dx,segZ=dz;
+  const clip=(origin,delta,min,max)=>{
+   if(Math.abs(delta)<1e-8)return origin>=min&&origin<=max;
+   let a=(min-origin)/delta,b=(max-origin)/delta;
+   if(a>b){const swap=a;a=b;b=swap}
+   tMin=Math.max(tMin,a);tMax=Math.min(tMax,b);
+   return tMin<=tMax;
+  };
+  if(clip(p.x,segX,minX,maxX)&&clip(p.z,segZ,minZ,maxZ)&&tMin<losBlockerT&&tMax>0&&tMin<1){
+   losBlocker=obstacle;losBlockerT=tMin;
+  }
+ }
+ if(losBlocker){
+  ud.losBlockedAccumulated=Math.min(8000,(ud.losBlockedAccumulated||0)+frameDt*1000);
+  const blockCX=(losBlocker.minX+losBlocker.maxX)*.5;
+  const blockCZ=(losBlocker.minZ+losBlocker.maxZ)*.5;
+  const obstacleSide=(blockCX-p.x)*sideX+(blockCZ-p.z)*sideZ;
+  if(!ud.avoidSide)ud.avoidSide=Math.abs(obstacleSide)>.12?(obstacleSide>0?-1:1):1;
+  ud.avoidObstacle=losBlocker.source||losBlocker;
+  ud.avoidUntil=Math.max(ud.avoidUntil||0,now+ud.losBlockedAccumulated);
+ }else{
+  ud.losBlockedAccumulated=0;
+ }
  // Count each physical obstacle once per hunter. New obstacles add their
  // length-based duration onto the remaining commitment instead of replacing it.
  ud.countedBypassObstacles||(ud.countedBypassObstacles=new WeakSet());
