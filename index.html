@@ -236,7 +236,7 @@ function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d});navMeshes.push(a)}}
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
-function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
+function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
 function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
 // The fixed starter map is removed; the entire facility is generated from streamed chunks.
 let bad=new T.Group();bad.position.set(0,0,-45);scene.add(bad);
@@ -1978,17 +1978,24 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   }
  }
  const now=performance.now();
+ // Count each physical obstacle once per hunter. New obstacles add their
+ // length-based duration onto the remaining commitment instead of replacing it.
+ ud.countedBypassObstacles||(ud.countedBypassObstacles=new WeakSet());
  if(blockingObstacle){
-  const sameObstacle=ud.avoidObstacle===blockingObstacle;
-  if(!sameObstacle||!ud.avoidUntil||now>=ud.avoidUntil){
+  const obstacleKey=blockingObstacle.source||blockingObstacle;
+  if(!ud.countedBypassObstacles.has(obstacleKey)){
+   ud.countedBypassObstacles.add(obstacleKey);
    const blockCX=(blockingObstacle.minX+blockingObstacle.maxX)*.5;
    const blockCZ=(blockingObstacle.minZ+blockingObstacle.maxZ)*.5;
    const obstacleSide=(blockCX-p.x)*sideX+(blockCZ-p.z)*sideZ;
    ud.avoidSide=Math.abs(obstacleSide)>.12?(obstacleSide>0?-1:1):(ud.avoidSide||1);
-   ud.avoidObstacle=blockingObstacle;
-   ud.avoidUntil=now+Math.min(5200,Math.max(850,700+blockingLength*520));
+   ud.avoidObstacle=obstacleKey;
+   const remaining=Math.max(0,(ud.avoidUntil||0)-now);
+   const addedDuration=Math.min(5200,Math.max(850,700+blockingLength*520));
+   ud.avoidUntil=now+remaining+addedDuration;
   }
- }else if(now>=(ud.avoidUntil||0)){
+ }
+ if(now>=(ud.avoidUntil||0)){
   ud.avoidObstacle=null;ud.avoidSide=0;ud.avoidUntil=0;
  }
  let bestAngle=current,bestScore=-Infinity;
