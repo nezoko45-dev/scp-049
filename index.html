@@ -104,20 +104,30 @@ function scpClippedNavBuild(){
     if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len,ringId,ringIndex:i,ringCount});
    }
   }
- if(scpClippedNavMesh){scene.remove(scpClippedNavMesh);scpClippedNavMesh.geometry.dispose()}
- const positions=[],indices=[];let base=0;
- const floorRay=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,2000);
- for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new T.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
-  const flat=[...rings[0],...rings.slice(1).flat()];const tris=T.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const p of flat){
-   let y=.035;
-   if(floorMeshes.length){floorRay.set(new T.Vector3(p.x,1000,p.y),new T.Vector3(0,-1,0));const hits=floorRay.intersectObjects(floorMeshes,false);if(hits.length)y=hits[0].point.y+.045}
-   positions.push(p.x,y,p.y);
-  }
-  for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
+ if(scpClippedNavMesh){
+  scene.remove(scpClippedNavMesh);
+  scpClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});
  }
- const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- scpClippedNavMesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x35d69a,side:T.DoubleSide,transparent:true,opacity:.48,depthWrite:false,depthTest:false,polygonOffset:true,polygonOffsetFactor:-2}));scpClippedNavMesh.name='Polygon-clipped navigation surface';scpClippedNavMesh.userData.navigationSurface=true;scpClippedNavMesh.renderOrder=20;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
+ // Visualize the clipped navigation as its real polygon rings, not a
+ // triangulated translucent surface. Inner rings show obstacle cutouts.
+ const polygonGizmo=new T.Group();polygonGizmo.name='Clipped walkable polygons';
+ const floorRay=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,2000);
+ for(const poly of regions){
+  if(!poly.length)continue;
+  for(let ri=0;ri<poly.length;ri++){
+   const ring=poly[ri],count=ring.length-1;if(count<3)continue;
+   const points=[];
+   for(let i=0;i<count;i++){
+    const p=ring[i];let y=.08;
+    if(floorMeshes.length){floorRay.set(new T.Vector3(p[0],1000,p[1]),new T.Vector3(0,-1,0));const hits=floorRay.intersectObjects(floorMeshes,false);if(hits.length)y=hits[0].point.y+.08}
+    points.push(p[0],y,p[1]);
+   }
+   const lineGeo=new T.BufferGeometry();lineGeo.setAttribute('position',new T.Float32BufferAttribute(points,3));
+   const lineMat=new T.LineBasicMaterial({color:ri===0?0x35d69a:0xffa34d,transparent:true,opacity:.98,depthTest:false});
+   const outline=new T.LineLoop(lineGeo,lineMat);outline.renderOrder=21;outline.userData.navigationPolygon=true;outline.userData.obstacleCutout=ri>0;polygonGizmo.add(outline);
+  }
+ }
+ scpClippedNavMesh=polygonGizmo;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
  scpClippedNavSignature=String(clips.length)+':'+positions.length;return scpClippedNavRegions;
 }
 
