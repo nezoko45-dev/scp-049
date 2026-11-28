@@ -1971,12 +1971,14 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   ud.stuckPausedBypass=false;
  }else if(!ud.stuckCheckAt){
   ud.stuckCheckAt=now;
- }else if(now-ud.stuckCheckAt>=1000&&!ud.stuckPausedBypass){
-  // Latch the cancellation: LOS must not immediately recreate the timer
-  // while SCP remains stationary. Resume bypass logic only after real movement.
+ }else if(now-ud.stuckCheckAt>=2000&&!ud.stuckEscapeUntil){
+  // After two seconds without positional progress, discard the bypass lock
+  // and start a short reverse/escape maneuver to get clear of the bounds.
   ud.bypassVectorUntil=0;
   ud.bypassVector=null;
   ud.stuckPausedBypass=true;
+  ud.stuckEscapeUntil=now+900;
+  ud.stuckEscapeHeading=null;
  }
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(ud.motionHeading)?ud.motionHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
@@ -2015,6 +2017,51 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const hasRepulsion=repelLength>.001;
  const repulsionAngle=hasRepulsion?Math.atan2(repelX,repelZ):current;
  if(hasRepulsion){repelX/=repelLength;repelZ/=repelLength}
+ // While stuck, pick a reverse/escape heading using the obstacle AABBs.
+ // The first 0.45 units are allowed to leave an overlapping bound; the rest
+ // of the swept path must be clear before committing to the direction.
+ if(ud.stuckEscapeUntil>now){
+  if(!Number.isFinite(ud.stuckEscapeHeading)){
+   let escapeAngle=current,escapeScore=-Infinity;
+   for(let i=0;i<48;i++){
+    const angle=i/48*Math.PI*2,vx=Math.sin(angle),vz=Math.cos(angle);
+    let clear=true;
+    for(let d=.5;d<=1.35;d+=.15){if(hit(p.x+vx*d,p.z+vz*d,radius)){clear=false;break}}
+    if(!clear)continue;
+    let clearance=0;
+    for(const obstacle of nearby){
+     const cx=T.MathUtils.clamp(p.x+vx*1.35,obstacle.minX-radius,obstacle.maxX+radius);
+     const cz=T.MathUtils.clamp(p.z+vz*1.35,obstacle.minZ-radius,obstacle.maxZ+radius);
+     clearance+=Math.hypot(p.x+vx*1.35-cx,p.z+vz*1.35-cz);
+    }
+    const reverse=Math.cos(Math.atan2(Math.sin(angle-current-Math.PI),Math.cos(angle-current-Math.PI)));
+    const score=clearance*2+reverse*.35;
+    if(score>escapeScore){escapeScore=score;escapeAngle=angle}
+   }
+   ud.stuckEscapeHeading=escapeAngle;
+  }
+  const escapeX=Math.sin(ud.stuckEscapeHeading),escapeZ=Math.cos(ud.stuckEscapeHeading);
+  const escapeStep=Math.min(speed*frameDt,Math.max(.08,speed*.9));
+  const escapeEndX=p.x+escapeX*escapeStep,escapeEndZ=p.z+escapeZ*escapeStep;
+  let escapeClear=true;
+  for(let d=Math.min(.5,escapeStep);d<=escapeStep;d+=.12){if(hit(p.x+escapeX*d,p.z+escapeZ*d,radius)){escapeClear=false;break}}
+  if(escapeClear){
+   p.x=escapeEndX;p.z=escapeEndZ;
+   velocity.set(escapeX*speed,0,escapeZ*speed);
+   ud.motionHeading=ud.stuckEscapeHeading;obj.rotation.y=ud.motionHeading;
+   ud.navigationMode='stuck-reverse-escape';
+   if(now+frameDt*1000>=ud.stuckEscapeUntil){ud.stuckEscapeUntil=0;ud.stuckEscapeHeading=null;ud.stuckCheckPosition.set(p.x,p.z);ud.stuckCheckAt=now;ud.stuckPausedBypass=false}
+   return true;
+  }
+  // If no safe reverse path exists, keep the timer cancelled and retry the
+  // AABB escape search next frame rather than pushing through solid geometry.
+  ud.stuckEscapeHeading=null;
+  ud.stuckEscapeUntil=now+250;
+  velocity.multiplyScalar(Math.exp(-7*frameDt));
+  return false;
+ }else if(ud.stuckEscapeUntil){
+  ud.stuckEscapeUntil=0;ud.stuckEscapeHeading=null;
+ }
  // LOS check against solid AABBs between SCP and the target.
  // A blocked LOS continually refreshes an eight-second steering-vector lock.
  const midX=(p.x+target.position.x)*.5,midZ=(p.z+target.position.z)*.5;
