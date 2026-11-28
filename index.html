@@ -108,26 +108,46 @@ function scpClippedNavBuild(){
   scene.remove(scpClippedNavMesh);
   scpClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});
  }
- // Visualize the clipped navigation as its real polygon rings, not a
- // triangulated translucent surface. Inner rings show obstacle cutouts.
- const polygonGizmo=new T.Group();polygonGizmo.name='Clipped walkable polygons';
+ // Build a real triangulated surface from each clipped polygon.
+ // ShapeUtils/Earcut accepts outer contours plus holes, so obstacle cutouts
+ // remain empty instead of being covered by a convex fan or outline-only gizmo.
+ const navGroup=new T.Group();navGroup.name='Clipped triangulated walkable navmesh';
+ const vertices=[],indices=[],heightCache=new Map();
  const floorRay=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,2000);
- for(const poly of regions){
-  if(!poly.length)continue;
-  for(let ri=0;ri<poly.length;ri++){
-   const ring=poly[ri],count=ring.length-1;if(count<3)continue;
-   const points=[];
-   for(let i=0;i<count;i++){
-    const p=ring[i];let y=.08;
-    if(floorMeshes.length){floorRay.set(new T.Vector3(p[0],1000,p[1]),new T.Vector3(0,-1,0));const hits=floorRay.intersectObjects(floorMeshes,false);if(hits.length)y=hits[0].point.y+.08}
-    points.push(p[0],y,p[1]);
-   }
-   const lineGeo=new T.BufferGeometry();lineGeo.setAttribute('position',new T.Float32BufferAttribute(points,3));
-   const lineMat=new T.LineBasicMaterial({color:ri===0?0x35d69a:0xffa34d,transparent:true,opacity:.98,depthTest:false});
-   const outline=new T.LineLoop(lineGeo,lineMat);outline.renderOrder=21;outline.userData.navigationPolygon=true;outline.userData.obstacleCutout=ri>0;polygonGizmo.add(outline);
+ const floorY=(x,z)=>{
+  const key=Math.round(x*1e4)+','+Math.round(z*1e4);
+  if(heightCache.has(key))return heightCache.get(key);
+  let y=.08;
+  if(floorMeshes.length){
+   floorRay.set(new T.Vector3(x,1000,z),new T.Vector3(0,-1,0));
+   const hits=floorRay.intersectObjects(floorMeshes,false);
+   if(hits.length)y=hits[0].point.y+.055;
   }
+  heightCache.set(key,y);return y;
+ };
+ for(const poly of regions){
+  if(!poly?.length||!poly[0]||poly[0].length<4)continue;
+  try{
+   const contour=poly[0].slice(0,-1).map(p=>new T.Vector2(p[0],p[1]));
+   const holes=poly.slice(1).filter(r=>r&&r.length>=4).map(r=>r.slice(0,-1).map(p=>new T.Vector2(p[0],p[1])));
+   const flat=[...contour,...holes.flat()];
+   if(contour.length<3)continue;
+   const faces=T.ShapeUtils.triangulateShape(contour,holes);
+   const base=vertices.length/3;
+   for(const p of flat)vertices.push(p.x,floorY(p.x,p.y),p.y);
+   for(const face of faces)if(face.length===3)indices.push(base+face[0],base+face[1],base+face[2]);
+  }catch(err){console.warn('Skipping invalid clipped nav polygon during triangulation',err)}
  }
- scpClippedNavMesh=polygonGizmo;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
+ if(indices.length){
+  const navGeo=new T.BufferGeometry();
+  navGeo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  navGeo.setIndex(indices);navGeo.computeVertexNormals();
+  const fill=new T.Mesh(navGeo,new T.MeshBasicMaterial({color:0x25c98b,transparent:true,opacity:.22,side:T.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
+  fill.renderOrder=19;fill.userData.navigationPolygon=true;navGroup.add(fill);
+  const wire=new T.Mesh(navGeo,new T.MeshBasicMaterial({color:0x48efb0,transparent:true,opacity:.88,side:T.DoubleSide,wireframe:true,depthTest:false}));
+  wire.renderOrder=22;wire.userData.navigationTriangleEdges=true;navGroup.add(wire);
+ }
+ scpClippedNavMesh=navGroup;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
  scpClippedNavSignature=String(clips.length)+':'+scpClippedNavBoundaryEdges.length+':'+regions.length;return scpClippedNavRegions;
 }
 
