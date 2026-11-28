@@ -247,7 +247,7 @@ function updateSCPBossTheme(){
  if(!active||dead){scpBossTheme.pause();return}
  const player=ctl.getObject(),dx=player.position.x-bad.position.x,dz=player.position.z-bad.position.z,d=Math.hypot(dx,dz);
  // Three.js +Z is SCP's forward axis; rotation.y is updated by his movement AI.
- const visibleFacing=bad.rotation.y+Math.PI;const facingX=Math.sin(visibleFacing),facingZ=Math.cos(visibleFacing);
+ const facingX=Math.sin(bad.rotation.y),facingZ=Math.cos(bad.rotation.y);
  const facingPlayer=d>.001&&(facingX*dx+facingZ*dz)/d>=Math.cos(Math.PI/3);
  if(facingPlayer){if(scpBossTheme.paused)scpBossTheme.play().catch(()=>{});}
  else scpBossTheme.pause();
@@ -1149,7 +1149,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(Math.random()<.03||damageSinceZombie>=450){damageSinceZombie=Math.max(0,damageSinceZombie-450);spawnZombie();}
  if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
-let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* GLTF mesh's authored forward axis is opposite the AI's +Z heading. Keep the AI heading/movement untouched and correct only the rendered model yaw. */m.rotation.y=Math.PI;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
+let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
 let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
@@ -2073,8 +2073,9 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const lockedHeading=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):bestAngle;
  const turnDelta=Math.atan2(Math.sin(lockedHeading-current),Math.cos(lockedHeading-current));
  ud.motionHeading=current+T.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
- obj.rotation.y=ud.motionHeading;
  const moveX=Math.sin(ud.motionHeading),moveZ=Math.cos(ud.motionHeading);
+ // Rotate the AI root to the exact heading used by its movement vector.
+ obj.rotation.y=Math.atan2(moveX,moveZ);
  const step=Math.min(speed*frameDt,goalDistance);
  let nx=p.x+moveX*step,nz=p.z+moveZ*step;
  if(!scpBridgeClear(p.x,p.z,nx,nz,radius)){
