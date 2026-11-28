@@ -18,10 +18,16 @@ function scpClippedNavHull(points){
  for(let i=points.length-1;i>=0;i--){const p=points[i];while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=1e-7)hi.pop();hi.push(p)}
  lo.pop();hi.pop();return lo.concat(hi);
 }
+const SCP_NAV_OBSTACLE_CLEARANCE=.35;
 function scpClippedNavFootprint(mesh){
  mesh.updateMatrixWorld(true);const g=mesh.geometry;if(!g)return null;const pos=g.attributes.position;if(!pos)return null;const pts=[];
  for(let i=0;i<pos.count;i++){const v=new T.Vector3().fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);pts.push([v.x,v.z])}
- const hull=scpClippedNavHull(pts);return hull.length>=3?[[...hull,hull[0]]]:null;
+ const hull=scpClippedNavHull(pts);if(hull.length<3)return null;
+ // Expand each obstacle footprint before clipping the floor. Sampling a small
+ // circle around every hull vertex and rehulling approximates a rounded offset,
+ // leaving a deliberate extra buffer around walls and props.
+ const expanded=[];for(const p of hull)for(let i=0;i<12;i++){const a=i*Math.PI/6;expanded.push([p[0]+Math.cos(a)*SCP_NAV_OBSTACLE_CLEARANCE,p[1]+Math.sin(a)*SCP_NAV_OBSTACLE_CLEARANCE])}
+ const safeHull=scpClippedNavHull(expanded);return safeHull.length>=3?[[...safeHull,safeHull[0]]]:null;
 }
 function scpClippedNavBuild(){
  const clips=[];
