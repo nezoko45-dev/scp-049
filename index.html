@@ -236,7 +236,7 @@ function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d});navMeshes.push(a)}}
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
-function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length;scpClippedNavBuild()}
+function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
 function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
 // The fixed starter map is removed; the entire facility is generated from streamed chunks.
 let bad=new T.Group();bad.position.set(0,0,-45);scene.add(bad);
@@ -1044,9 +1044,7 @@ function makeFacilityChunk(cx,cz){
  invalidateGlobalGridChunk(cx,cz);
  // Lamps and props.
  let lamp=new T.PointLight(0x8cb8d2,2.2,16);lamp.position.set(cx+20,3,cz+20);scene.add(lamp);/* Local grid backend disabled: JSON score map is authoritative. */
- // Rebuild immediately after each streamed chunk so the visible mesh and AI
- // never wait for an unrelated obstacle-count refresh.
- scpClippedNavBuild();
+ // Scored steering reads the streamed AABB obstacle map directly; no navmesh rebuild.
 }
 let backendGridSyncAt=0,backendGridOnline=false;async function syncGridBackend(now){if(now-backendGridSyncAt<250)return;backendGridSyncAt=now;try{let r=await fetch('http://127.0.0.1:8766/map.json?refresh='+now,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);let g=await r.json();if(!g.grid||!g.width||!g.height)throw Error('Invalid grid');const changed=!navData||navData.width!==g.width||navData.height!==g.height||navData.origin?.x!==g.origin?.x||navData.origin?.z!==g.origin?.z;navData=g;navReady=true;backendGridOnline=true;if(changed){navPath=[];navPathAt=0;allies.forEach(a=>{a.userData.path=[];a.userData.pathIndex=0});zombies.forEach(z=>{z.userData.path=[];z.userData.pathIndex=0});}document.querySelector('#head').textContent='LAST SHIFT / GRID EXE ONLINE · AI USING LIVE GRID';}catch(e){backendGridOnline=false;document.querySelector('#head').textContent='LAST SHIFT / GRID EXE OFFLINE · AI USING FALLBACK';}}
 function streamFacility(now){
@@ -1154,8 +1152,8 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
 let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
-function nearbySolid(x,z,r=1){return solid;}
-function hit(x,z,r=.5){return nearbySolid(x,z,r+2).some(o=>Math.abs(x-o.x)<o.w/2+r&&Math.abs(z-o.z)<o.d/2+r)}
+function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
+function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
 function moveColliding(obj,dx,dz,r=.4){let x=obj.position.x,z=obj.position.z,moved=false;if(!hit(x+dx,z,r)){obj.position.x=x+dx;moved=true}if(!hit(obj.position.x,z+dz,r)){obj.position.z=z+dz;moved=true}return moved}
 /* JSON-grid ray steering: sample the baked/live facility grid along the intended move.
    When a ray hits a blocked cell, fan out alternate angles and pick the clearest route. */
@@ -1947,17 +1945,71 @@ function updateSCPTrailLine(obj,points){
 // Downward probes against the rendered clipped navmesh. A missing hit means
 // the forward sample lies over a carved cutout, so the usable look-ahead ends
 // at the last confirmed walkable sample.
+/* Rake-style 49-direction scored steering.
+   Every candidate is evaluated against the nearby streamed AABB cutouts.
+   Progress and target alignment pull toward the victim; turn cost keeps
+   motion smooth; clearance penalties make the agent arc around solid bounds. */
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3());
- if(!target||speed<=0){velocity.multiplyScalar(Math.exp(-8*dt));ud.clippedPortalRoute=null;return false}
- const distance=Math.hypot(target.position.x-obj.position.x,target.position.z-obj.position.z);
- if(distance<.06){velocity.multiplyScalar(Math.exp(-5*dt));return false}
- // All hunters and roaming survivors use the same clipped-polygon portal
- // corridor. Portal triangles solve connectivity only; string-pulled segments
- // provide smooth corner-to-corner travel at speed * dt.
- const moved=moveSCPClippedPortalAI(obj,target,speed,dt,ud);
- if(!moved&&ud.clippedPortalRoute===null)velocity.multiplyScalar(Math.exp(-7*dt));
- return moved;
+ const frameDt=Math.max(0,Math.min(dt,.05));
+ if(!target||speed<=0||frameDt<=0){velocity.multiplyScalar(Math.exp(-8*Math.max(0,dt)));return false}
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,goalDistance=Math.hypot(dx,dz);
+ if(goalDistance<.08){velocity.multiplyScalar(Math.exp(-5*frameDt));return false}
+ const desired=Math.atan2(dx,dz);
+ const current=Number.isFinite(ud.motionHeading)?ud.motionHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
+ const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
+ const radius=obj===bad?.48:.42;
+ const nearby=nearbySolid(p.x,p.z,lookAhead+2);
+ let bestAngle=current,bestScore=-Infinity;
+ for(let i=0;i<49;i++){
+  const angle=current+((i/48)-.5)*Math.PI*2;
+  const vx=Math.sin(angle),vz=Math.cos(angle);
+  const endX=p.x+vx*lookAhead,endZ=p.z+vz*lookAhead;
+  const futureDistance=Math.hypot(target.position.x-endX,target.position.z-endZ);
+  const progress=goalDistance-futureDistance;
+  const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
+  const turnCost=Math.abs(Math.atan2(Math.sin(angle-current),Math.cos(angle-current)));
+  let clearancePenalty=0,clearanceBonus=0;
+  for(const obstacle of nearby){
+   const minX=obstacle.minX-radius,minZ=obstacle.minZ-radius;
+   const maxX=obstacle.maxX+radius,maxZ=obstacle.maxZ+radius;
+   let minDistance=Infinity;
+   for(let sample=1;sample<=5;sample++){
+    const t=sample/5,x=p.x+vx*lookAhead*t,z=p.z+vz*lookAhead*t;
+    const cx=T.MathUtils.clamp(x,minX,maxX),cz=T.MathUtils.clamp(z,minZ,maxZ);
+    const distance=Math.hypot(x-cx,z-cz);
+    if(distance<minDistance)minDistance=distance;
+   }
+   const startX=T.MathUtils.clamp(p.x,minX,maxX),startZ=T.MathUtils.clamp(p.z,minZ,maxZ);
+   const endCX=T.MathUtils.clamp(endX,minX,maxX),endCZ=T.MathUtils.clamp(endZ,minZ,maxZ);
+   const startDistance=Math.hypot(p.x-startX,p.z-startZ);
+   const endDistance=Math.hypot(endX-endCX,endZ-endCZ);
+   if(minDistance<.75){
+    const penetration=.75-minDistance;
+    const escapeCredit=startDistance<.05?Math.max(0,endDistance-startDistance):0;
+    clearancePenalty+=penetration*penetration*34;
+    clearancePenalty-=escapeCredit*18;
+   }else if(minDistance<2.1)clearancePenalty+=(2.1-minDistance)*1.7;
+   clearanceBonus+=Math.min(1.5,Math.max(0,minDistance-.75))*.025;
+  }
+  const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus;
+  if(score>bestScore){bestScore=score;bestAngle=angle}
+ }
+ const turnDelta=Math.atan2(Math.sin(bestAngle-current),Math.cos(bestAngle-current));
+ ud.motionHeading=current+T.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
+ obj.rotation.y=ud.motionHeading;
+ const moveX=Math.sin(ud.motionHeading),moveZ=Math.cos(ud.motionHeading);
+ const step=Math.min(speed*frameDt,goalDistance);
+ let nx=p.x+moveX*step,nz=p.z+moveZ*step;
+ if(!scpBridgeClear(p.x,p.z,nx,nz,radius)){
+  const half=step*.55;nx=p.x+moveX*half;nz=p.z+moveZ*half;
+  if(!scpBridgeClear(p.x,p.z,nx,nz,radius)){velocity.multiplyScalar(Math.exp(-7*frameDt));return false}
+ }
+ const actualX=nx-p.x,actualZ=nz-p.z;
+ p.x=nx;p.z=nz;
+ velocity.set(actualX/frameDt,0,actualZ/frameDt);
+ ud.navigationMode='scored-cutout-steering';
+ return Math.hypot(actualX,actualZ)>.0001;
 }
 function respawnPlayer(now){
  playerHP=playerMaxHP;
