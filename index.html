@@ -2017,7 +2017,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  const newLOSBlock=losBlocked&&!ud.losWasBlocked;
  if(losBlocked)ud.bypassVectorUntil=now+8000;
  ud.losWasBlocked=losBlocked;
- const bypassActive=(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
+ let bypassActive=(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
  // During the lock, keep candidate steering inside a 74-degree corridor
  // around the captured vector. Clearance scoring can still choose either edge.
@@ -2070,12 +2070,20 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   ud.bypassVector.set(Math.sin(captureAngle),Math.cos(captureAngle)).normalize();
  }
  if((ud.bypassVectorUntil||0)<=now)ud.bypassVector=null;
+ // Re-evaluate after capturing on this frame, so the lock takes effect immediately.
+ bypassActive=(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
  const lockedHeading=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):bestAngle;
- const turnDelta=Math.atan2(Math.sin(lockedHeading-current),Math.cos(lockedHeading-current));
- ud.motionHeading=current+T.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
+ if(bypassActive){
+  // Hard-lock both the AI heading and root rotation. No per-frame turning,
+  // interpolation, or candidate steering can alter this heading until release.
+  ud.motionHeading=lockedHeading;
+  obj.rotation.y=lockedHeading;
+ }else{
+  const turnDelta=Math.atan2(Math.sin(lockedHeading-current),Math.cos(lockedHeading-current));
+  ud.motionHeading=current+T.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
+  obj.rotation.y=ud.motionHeading;
+ }
  const moveX=Math.sin(ud.motionHeading),moveZ=Math.cos(ud.motionHeading);
- // Rotate the AI root to the exact heading used by its movement vector.
- obj.rotation.y=Math.atan2(moveX,moveZ);
  const step=Math.min(speed*frameDt,goalDistance);
  let nx=p.x+moveX*step,nz=p.z+moveZ*step;
  if(!scpBridgeClear(p.x,p.z,nx,nz,radius)){
