@@ -1818,33 +1818,53 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(scpClippedNavSegmentClear(px,pz,directEndX,directEndZ,.35)&&scpGroundScore(directEndX,directEndZ,.38)===1){
   chosen={vx:directX,vz:directZ,yaw:desired};
  }else{
-  let bestScore=-Infinity;
-  // Find the nearest carved-hole edge to the blocked look-ahead point, then
-  // try both directions along that contour to slide around the cutout.
-  const probeX=px+directX*look,probeZ=pz+directZ*look;
-  let nearestEdge=null,nearestD=Infinity;
-  for(const edge of scpClippedNavBoundaryEdges){
-   const ex=edge.bx-edge.ax,ez=edge.bz-edge.az,lenSq=ex*ex+ez*ez;
-   const t=Math.max(0,Math.min(1,((probeX-edge.ax)*ex+(probeZ-edge.az)*ez)/(lenSq||1)));
-   const qx=edge.ax+ex*t,qz=edge.az+ez*t,d=Math.hypot(probeX-qx,probeZ-qz);
-   if(d<nearestD){nearestD=d;nearestEdge=edge}
+  // Identify the cutout edge nearest the blocked direct path, not merely the
+  // nearest edge to one arbitrary endpoint.
+  let nearestEdge=null,nearestIndex=-1,nearestD=Infinity;
+  const sx=px,sz=pz,ex=directEndX,ez=directEndZ,segX=ex-sx,segZ=ez-sz,segLenSq=segX*segX+segZ*segZ;
+  for(let ei=0;ei<scpClippedNavBoundaryEdges.length;ei++){
+   const edge=scpClippedNavBoundaryEdges[ei];
+   const t=Math.max(0,Math.min(1,((sx-edge.ax)*segX+(sz-edge.az)*segZ)/(segLenSq||1)));
+   const qx=sx+segX*t,qz=sz+segZ*t;
+   const ux=edge.bx-edge.ax,uz=edge.bz-edge.az,edgeLenSq=ux*ux+uz*uz;
+   const et=Math.max(0,Math.min(1,((qx-edge.ax)*ux+(qz-edge.az)*uz)/(edgeLenSq||1)));
+   const cx=edge.ax+ux*et,cz=edge.az+uz*et,d=Math.hypot(qx-cx,qz-cz);
+   if(d<nearestD){nearestD=d;nearestEdge=edge;nearestIndex=ei}
   }
-  const candidates=[];
-  if(nearestEdge&&nearestD<Math.max(3.2,look+1)){
-   for(const sign of [1,-1])candidates.push({vx:nearestEdge.tx*sign,vz:nearestEdge.tz*sign,source:'cutout-contour'});
+  // Once a cutout blocks the target path, prioritize a short, validated
+  // contour-following step. Keep the selected side stable to prevent flipping.
+  let contourChoice=null,contourScore=-Infinity;
+  if(nearestEdge&&nearestD<Math.max(3.8,look+1.2)){
+   const traceLook=Math.min(1.15,Math.max(.65,look*.55));
+   for(const sign of [ud.scpTraceEdge===nearestIndex?ud.scpTraceSign:0,1,-1]){
+    if(!sign)continue;
+    const vx=nearestEdge.tx*sign,vz=nearestEdge.tz*sign;
+    const tx=px+vx*traceLook,tz=pz+vz*traceLook;
+    if(!scpClippedNavSegmentClear(px,pz,tx,tz,.16)||scpGroundScore(tx,tz,.34)!==1)continue;
+    const toward=(vx*dx+vz*dz)/(distance||1);
+    const yaw=Math.atan2(vx,vz);
+    const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
+    const keepSide=ud.scpTraceEdge===nearestIndex&&ud.scpTraceSign===sign?.9:0;
+    const score=toward*1.4+momentum*.45+keepSide;
+    if(score>contourScore){contourScore=score;contourChoice={vx,vz,yaw,source:'cutout-contour',edge:nearestIndex,sign}}
+   }
   }
-  // Retain a clipped-heading fallback for corners and complex intersections.
-  for(const angle of [Math.PI/12,-Math.PI/12,Math.PI/6,-Math.PI/6,Math.PI/4,-Math.PI/4,Math.PI/3,-Math.PI/3,Math.PI/2,-Math.PI/2,Math.PI]){
-   const yaw=desired+angle;candidates.push({vx:Math.sin(yaw),vz:Math.cos(yaw),source:'mesh-heading'});
-  }
-  for(const candidate of candidates){
-   const vx=candidate.vx,vz=candidate.vz,ex=px+vx*look,ez=pz+vz*look;
-   if(!scpClippedNavSegmentClear(px,pz,ex,ez,.25)||scpGroundScore(ex,ez,.38)!==1)continue;
-   const toward=(vx*dx+vz*dz)/(distance||1),yaw=Math.atan2(vx,vz);
-   const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
-   const contourBonus=candidate.source==='cutout-contour'?.38:0;
-   const score=toward*4.2+momentum*.7+contourBonus;
-   if(score>bestScore){bestScore=score;chosen={vx,vz,yaw,source:candidate.source}}
+  if(contourChoice){
+   chosen=contourChoice;
+   ud.scpTraceEdge=contourChoice.edge;ud.scpTraceSign=contourChoice.sign;
+   ud.scpTraceUntil=performance.now()+850;
+  }else{
+   // If the tangent is blocked at a corner, use only headings validated
+   // against the clipped mesh, then resume contour tracing on the next frame.
+   let bestScore=-Infinity;
+   for(const angle of [Math.PI/12,-Math.PI/12,Math.PI/6,-Math.PI/6,Math.PI/4,-Math.PI/4,Math.PI/3,-Math.PI/3,Math.PI/2,-Math.PI/2,Math.PI]){
+    const yaw=desired+angle,vx=Math.sin(yaw),vz=Math.cos(yaw),tx=px+vx*look,tz=pz+vz*look;
+    if(!scpClippedNavSegmentClear(px,pz,tx,tz,.22)||scpGroundScore(tx,tz,.36)!==1)continue;
+    const toward=(vx*dx+vz*dz)/(distance||1);
+    const momentum=hasMomentum?Math.sin(yaw)*Math.sin(previous)+Math.cos(yaw)*Math.cos(previous):toward;
+    const score=toward*4.2+momentum*.7-Math.abs(angle)*.08;
+    if(score>bestScore){bestScore=score;chosen={vx,vz,yaw,source:'mesh-heading'}}
+   }
   }
  }
  if(!chosen){velocity.multiplyScalar(Math.exp(-7*dt));ud.meshBlockedAt=performance.now();return false}
@@ -1857,7 +1877,7 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  if(scpClippedNavSegmentClear(px,pz,nx,nz,.18)&&scpGroundScore(nx,nz,.42)===1){
   obj.position.x=nx;obj.position.z=nz;
   turnSCPTowardMove(obj,velocity.x,velocity.z,dt,ud);
-  ud.meshBlockedAt=0;ud.navigationMode=chosen.source==='cutout-contour'?'cutout-boundary-tracing':'clipped-mesh-constrained';
+  ud.meshBlockedAt=0;ud.navigationMode=chosen.source==='cutout-contour'?'cutout-boundary-tracing':'clipped-mesh-constrained';if(chosen.source!=='cutout-contour'&&performance.now()>(ud.scpTraceUntil||0)){ud.scpTraceEdge=-1;ud.scpTraceSign=0;}
   return Math.hypot(velocity.x,velocity.z)>.04;
  }
  velocity.multiplyScalar(.18);
