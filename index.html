@@ -1352,14 +1352,21 @@ const scpSteeringViz=new T.Group();scene.add(scpSteeringViz);scpSteeringViz.visi
 function drawSCPSteeringVectors(obj){
  if(!scpRayGizmos){scpSteeringViz.visible=false;return}
  while(scpSteeringViz.children.length){const o=scpSteeringViz.children[0];scpSteeringViz.remove(o);o.geometry?.dispose();o.material?.dispose()}
- const ud=obj.userData||{},p=obj.position,angles=ud.rayFanAngles||[obj.rotation.y-.0436,obj.rotation.y+.0436];
- const length=4.8;
- for(let i=0;i<2;i++){
-  const a=angles[i],x=Math.sin(a),z=Math.cos(a);
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([p.x,1.5,p.z,p.x+x*length,1.5,p.z+z*length],3));
-  scpSteeringViz.add(new T.Line(g,new T.LineBasicMaterial({color:0xff3030,depthTest:false})));
- }
- scpSteeringViz.visible=true;rayHUD.textContent='2 OBSTACLE RAYS · RED = SCAN DIRECTION (G)';
+ const ud=obj.userData||{},p=obj.position;
+ const addRay=(x,z,length,color)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(z)||length<=.02)return;
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute([p.x,1.55,p.z,p.x+x*length,1.55,p.z+z*length],3));
+  scpSteeringViz.add(new T.Line(g,new T.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:.95})));
+ };
+ // Green = target direction; cyan = nearest-wall direction and actual contact distance.
+ const targetLength=Math.max(.5,Math.min(30,Math.hypot(ud.targetRay?.x||0,ud.targetRay?.y||0)>0?Math.hypot(ud.targetRay.x,ud.targetRay.y)*Math.hypot(ud.targetRay.x?0:0,0)+Math.hypot(ud.targetRay.x,ud.targetRay.y)*Math.hypot((ud.targetRay.x||0)*0,0):0));
+ const goalDistance=ud.targetRay?Math.hypot((ud.targetRay.x||0)*0,(ud.targetRay.y||0)*0):0;
+ const targetDist=ud.targetDistance||ud.lastTargetDistance||8;
+ if(ud.targetRay)addRay(ud.targetRay.x,ud.targetRay.y,Math.min(30,Math.max(2,targetDist)),0x39ff75);
+ if(ud.wallRay)addRay(ud.wallRay.x,ud.wallRay.y,Math.min(30,Math.max(.35,ud.nearestWallDistance||1)),0x00dfff);
+ scpSteeringViz.visible=true;
+ rayHUD.textContent='TARGET RAY · GREEN  |  NEAREST WALL RAY · CYAN (G)';
 }
 
 const scpFlowCache=new Map();
@@ -2108,6 +2115,8 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   if(d<nearestWallDistance){nearestWallDistance=d;nearestWall=entry;nearestWallPoint={x:wx,z:wz}}
  }
  ud.wallRay||(ud.wallRay=new T.Vector2());
+ ud.nearestWallDistance=nearestWallDistance;
+ ud.targetDistance=goalDistance;
  ud.wallTangentVector||(ud.wallTangentVector=new T.Vector2());
  if(nearestWallPoint){
   const wallLength=Math.hypot(nearestWallPoint.x,nearestWallPoint.z)||1;
