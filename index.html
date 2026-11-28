@@ -11,6 +11,31 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
 let scpClippedNavGizmosVisible=false;
 function toggleSCPClippedNavGizmos(){scpClippedNavGizmosVisible=!scpClippedNavGizmosVisible;if(scpClippedNavMesh)scpClippedNavMesh.visible=scpClippedNavGizmosVisible;}
+let scpProbeGizmosVisible=false;
+function toggleSCPProbeGizmos(){scpProbeGizmosVisible=!scpProbeGizmosVisible;scene.traverse(o=>{if(o.userData?.scpProbeGizmo)o.visible=scpProbeGizmosVisible;});}
+function updateSCPProbeGizmo(obj,samples){
+ const ud=obj.userData||(obj.userData={});
+ let line=ud.scpProbeGizmo;
+ if(!line){
+  const positions=new Float32Array(10*2*3),colors=new Float32Array(10*2*3);
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
+  geometry.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
+  line=new T.LineSegments(geometry,new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.95,depthTest:false}));
+  line.name='SCP navmesh probe gizmos';line.frustumCulled=false;line.renderOrder=30;line.visible=scpProbeGizmosVisible;
+  ud.scpProbeGizmo=line;scene.add(line);
+ }
+ const p=line.geometry.attributes.position.array,c=line.geometry.attributes.color.array;
+ let n=0;
+ for(const sample of samples){
+  if(n>=10)break;
+  const k=n++*6,x=sample.x,z=sample.z,y=sample.y;
+  p[k]=x;p[k+1]=y;p[k+2]=z;p[k+3]=x;p[k+4]=y-12;p[k+5]=z;
+  const color=sample.hit?[.12,1,.38]:[1,.16,.12];
+  c[k]=color[0];c[k+1]=color[1];c[k+2]=color[2];c[k+3]=color[0];c[k+4]=color[1];c[k+5]=color[2];
+ }
+ line.geometry.attributes.position.needsUpdate=true;line.geometry.attributes.color.needsUpdate=true;line.geometry.setDrawRange(0,n*2);
+}
 let scpClippedNavMesh=null,scpClippedNavRegions=[],scpClippedNavSignature='',scpClippedNavBoundaryEdges=[];
 function scpClippedNavHull(points){
  points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],hi=[];
@@ -1004,7 +1029,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){toggleSCPProbeGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return solid;}
 function hit(x,z,r=.5){return nearbySolid(x,z,r+2).some(o=>Math.abs(x-o.x)<o.w/2+r&&Math.abs(z-o.z)<o.d/2+r)}
@@ -1803,16 +1828,20 @@ const scpNavProbeRay=new T.Raycaster();
 const scpNavProbeOrigin=new T.Vector3(),scpNavProbeDown=new T.Vector3(0,-1,0);
 function scpClippedNavRayReach(obj,dx,dz,maxDistance){
  if(!scpClippedNavMesh||!scpClippedNavRegions.length)return maxDistance;
- const step=.28,baseY=obj.position.y+4.5;
- let safe=0;
+ const step=.28,baseY=obj.position.y+4.5,samples=[];
+ let safe=0,blocked=false;
  for(let d=.28;d<=maxDistance+.001;d+=step){
   scpNavProbeOrigin.set(obj.position.x+dx*d,baseY,obj.position.z+dz*d);
   scpNavProbeRay.set(scpNavProbeOrigin,scpNavProbeDown);
   scpNavProbeRay.near=0;scpNavProbeRay.far=12;
-  if(!scpNavProbeRay.intersectObject(scpClippedNavMesh,false).length)return safe;
+  const hit=!!scpNavProbeRay.intersectObject(scpClippedNavMesh,false).length;
+  samples.push({x:scpNavProbeOrigin.x,y:baseY,z:scpNavProbeOrigin.z,hit});
+  if(!hit){blocked=true;break}
   safe=d;
  }
- return maxDistance;
+ if(scpProbeGizmosVisible)updateSCPProbeGizmo(obj,samples);
+ else if(obj.userData?.scpProbeGizmo)obj.userData.scpProbeGizmo.visible=false;
+ return blocked?safe:maxDistance;
 }
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={});
