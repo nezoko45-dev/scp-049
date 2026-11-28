@@ -12,7 +12,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 let scpClippedNavGizmosVisible=false;
 function toggleSCPClippedNavGizmos(){scpClippedNavGizmosVisible=!scpClippedNavGizmosVisible;if(scpClippedNavMesh)scpClippedNavMesh.visible=scpClippedNavGizmosVisible;}
 let scpProbeGizmosVisible=false;
-function toggleSCPProbeGizmos(){scpProbeGizmosVisible=!scpProbeGizmosVisible;scene.traverse(o=>{if(o.userData?.scpProbeGizmo)o.visible=scpProbeGizmosVisible;});}
+function toggleSCPProbeGizmos(){scpProbeGizmosVisible=!scpProbeGizmosVisible;scene.traverse(o=>{if(o.userData?.isSCPProbeGizmo)o.visible=scpProbeGizmosVisible;});}
 function updateSCPProbeGizmo(obj,samples){
  const ud=obj.userData||(obj.userData={});
  let line=ud.scpProbeGizmo;
@@ -21,8 +21,8 @@ function updateSCPProbeGizmo(obj,samples){
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
   geometry.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
-  line=new T.LineSegments(geometry,new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.95,depthTest:false}));
-  line.name='SCP navmesh probe gizmos';line.frustumCulled=false;line.renderOrder=30;line.visible=scpProbeGizmosVisible;
+  line=new T.LineSegments(geometry,new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.9,depthTest:true,depthWrite:false}));
+  line.name='SCP navmesh probe gizmos';line.userData.isSCPProbeGizmo=true;line.frustumCulled=false;line.renderOrder=5;line.visible=scpProbeGizmosVisible;
   ud.scpProbeGizmo=line;scene.add(line);
  }
  const p=line.geometry.attributes.position.array,c=line.geometry.attributes.color.array;
