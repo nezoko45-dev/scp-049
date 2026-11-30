@@ -19,5 +19,16 @@
     "lookAhead": 6,
     "sampleStep": 0.2,
     "persistenceSeconds": 0.42
+  },
+  "routePlanning": {
+    "enabled": true,
+    "method": "multi-step-visible-corner-beam-search",
+    "maxDepth": 10,
+    "beamWidth": 18,
+    "candidateLimit": 96,
+    "detourMargin": 12,
+    "cornerPadding": 0.35,
+    "replanSeconds": 0.65,
+    "targetReplanDistance": 0.9
   }
 }
