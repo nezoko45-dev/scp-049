@@ -238,14 +238,14 @@ const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({c
 /* SCP-049's navigation source is the JSON ground map, not rendered geometry.
    Each streamed floor chunk adds walkable bounds; every generated wall writes
    its rectangular cutout directly into that chunk's JSON-backed nav record. */
-const scpGroundNavState={config:null,ready:false,chunks:new Map(),revision:0};
+const scpGroundNavState={config:null,ready:false,chunks:{},revision:0};
 fetch('./scp-ground-navmesh.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(j=>{
  if(j.format!=='scp049-json-ground-navmesh-v1'||j.ground?.type!=='continuous'||j.cutouts?.shape!=='axis-aligned-rectangles')throw Error('Invalid SCP JSON ground navmesh');
- scpGroundNavState.config=j;scpGroundNavState.ready=true;
+ j.chunks=j.chunks&&typeof j.chunks==='object'?j.chunks:{};scpGroundNavState.config=j;scpGroundNavState.chunks=j.chunks;scpGroundNavState.ready=true;
 }).catch(e=>{console.error('SCP JSON ground navmesh failed to load',e);document.querySelector('#msg').textContent='JSON NAVMESH LOAD ERROR'});
 function scpGroundPointWalkable(x,z,extraRadius=0){
  const cfg=scpGroundNavState.config;if(!cfg||!scpGroundNavState.ready)return false;
- const size=cfg.ground.chunkSize||40,cx=Math.floor(x/size)*size,cz=Math.floor(z/size)*size,chunk=scpGroundNavState.chunks.get(cx+','+cz);
+ const size=cfg.ground.chunkSize||40,cx=Math.floor(x/size)*size,cz=Math.floor(z/size)*size,chunk=cfg.chunks?.[cx+','+cz];
  if(!chunk)return false;
  const pad=(cfg.cutouts.clearance||0)+(cfg.agent.radius||.48)+extraRadius;
  for(const o of chunk.cutouts){
@@ -265,7 +265,7 @@ function moveSCPJsonGroundAI(obj,target,speed,dt){
  if(goalDistance<.08){velocity.multiplyScalar(Math.exp(-5*frameDt));return false}
  const cfg=scpGroundNavState.config,look=Math.min(cfg.steering.lookAhead||6,Math.max(2.4,goalDistance)),dirs=cfg.steering.directions||72;
  const chunkSize=cfg.ground.chunkSize||40,nearbyCutouts=[];
- for(let cx=Math.floor((p.x-look-3)/chunkSize)*chunkSize;cx<=Math.floor((p.x+look+3)/chunkSize)*chunkSize;cx+=chunkSize)for(let cz=Math.floor((p.z-look-3)/chunkSize)*chunkSize;cz<=Math.floor((p.z+look+3)/chunkSize)*chunkSize;cz+=chunkSize){const c=scpGroundNavState.chunks.get(cx+','+cz);if(c)nearbyCutouts.push(...c.cutouts)}
+ for(let cx=Math.floor((p.x-look-3)/chunkSize)*chunkSize;cx<=Math.floor((p.x+look+3)/chunkSize)*chunkSize;cx+=chunkSize)for(let cz=Math.floor((p.z-look-3)/chunkSize)*chunkSize;cz<=Math.floor((p.z+look+3)/chunkSize)*chunkSize;cz+=chunkSize){const c=cfg.chunks?.[cx+','+cz];if(c)nearbyCutouts.push(...c.cutouts)}
  const desired=Math.atan2(dx,dz),current=Number.isFinite(ud.jsonGroundHeading)?ud.jsonGroundHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
  let bestAngle=desired,bestScore=-Infinity,bestClearance=0;
  const test=(angle,distance)=>{
@@ -1117,7 +1117,7 @@ function makeFacilityChunk(cx,cz){
  // Boundary walls; leave openings for connected hallways on each side.
  // Global grid chunks must connect at their shared borders; interior partitions still form the maze.
  const openN=true,openS=true,openW=true,openE=true;
- const groundChunk={minX:cx,maxX:cx+40,minZ:cz,maxZ:cz+40,cutouts:[]};scpGroundNavState.chunks.set(key,groundChunk);scpGroundNavState.revision++;const chunkWalls=[];const wall=(x,z,w,d)=>{B(x,2,z,w,4,d);chunkWalls.push({x,z,w,d});groundChunk.cutouts.push({x,z,halfW:w*.5,halfD:d*.5});scpGroundNavState.revision++;setFacilityScore(x,z,w,d,0)};
+ const groundChunk={minX:cx,maxX:cx+40,minZ:cz,maxZ:cz+40,cutouts:[]};scpGroundNavState.chunks[key]=groundChunk;scpGroundNavState.revision++;const chunkWalls=[];const wall=(x,z,w,d)=>{B(x,2,z,w,4,d);chunkWalls.push({x,z,w,d});groundChunk.cutouts.push({x,z,halfW:w*.5,halfD:d*.5});scpGroundNavState.revision++;setFacilityScore(x,z,w,d,0)};
  if(!openN)wall(cx+20,cz,40,1);if(!openS)wall(cx+20,cz+40,40,1);
  if(!openW)wall(cx,cz+20,1,40);if(!openE)wall(cx+40,cz+20,1,40);
  // Interior hallway partitions, always with a doorway gap.
