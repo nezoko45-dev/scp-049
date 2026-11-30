@@ -299,7 +299,6 @@ function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg){
     next.push({x:p.x,z:p.z,path:[...state.path,{x:p.x,z:p.z}],visited,cost,heading:angle,score:cost+heuristic*1.08});
    }
   }
-  if(best&&depth>=1)break;
   next.sort((a,b)=>a.score-b.score);
   beam=next.slice(0,width);
  }
