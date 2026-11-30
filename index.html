@@ -258,7 +258,7 @@ function scpGroundSegmentClear(ax,az,bx,bz,extraRadius=0){
  for(let i=0;i<=n;i++){const t=i/n;if(!scpGroundPointWalkable(ax+(bx-ax)*t,az+(bz-az)*t,extraRadius))return false}
  return true;
 }
-function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg){
+function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg,owner=null){
  if(scpGroundSegmentClear(sx,sz,gx,gz))return [{x:sx,z:sz},{x:gx,z:gz}];
  const settings=cfg.routePlanning||{},margin=settings.detourMargin||12,pad=(cfg.cutouts.clearance||0)+(cfg.agent.radius||.48)+(settings.cornerPadding||.35);
  const minX=Math.min(sx,gx)-margin,maxX=Math.max(sx,gx)+margin,minZ=Math.min(sz,gz)-margin,maxZ=Math.max(sz,gz)+margin;
@@ -301,12 +301,28 @@ function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg){
   }
   next.sort((a,b)=>a.score-b.score);
   beam=next.slice(0,width);
+  if(owner){const ud=owner.userData||(owner.userData={});ud.jsonGroundBeamDebug={candidates,branches:beam.map(state=>[{x:sx,z:sz},...state.path]),route:best||null,at:performance.now()};}
  }
- if(!best)return null;
+ if(!best){if(owner?.userData)owner.userData.jsonGroundBeamDebug={candidates,branches:[],route:null,at:performance.now()};return null;}
  // Remove redundant corners whenever the JSON map confirms direct visibility.
  const smooth=[best[0]];let at=0;
  while(at<best.length-1){let nextIndex=at+1;for(let j=best.length-1;j>at+1;j--)if(scpGroundSegmentClear(best[at].x,best[at].z,best[j].x,best[j].z)){nextIndex=j;break}smooth.push(best[nextIndex]);at=nextIndex}
  return smooth;
+}
+function drawSCPBeamSearchGizmo(obj){
+ const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
+ if(!scpRayGizmos||!debug){if(ud.beamGizmoGroup)ud.beamGizmoGroup.visible=false;return}
+ let group=ud.beamGizmoGroup;
+ if(!group){group=new T.Group();scene.add(group);ud.beamGizmoGroup=group;}
+ if(performance.now()-(ud.beamGizmoAt||0)<140){group.visible=true;return}
+ ud.beamGizmoAt=performance.now();
+ while(group.children.length){const item=group.children[0];group.remove(item);item.geometry?.dispose();if(Array.isArray(item.material))item.material.forEach(m=>m.dispose());else item.material?.dispose()}
+ const addLine=(points,color,opacity=0.72)=>{if(points.length<2)return;const verts=[];for(const q of points)verts.push(q.x,.22,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Line(geo,new T.LineBasicMaterial({color,transparent:true,opacity,depthTest:false})))};
+ for(const branch of debug.branches||[])addLine(branch,0x268cff,.48);
+ const candidates=debug.candidates||[];
+ if(candidates.length){const verts=[];for(const q of candidates)verts.push(q.x,.25,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x35eaff,size:.16,sizeAttenuation:true,depthTest:false})));}
+ const route=ud.jsonGroundRoute||debug.route;if(route?.length>1)addLine(route,0xff9b24,1);
+ group.visible=true;
 }
 function moveSCPJsonGroundAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3()),frameDt=Math.max(0,Math.min(dt,.05));
@@ -318,7 +334,7 @@ function moveSCPJsonGroundAI(obj,target,speed,dt){
  const targetMoved=Math.hypot(target.position.x-(ud.jsonGroundTargetX??Infinity),target.position.z-(ud.jsonGroundTargetZ??Infinity))>(settings.targetReplanDistance||.9);
  const stale=!route||ud.jsonGroundRouteRevision!==scpGroundNavState.revision||targetMoved||now-(ud.jsonGroundRouteAt||0)>(settings.replanSeconds||.65)*1000;
  if(stale){
-  route=scpPlanJsonGroundRoute(p.x,p.z,target.position.x,target.position.z,cfg);
+  route=scpPlanJsonGroundRoute(p.x,p.z,target.position.x,target.position.z,cfg,obj);
   ud.jsonGroundRoute=route;ud.jsonGroundRouteAt=now;ud.jsonGroundRouteRevision=scpGroundNavState.revision;
   ud.jsonGroundTargetX=target.position.x;ud.jsonGroundTargetZ=target.position.z;ud.jsonGroundRouteIndex=1;
  }
@@ -1258,7 +1274,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpRayGizmos=!scpRayGizmos;scpSteeringViz.visible=scpRayGizmos;rayHUD.style.display=scpRayGizmos?'block':'none';}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}if(!scpGroundNavState.ready){document.querySelector('#msg').textContent='Loading JSON ground navmesh…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpRayGizmos=!scpRayGizmos;scpSteeringViz.visible=false;rayHUD.style.display=scpRayGizmos?'block':'none';rayHUD.textContent='BEAM SEARCH: BLUE = EXPLORED BRANCHES · CYAN = CANDIDATES · ORANGE = SELECTED ROUTE (G)';if(!scpRayGizmos){bad.userData.beamGizmoGroup&&(bad.userData.beamGizmoGroup.visible=false);zombies.forEach(z=>{if(z.userData.beamGizmoGroup)z.userData.beamGizmoGroup.visible=false})}}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}if(!scpGroundNavState.ready){document.querySelector('#msg').textContent='Loading JSON ground navmesh…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
@@ -2437,6 +2453,7 @@ function frame(now){
    else zombieMoved=moveSCPPolygonAI(z,null,1.35,dt);
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
    ud.mixer?.update(dt);
+   drawSCPBeamSearchGizmo(z);
    const wanted=d<=1.15?'attack':(zombieMoved?'walk':'idle');
    const next=ud.actions?.[wanted]||ud.actions?.idle||ud.actions?.walk;
    if(next&&next!==ud.currentAction){next.reset().fadeIn(.18).play();ud.currentAction?.fadeOut(.18);ud.currentAction=next;}
@@ -2501,7 +2518,7 @@ function frame(now){
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
    bad.userData.velocity.multiplyScalar(Math.exp(-2.8*dt));
   }
-  if(scpRayGizmos){drawSCPSteeringVectors(bad)}
+  drawSCPBeamSearchGizmo(bad);
   if(mixer){mixer.update(dt);let action=scpMoved&&walk?walk:idle;if(action&&action!==bad.userData.a){action.reset().fadeIn(.2).play();bad.userData.a?.fadeOut(.2);bad.userData.a=action}}
   if(dist<1.8&&now-(window.playerLastSCPHit||0)>=3000){window.playerLastSCPHit=now;playerHP=Math.max(0,playerHP-25);if(playerHP<=0)respawnPlayer(now);}allies.forEach(a=>{if(a.userData.hp>0&&Math.hypot(a.position.x-bad.position.x,a.position.z-bad.position.z)<1.8&&now-a.userData.lastSCPHit>=3000){a.userData.lastSCPHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;a.userData.respawnAt=now+6000;if(scpTarget?.kind==='survivor'&&scpTarget.index===allies.indexOf(a)){scpTarget=null;scpTargetUntil=0;navPath=[]}}}});
   document.querySelector('#stats').innerHTML='PLAYER HP '+Math.ceil(playerHP)+'%<br>SURVIVORS '+allies.filter(a=>a.userData.hp>0).map(a=>Math.ceil(a.userData.hp)).join('/')+' HP<br>BOSS '+Math.ceil(bossHP)+' / '+bossMax+' HP ('+Math.ceil(bossHP/bossMax*100)+'%)<br>ALLIES '+allies.length+' · ZOMBIES '+zombies.length+'<br>STAMINA '+Math.floor(stam)+'%';
