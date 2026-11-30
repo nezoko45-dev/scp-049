@@ -235,6 +235,90 @@ function scpClippedNavInside(x,z){
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d});navMeshes.push(a)}}
+/* SCP-049's navigation source is the JSON ground map, not rendered geometry.
+   Each streamed floor chunk adds walkable bounds; every generated wall writes
+   its rectangular cutout directly into that chunk's JSON-backed nav record. */
+const scpGroundNavState={config:null,ready:false,chunks:new Map(),revision:0};
+fetch('./scp-ground-navmesh.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(j=>{
+ if(j.format!=='scp049-json-ground-navmesh-v1'||j.ground?.type!=='continuous'||j.cutouts?.shape!=='axis-aligned-rectangles')throw Error('Invalid SCP JSON ground navmesh');
+ scpGroundNavState.config=j;scpGroundNavState.ready=true;
+}).catch(e=>{console.error('SCP JSON ground navmesh failed to load',e);document.querySelector('#msg').textContent='JSON NAVMESH LOAD ERROR'});
+function scpGroundPointWalkable(x,z,extraRadius=0){
+ const cfg=scpGroundNavState.config;if(!cfg||!scpGroundNavState.ready)return false;
+ let chunk=null;
+ for(const c of scpGroundNavState.chunks.values())if(x>=c.minX&&x<=c.maxX&&z>=c.minZ&&z<=c.maxZ){chunk=c;break}
+ if(!chunk)return false;
+ const pad=(cfg.cutouts.clearance||0)+(cfg.agent.radius||.48)+extraRadius;
+ for(const o of chunk.cutouts){
+  if(Math.abs(x-o.x)<o.halfW+pad&&Math.abs(z-o.z)<o.halfD+pad)return false;
+ }
+ return true;
+}
+function scpGroundSegmentClear(ax,az,bx,bz,extraRadius=0){
+ const d=Math.hypot(bx-ax,bz-az),step=Math.max(.08,scpGroundNavState.config?.steering?.sampleStep||.2),n=Math.max(1,Math.ceil(d/step));
+ for(let i=0;i<=n;i++){const t=i/n;if(!scpGroundPointWalkable(ax+(bx-ax)*t,az+(bz-az)*t,extraRadius))return false}
+ return true;
+}
+function moveSCPJsonGroundAI(obj,target,speed,dt){
+ const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3()),frameDt=Math.max(0,Math.min(dt,.05));
+ if(!target||speed<=0||frameDt<=0||!scpGroundNavState.ready){velocity.multiplyScalar(Math.exp(-7*frameDt));return false}
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,goalDistance=Math.hypot(dx,dz);
+ if(goalDistance<.08){velocity.multiplyScalar(Math.exp(-5*frameDt));return false}
+ const cfg=scpGroundNavState.config,look=Math.min(cfg.steering.lookAhead||6,Math.max(2.4,goalDistance)),dirs=cfg.steering.directions||72;
+ const desired=Math.atan2(dx,dz),current=Number.isFinite(ud.jsonGroundHeading)?ud.jsonGroundHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
+ let bestAngle=desired,bestScore=-Infinity,bestClearance=0;
+ const test=(angle,distance)=>{
+  const vx=Math.sin(angle),vz=Math.cos(angle),ex=p.x+vx*distance,ez=p.z+vz*distance;
+  if(!scpGroundSegmentClear(p.x,p.z,ex,ez))return null;
+  const progress=goalDistance-Math.hypot(target.position.x-ex,target.position.z-ez);
+  const align=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
+  const continuity=Math.cos(Math.atan2(Math.sin(current-angle),Math.cos(current-angle)));
+  let clearance=3;
+  for(const c of scpGroundNavState.chunks.values())for(const o of c.cutouts){
+   const cx=T.MathUtils.clamp(ex,o.x-o.halfW-.66,o.x+o.halfW+.66),cz=T.MathUtils.clamp(ez,o.z-o.halfD-.66,o.z+o.halfD+.66);
+   const d=Math.hypot(ex-cx,ez-cz);if(d<clearance)clearance=d;
+  }
+  return {angle,score:progress*3.1+align*1.35+continuity*.72+Math.min(1.5,clearance)*.12,clearance};
+ };
+ // Prefer a direct route whenever the JSON ground corridor is open.
+ const direct=test(desired,look);
+ if(direct){bestAngle=direct.angle;bestScore=direct.score;bestClearance=direct.clearance}
+ else{
+  // Full 360-degree search: no wall tangent or wall-following state exists.
+  for(let i=0;i<dirs;i++){
+   const angle=desired+(i/dirs)*Math.PI*2-Math.PI;
+   const q=test(angle,look);if(q&&q.score>bestScore){bestAngle=q.angle;bestScore=q.score;bestClearance=q.clearance}
+  }
+  // Tight fallback search helps an agent already close to a cutout find an
+  // immediately safe escape direction without snapping to a wall tangent.
+  if(bestScore===-Infinity)for(let i=0;i<dirs;i++){
+   const angle=(i/dirs)*Math.PI*2;
+   const q=test(angle,Math.min(1.1,look));if(q&&q.score>bestScore){bestAngle=q.angle;bestScore=q.score;bestClearance=q.clearance}
+  }
+ }
+ if(bestScore===-Infinity){velocity.multiplyScalar(Math.exp(-6*frameDt));ud.navigationMode='json-ground-no-clear-route';return false}
+ const now=performance.now();
+ if(!direct&&ud.jsonGroundLockUntil>now&&Number.isFinite(ud.jsonGroundLockedAngle)){
+  const held=test(ud.jsonGroundLockedAngle,Math.min(look,Math.max(1.2,speed*.42)));
+  if(held){bestAngle=ud.jsonGroundLockedAngle;bestClearance=held.clearance}
+ }else if(!direct){ud.jsonGroundLockedAngle=bestAngle;ud.jsonGroundLockUntil=now+(cfg.steering.persistenceSeconds||.42)*1000}
+ else{ud.jsonGroundLockUntil=0;ud.jsonGroundLockedAngle=null}
+ const delta=Math.atan2(Math.sin(bestAngle-current),Math.cos(bestAngle-current));
+ const heading=current+T.MathUtils.clamp(delta,-2.8*frameDt,2.8*frameDt);
+ const moveX=Math.sin(heading),moveZ=Math.cos(heading),step=Math.min(speed*frameDt,goalDistance);
+ let nx=p.x+moveX*step,nz=p.z+moveZ*step;
+ if(!scpGroundSegmentClear(p.x,p.z,nx,nz)){
+  // If heading smoothing would enter a cutout, use the already-validated
+  // candidate vector for this frame instead of clipping against geometry.
+  nx=p.x+Math.sin(bestAngle)*step;nz=p.z+Math.cos(bestAngle)*step;
+  if(!scpGroundSegmentClear(p.x,p.z,nx,nz)){velocity.multiplyScalar(Math.exp(-7*frameDt));return false}
+ }
+ const actualX=nx-p.x,actualZ=nz-p.z;p.x=nx;p.z=nz;
+ ud.jsonGroundHeading=bestAngle;ud.navigationMode='json-ground-360';
+ velocity.set(actualX/frameDt,0,actualZ/frameDt);
+ turnSCPTowardMove(obj,actualX,actualZ,dt,ud);
+ return Math.hypot(actualX,actualZ)>.0001;
+}
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
 function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
@@ -1032,7 +1116,7 @@ function makeFacilityChunk(cx,cz){
  // Boundary walls; leave openings for connected hallways on each side.
  // Global grid chunks must connect at their shared borders; interior partitions still form the maze.
  const openN=true,openS=true,openW=true,openE=true;
- const chunkWalls=[];const wall=(x,z,w,d)=>{B(x,2,z,w,4,d);chunkWalls.push({x,z,w,d});setFacilityScore(x,z,w,d,0)};
+ const groundChunk={minX:cx,maxX:cx+40,minZ:cz,maxZ:cz+40,cutouts:[]};scpGroundNavState.chunks.set(key,groundChunk);scpGroundNavState.revision++;const chunkWalls=[];const wall=(x,z,w,d)=>{B(x,2,z,w,4,d);chunkWalls.push({x,z,w,d});groundChunk.cutouts.push({x,z,halfW:w*.5,halfD:d*.5});scpGroundNavState.revision++;setFacilityScore(x,z,w,d,0)};
  if(!openN)wall(cx+20,cz,40,1);if(!openS)wall(cx+20,cz+40,40,1);
  if(!openW)wall(cx,cz+20,1,40);if(!openE)wall(cx+40,cz+20,1,40);
  // Interior hallway partitions, always with a doorway gap.
@@ -1150,7 +1234,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpRayGizmos=!scpRayGizmos;scpSteeringViz.visible=scpRayGizmos;rayHUD.style.display=scpRayGizmos?'block':'none';}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpRayGizmos=!scpRayGizmos;scpSteeringViz.visible=scpRayGizmos;rayHUD.style.display=scpRayGizmos?'block':'none';}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Facility scoring not ready';return}if(!scpGroundNavState.ready){document.querySelector('#msg').textContent='Loading JSON ground navmesh…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
@@ -2387,7 +2471,7 @@ function frame(now){
   // Facility JSON occupancy-map routing owns all blocked-corridor navigation.
   scpParticleTrail.visible=false;scpParticleGeometry.setDrawRange(0,0);
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPPolygonAI(bad,targetObj,3.2,dt);
+  if(targetValid)scpMoved=moveSCPJsonGroundAI(bad,targetObj,3.2,dt);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
