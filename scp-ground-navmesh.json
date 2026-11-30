@@ -1,0 +1,23 @@
+{
+  "format": "scp049-json-ground-navmesh-v1",
+  "ground": {
+    "type": "continuous",
+    "surface": "streamed-chunks",
+    "chunkSize": 40,
+    "walkable": true
+  },
+  "cutouts": {
+    "source": "procedural-wall-rectangles",
+    "shape": "axis-aligned-rectangles",
+    "clearance": 0.18
+  },
+  "agent": {
+    "radius": 0.48
+  },
+  "steering": {
+    "directions": 72,
+    "lookAhead": 6,
+    "sampleStep": 0.2,
+    "persistenceSeconds": 0.42
+  }
+}
