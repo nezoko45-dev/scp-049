@@ -2432,7 +2432,7 @@ function frame(now){
    const target=ud.targetObj||null;
    const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
-   if(target&&d>1.05)zombieMoved=moveSCPPolygonAI(z,target,2.35,dt);
+   if(target&&d>1.05)zombieMoved=scpGroundNavState.ready?moveSCPJsonGroundAI(z,target,2.35,dt):moveSCPPolygonAI(z,target,2.35,dt);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else zombieMoved=moveSCPPolygonAI(z,null,1.35,dt);
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
