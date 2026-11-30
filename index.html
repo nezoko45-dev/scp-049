@@ -245,8 +245,7 @@ fetch('./scp-ground-navmesh.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Er
 }).catch(e=>{console.error('SCP JSON ground navmesh failed to load',e);document.querySelector('#msg').textContent='JSON NAVMESH LOAD ERROR'});
 function scpGroundPointWalkable(x,z,extraRadius=0){
  const cfg=scpGroundNavState.config;if(!cfg||!scpGroundNavState.ready)return false;
- let chunk=null;
- for(const c of scpGroundNavState.chunks.values())if(x>=c.minX&&x<=c.maxX&&z>=c.minZ&&z<=c.maxZ){chunk=c;break}
+ const size=cfg.ground.chunkSize||40,cx=Math.floor(x/size)*size,cz=Math.floor(z/size)*size,chunk=scpGroundNavState.chunks.get(cx+','+cz);
  if(!chunk)return false;
  const pad=(cfg.cutouts.clearance||0)+(cfg.agent.radius||.48)+extraRadius;
  for(const o of chunk.cutouts){
@@ -265,6 +264,8 @@ function moveSCPJsonGroundAI(obj,target,speed,dt){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,goalDistance=Math.hypot(dx,dz);
  if(goalDistance<.08){velocity.multiplyScalar(Math.exp(-5*frameDt));return false}
  const cfg=scpGroundNavState.config,look=Math.min(cfg.steering.lookAhead||6,Math.max(2.4,goalDistance)),dirs=cfg.steering.directions||72;
+ const chunkSize=cfg.ground.chunkSize||40,nearbyCutouts=[];
+ for(let cx=Math.floor((p.x-look-3)/chunkSize)*chunkSize;cx<=Math.floor((p.x+look+3)/chunkSize)*chunkSize;cx+=chunkSize)for(let cz=Math.floor((p.z-look-3)/chunkSize)*chunkSize;cz<=Math.floor((p.z+look+3)/chunkSize)*chunkSize;cz+=chunkSize){const c=scpGroundNavState.chunks.get(cx+','+cz);if(c)nearbyCutouts.push(...c.cutouts)}
  const desired=Math.atan2(dx,dz),current=Number.isFinite(ud.jsonGroundHeading)?ud.jsonGroundHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
  let bestAngle=desired,bestScore=-Infinity,bestClearance=0;
  const test=(angle,distance)=>{
@@ -274,7 +275,7 @@ function moveSCPJsonGroundAI(obj,target,speed,dt){
   const align=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
   const continuity=Math.cos(Math.atan2(Math.sin(current-angle),Math.cos(current-angle)));
   let clearance=3;
-  for(const c of scpGroundNavState.chunks.values())for(const o of c.cutouts){
+  for(const o of nearbyCutouts){
    const cx=T.MathUtils.clamp(ex,o.x-o.halfW-.66,o.x+o.halfW+.66),cz=T.MathUtils.clamp(ez,o.z-o.halfD-.66,o.z+o.halfD+.66);
    const d=Math.hypot(ex-cx,ez-cz);if(d<clearance)clearance=d;
   }
