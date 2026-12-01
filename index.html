@@ -326,14 +326,16 @@ function updateSCPGravity(obj,dt,isPlayer=false){
    .filter(q=>p.x>=q.minX-radius&&p.x<=q.maxX+radius&&p.z>=q.minZ-radius&&p.z<=q.maxZ+radius&&footY>=q.minY-1.5&&footY<=q.maxY+1.5)
    .map(q=>{const t=T.MathUtils.clamp((p.z-(q.minZ+.6))/12,0,1);return {...q,supportY:T.MathUtils.lerp(q.fromY,q.toY,t)}})
    .sort((a,b)=>Math.abs(a.supportY-footY)-Math.abs(b.supportY-footY))[0]||null;
-  if(stair&&Math.abs(stair.supportY-footY)<=1.5)support={y:stair.supportY,stair:true};
+  // Treat the stair ramp as continuous support. NPCs move horizontally between
+  // physics ticks, so their feet can briefly lag behind the interpolated ramp height.
+  if(stair&&Math.abs(stair.supportY-footY)<=2.4)support={y:stair.supportY,stair:true};
   for(const q of scp3DGroundSurfaces){
    if(p.x<q.minX-radius||p.x>q.maxX+radius||p.z<q.minZ-radius||p.z>q.maxZ+radius)continue;
    if(q.y<=probeY&&(!support||(!support.stair&&q.y>support.y)))support=q;
   }
   v.y=Math.max(-32,v.y-24*dt);
   let nextFoot=footY+v.y*dt;
-  if(support&&((support.stair&&footY>=support.y-1.35&&footY<=support.y+1.1)||(nextFoot<=support.y+.035&&footY>=support.y-.9))){nextFoot=support.y;v.y=0;ud.grounded=true;ud.groundHeight=support.y}
+  if(support&&((support.stair&&footY>=support.y-2.4&&footY<=support.y+1.5)||(nextFoot<=support.y+.035&&footY>=support.y-.9))){nextFoot=support.y;v.y=0;ud.grounded=true;ud.groundHeight=support.y}
   else{ud.grounded=false;if(nextFoot< -24){nextFoot=-24;v.y=0}}
   p.y=nextFoot+footOffset;
  }
