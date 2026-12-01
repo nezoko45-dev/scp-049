@@ -2543,8 +2543,10 @@ function frame(now){
     const radius=3.05+Math.sin(now*.0034+phase*1.7)*.72;
     chaseTarget={position:{x:bad.position.x+Math.cos(angle)*radius,y:a.position.y,z:bad.position.z+Math.sin(angle)*radius}};
    }
-   if(scpGroundNavState.ready)moveSCP3DBeamAI(a,chaseTarget,a.userData.speed||1.8,dt);
-   else{a.userData.velocity||(a.userData.velocity=new T.Vector3());a.userData.velocity.multiplyScalar(Math.exp(-7*dt));}
+   // Survivors use the 3D visible-point beam planner directly. Do not gate
+   // their movement on the separate JSON ground-navmesh fetch: the beam
+   // planner uses streamed 3D floors, stair surfaces, and obstacle bounds.
+   moveSCP3DBeamAI(a,chaseTarget,a.userData.speed||1.8,dt);
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
     bossDamage(8);
