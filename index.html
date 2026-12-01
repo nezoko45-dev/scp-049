@@ -319,11 +319,17 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   const ud=obj.userData||(obj.userData={}),v=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());
   const p=obj.position,footOffset=isPlayer?1.7:0,radius=isPlayer?.32:.42,footY=p.y-footOffset;
   const probeY=footY+.14;let support=null;
-  const stair= scp3DStairs.find(q=>p.x>=q.minX&&p.x<=q.maxX&&p.z>=q.minZ&&p.z<=q.maxZ) || null;
-  if(stair){const t=T.MathUtils.clamp((p.z-(stair.minZ+.6))/12,0,1);support={y:T.MathUtils.lerp(stair.fromY,stair.toY,t),stair:true}}
-  if(!stair)for(const q of scp3DGroundSurfaces){
+  // Stair flights overlap in X/Z because the two storeys share one stairwell.
+  // Select the flight whose ramp height matches this actor, not simply the first
+  // matching footprint (which can pull an upper-floor player down to the lower flight).
+  const stair=scp3DStairs
+   .filter(q=>p.x>=q.minX-radius&&p.x<=q.maxX+radius&&p.z>=q.minZ-radius&&p.z<=q.maxZ+radius&&footY>=q.minY-1.5&&footY<=q.maxY+1.5)
+   .map(q=>{const t=T.MathUtils.clamp((p.z-(q.minZ+.6))/12,0,1);return {...q,supportY:T.MathUtils.lerp(q.fromY,q.toY,t)}})
+   .sort((a,b)=>Math.abs(a.supportY-footY)-Math.abs(b.supportY-footY))[0]||null;
+  if(stair&&Math.abs(stair.supportY-footY)<=1.5)support={y:stair.supportY,stair:true};
+  for(const q of scp3DGroundSurfaces){
    if(p.x<q.minX-radius||p.x>q.maxX+radius||p.z<q.minZ-radius||p.z>q.maxZ+radius)continue;
-   if(q.y<=probeY&&(!support||q.y>support.y))support=q;
+   if(q.y<=probeY&&(!support||(!support.stair&&q.y>support.y)))support=q;
   }
   v.y=Math.max(-32,v.y-24*dt);
   let nextFoot=footY+v.y*dt;
