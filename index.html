@@ -234,7 +234,8 @@ function scpClippedNavInside(x,z){
 }
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
-const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});navMeshes.push(a)}}
+const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
+ const scp3DGroundSurfaces=[];function addSCPGroundSurface(x,z,w,d,y){scp3DGroundSurfaces.push({minX:x-w*.5,maxX:x+w*.5,minZ:z-d*.5,maxZ:z+d*.5,y});}function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});navMeshes.push(a)}}
 function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);scp3DObstacles.push({x,z,w,d,y,h});return a}
 /* SCP-049's navigation source is the JSON ground map, not rendered geometry.
    Each streamed floor chunk adds walkable bounds; every generated wall writes
@@ -313,7 +314,22 @@ function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg,owner=null){
 const SCP_STORY_HEIGHT=6,SCP_BEAM_DEPTH=7,SCP_BEAM_WIDTH=10,SCP_BEAM_DIRECTIONS=19,SCP_BEAM_STEP=2.6;
 function scp3DLevel(y){return Math.round(y/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT}
 function scp3DStairAt(x,y,z){for(const q of scp3DStairs)if(x>=q.minX&&x<=q.maxX&&z>=q.minZ&&z<=q.maxZ&&y>=q.minY&&y<=q.maxY)return q;return null}
-function scp3DPointClear(x,y,z,r=.42){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
+function updateSCPGravity(obj,dt,isPlayer=false){
+  if(!obj?.position||dt<=0)return;
+  const ud=obj.userData||(obj.userData={}),v=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());
+  const p=obj.position,footOffset=isPlayer?1.7:0,radius=isPlayer?.32:.42,footY=p.y-footOffset;
+  const probeY=footY+.14;let support=null;
+  for(const q of scp3DGroundSurfaces){
+   if(p.x<q.minX-radius||p.x>q.maxX+radius||p.z<q.minZ-radius||p.z>q.maxZ+radius)continue;
+   if(q.y<=probeY&&(!support||q.y>support.y))support=q;
+  }
+  v.y=Math.max(-32,v.y-24*dt);
+  let nextFoot=footY+v.y*dt;
+  if(support&&nextFoot<=support.y+.035&&footY>=support.y-.9){nextFoot=support.y;v.y=0;ud.grounded=true;ud.groundHeight=support.y}
+  else{ud.grounded=false;if(nextFoot< -24){nextFoot=-24;v.y=0}}
+  p.y=nextFoot+footOffset;
+ }
+ function scp3DPointClear(x,y,z,r=.42){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
 function scp3DSegmentClear(a,b,r=.42){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.32));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
 function scpPlan3DBeamRoute(start,goal,owner){
  const stairs=[];for(const stair of scp3DStairs)for(const p of stair.points)stairs.push(p);
@@ -346,7 +362,7 @@ function scpPlan3DBeamRoute(start,goal,owner){
  if(!result||result.length<2){if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:[],route:null,at:performance.now()};return null}
  return result;
 }
-function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||now-(ud.scp3DRouteAt||0)>520){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].y-p.y,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dy,dz);if(d<.04)return false;const step=Math.min(speed*fd,d),n={x:p.x+dx/d*step,y:p.y+dy/d*step,z:p.z+dz/d*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,dy/d*speed,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
+function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||now-(ud.scp3DRouteAt||0)>520){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].y-p.y,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dy,dz);if(d<.04)return false;const step=Math.min(speed*fd,d),n={x:p.x+dx/d*step,y:p.y+dy/d*step,z:p.z+dz/d*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,dy/d*speed,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
 
 function drawSCPBeamSearchGizmo(obj){
  const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
@@ -1191,10 +1207,10 @@ function expandNavToChunk(cx,cz){
 }
 function makeFacilityChunk(cx,cz){
  const key=cx+','+cz;if(facilityChunks.has(key))return;facilityChunks.add(key);expandNavToChunk(cx,cz);
- const floor=new T.Mesh(new T.BoxGeometry(40,.4,40),mats[0]);floor.position.set(cx+20,-.2,cz+20);floor.userData.navigationFloor=true;scene.add(floor);navMeshes.push(floor);
- const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);scene.add(q)};
+ const floor=new T.Mesh(new T.BoxGeometry(40,.4,40),mats[0]);floor.position.set(cx+20,-.2,cz+20);floor.userData.navigationFloor=true;scene.add(floor);navMeshes.push(floor);addSCPGroundSurface(cx+20,cz+20,40,40,0);
+ const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);q.userData.navigationFloor=true;scene.add(q);navMeshes.push(q);addSCPGroundSurface(x,z,w,d,level)};
  for(const level of [6,12]){addDeck(level,cx+20,cz+3.5,40,7);addDeck(level,cx+20,cz+31,40,18);addDeck(level,cx+3.5,cz+14,7,14);addDeck(level,cx+28.5,cz+14,23,14);B3D(cx+20,level+2,cz+26,40,4,1,1);B3D(cx+29,level+2,cz+14,1,4,16,1)}
- for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12)B3D(x,fromY+(i+1)*.5-.25,z0+i+.5,4,(i+1)*.5,1,2)}scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
+ for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12){const topY=fromY+(i+1)*.5;B3D(x,topY-.25,z0+i+.5,4,.5,1,2);addSCPGroundSurface(x,z0+i+.5,4,1,topY)}}scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
  // Boundary walls; leave openings for connected hallways on each side.
  // Global grid chunks must connect at their shared borders; interior partitions still form the maze.
  const openN=true,openS=true,openW=true,openE=true;
@@ -1304,7 +1320,7 @@ function spawnZombie(){
  const initial=actions.idle||actions.walk||actions.attack;
  if(initial)initial.reset().fadeIn(.15).play();
  g.userData.hp=15;g.userData.mixer=mixer;g.userData.actions=actions;g.userData.currentAction=initial||null;
- g.userData.velocity=new T.Vector3();g.userData.steerX=0;g.userData.steerZ=1;g.userData.steerSide=Math.random()<.5?-1:1;
+ g.userData.velocity=new T.Vector3();g.userData.gravityVelocity=new T.Vector3();g.userData.grounded=true;g.userData.steerX=0;g.userData.steerZ=1;g.userData.steerSide=Math.random()<.5?-1:1;
  for(const action of Object.values(actions)){action.setLoop(T.LoopRepeat,Infinity);action.clampWhenFinished=false}
  g.userData.targetObj=null;g.userData.targetUntil=0;g.userData.attackT=0;g.userData.lastNearbyDamage=0;
  // No per-zombie FOV helper is defined or needed by the AABB steering AI.
@@ -2437,7 +2453,7 @@ function respawnPlayer(now){
  playerHP=playerMaxHP;
  const p=ctl.getObject();
  p.position.set(0,1.7,16);
- p.userData||(p.userData={});
+ p.userData||(p.userData={});p.userData.gravityVelocity||(p.userData.gravityVelocity=new T.Vector3());p.userData.gravityVelocity.set(0,0,0);p.userData.grounded=true;
  p.userData.velocity?.set?.(0,0,0);
  window.playerLastSCPHit=now;
  noise=0;
@@ -2465,7 +2481,7 @@ function frame(now){
     }
     if(!spawn&&scpGroundPointWalkable(playerPos.x,playerPos.z,.12))spawn={x:playerPos.x+1.1,z:playerPos.z};
     if(!spawn){a.userData.respawnAt=now+700;a.userData.dead=true;a.visible=false;return;}
-    a.position.set(spawn.x,0,spawn.z);
+    a.position.set(spawn.x,0,spawn.z);a.userData.gravityVelocity||(a.userData.gravityVelocity=new T.Vector3());a.userData.gravityVelocity.set(0,0,0);a.userData.grounded=true;
     a.userData.hp=150;a.userData.dead=false;a.visible=true;
     // Clear stale movement state so every respawn starts a fresh beam search.
     a.userData.path=[];a.userData.jsonGroundRoute=null;a.userData.jsonGroundRouteIndex=1;
@@ -2562,7 +2578,7 @@ function frame(now){
   if(f||side){
    // Player has no collision/grid restrictions: move freely through the facility.
    p.x+=dx;p.z+=dz;
-   const stair=scp3DStairAt(p.x,p.y-1.7,p.z);if(stair){const t=T.MathUtils.clamp((p.z-(stair.minZ+.6))/12,0,1);p.y=1.7+T.MathUtils.lerp(stair.fromY,stair.toY,t)}else p.y=scp3DLevel(p.y-1.7)+1.7;
+   /* Vertical motion is handled by shared gravity and tread colliders. */
    noise=sprint?1:.15
   }else noise*=.95;
   let ex=p.x-bad.position.x,ez=p.z-bad.position.z,dist=Math.hypot(ex,ez);
@@ -2611,7 +2627,9 @@ function frame(now){
   drawSCPBeamSearchGizmo(bad);
   if(mixer){mixer.update(dt);let action=scpMoved&&walk?walk:idle;if(action&&action!==bad.userData.a){action.reset().fadeIn(.2).play();bad.userData.a?.fadeOut(.2);bad.userData.a=action}}
   if(dist<1.8&&now-(window.playerLastSCPHit||0)>=3000){window.playerLastSCPHit=now;playerHP=Math.max(0,playerHP-25);if(playerHP<=0)respawnPlayer(now);}allies.forEach(a=>{if(a.userData.hp>0&&Math.hypot(a.position.x-bad.position.x,a.position.z-bad.position.z)<1.8&&now-a.userData.lastSCPHit>=3000){a.userData.lastSCPHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;a.userData.respawnAt=now+6000;if(scpTarget?.kind==='survivor'&&scpTarget.index===allies.indexOf(a)){scpTarget=null;scpTargetUntil=0;navPath=[]}}}});
-  document.querySelector('#stats').innerHTML='PLAYER HP '+Math.ceil(playerHP)+'%<br>SURVIVORS '+allies.filter(a=>a.userData.hp>0).map(a=>Math.ceil(a.userData.hp)).join('/')+' HP<br>BOSS '+Math.ceil(bossHP)+' / '+bossMax+' HP ('+Math.ceil(bossHP/bossMax*100)+'%)<br>ALLIES '+allies.length+' · ZOMBIES '+zombies.length+'<br>STAMINA '+Math.floor(stam)+'%';
+  // Shared gravity and collidable ground support for the player and all NPCs.
+   updateSCPGravity(playerObj,dt,true);updateSCPGravity(bad,dt);allies.forEach(a=>{if(a.userData.hp>0&&!a.userData.dead)updateSCPGravity(a,dt)});zombies.forEach(z=>updateSCPGravity(z,dt));
+   document.querySelector('#stats').innerHTML='PLAYER HP '+Math.ceil(playerHP)+'%<br>SURVIVORS '+allies.filter(a=>a.userData.hp>0).map(a=>Math.ceil(a.userData.hp)).join('/')+' HP<br>BOSS '+Math.ceil(bossHP)+' / '+bossMax+' HP ('+Math.ceil(bossHP/bossMax*100)+'%)<br>ALLIES '+allies.length+' · ZOMBIES '+zombies.length+'<br>STAMINA '+Math.floor(stam)+'%';
   document.querySelector('#msg').textContent=dist<12?'Footsteps nearby…':bossHP<=0?'BOSS DEFEATED':'';
  }
  renderer.render(scene,cam);
