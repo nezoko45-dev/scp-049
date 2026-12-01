@@ -333,6 +333,21 @@ function updateSCPGravity(obj,dt,isPlayer=false){
  }
  function scp3DPointClear(x,y,z,r=.42){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
 function scp3DSegmentClear(a,b,r=.42){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.32));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
+function scp3DObjectWrapCandidates(p,goal){
+ const out=[],pad=.72,reach=14,level=p.y;
+ for(const o of scp3DObstacles){
+  if(level+1.25<=o.y-o.h*.5||level+.05>=o.y+o.h*.5)continue;
+  const minX=o.x-o.w*.5-pad,maxX=o.x+o.w*.5+pad,minZ=o.z-o.d*.5-pad,maxZ=o.z+o.d*.5+pad;
+  const nearX=T.MathUtils.clamp(p.x,minX,maxX),nearZ=T.MathUtils.clamp(p.z,minZ,maxZ);
+  if(Math.hypot(nearX-p.x,nearZ-p.z)>reach)continue;
+  // Scan the obstacle's expanded perimeter: corners, edge midpoints, and
+  // projections along each edge let the beam walk around long walls too.
+  const edgeSamples=(a,b,fixed,vertical)=>{const len=Math.abs(b-a),count=Math.max(1,Math.ceil(len/SCP_BEAM_STEP));for(let i=0;i<=count;i++){const t=i/count,v=T.MathUtils.lerp(a,b,t);out.push(vertical?{x:fixed,y:level,z:v,wrap:true}:{x:v,y:level,z:fixed,wrap:true})}};
+  edgeSamples(minX,maxX,minZ,false);edgeSamples(minX,maxX,maxZ,false);
+  edgeSamples(minZ,maxZ,minX,true);edgeSamples(minZ,maxZ,maxX,true);
+ }
+ return out;
+}
 function scpPlan3DBeamRoute(start,goal,owner){
  const stairs=[];for(const stair of scp3DStairs)for(const p of stair.points)stairs.push(p);
  let beam=[{p:{...start},path:[],cost:0,heading:null,visited:new Set()}],best=null,bestScore=Infinity,partial=null,partialScore=Infinity;
@@ -348,10 +363,11 @@ function scpPlan3DBeamRoute(start,goal,owner){
    if(scp3DSegmentClear(state.p,goal)){const score=state.cost+remain;if(score<bestScore){bestScore=score;best=[start,...state.path,goal]}}
    const candidates=[];
    for(let i=0;i<SCP_BEAM_DIRECTIONS;i++){const angle=i*Math.PI*2/SCP_BEAM_DIRECTIONS;candidates.push({x:state.p.x+Math.sin(angle)*SCP_BEAM_STEP,y:state.p.y,z:state.p.z+Math.cos(angle)*SCP_BEAM_STEP})}
+   for(const q of scp3DObjectWrapCandidates(state.p,goal))candidates.push(q);
    for(const q of stairs)if(Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)<=3.35)candidates.push({...q});
    for(const q of candidates){
     const k=key(q),distance=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
-    if(state.visited.has(k)||distance<.25||distance>4.2||!scp3DSegmentClear(state.p,q))continue;
+    if(state.visited.has(k)||distance<.25||distance>(q.wrap?7.2:4.2)||!scp3DSegmentClear(state.p,q))continue;
     const heading=Math.atan2(q.x-state.p.x,q.z-state.p.z),turn=state.heading===null?0:Math.abs(Math.atan2(Math.sin(heading-state.heading),Math.cos(heading-state.heading)));
     const cost=state.cost+distance+turn*.14+Math.abs(q.y-state.p.y)*.04,heuristic=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z),visited=new Set(state.visited);visited.add(k);
     next.push({p:q,path:[...state.path,q],visited,cost,heading,score:cost+heuristic*1.08});
