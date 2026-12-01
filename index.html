@@ -2532,6 +2532,7 @@ function frame(now){
   if(f||side){
    // Player has no collision/grid restrictions: move freely through the facility.
    p.x+=dx;p.z+=dz;
+   const stair=scp3DStairAt(p.x,p.y-1.7,p.z);if(stair){const t=T.MathUtils.clamp((p.z-(stair.minZ+.6))/12,0,1);p.y=1.7+T.MathUtils.lerp(stair.fromY,stair.toY,t)}else p.y=scp3DLevel(p.y-1.7)+1.7;
    noise=sprint?1:.15
   }else noise*=.95;
   let ex=p.x-bad.position.x,ez=p.z-bad.position.z,dist=Math.hypot(ex,ez);
