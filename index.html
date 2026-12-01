@@ -357,14 +357,14 @@ function scpPlan3DBeamRoute(start,goal,owner){
    }
   }
   next.sort((x,y)=>x.score-y.score);beam=next.slice(0,SCP_BEAM_WIDTH);
-  if(owner)owner.userData.jsonGroundBeamDebug={candidates:next.slice(0,72).map(q=>q.p),branches:beam.map(q=>[start,...q.path]),route:best||partial||null,at:performance.now()};
+  if(owner){const ud=owner.userData||(owner.userData={});ud.jsonGroundBeamDebug={candidates:next.slice(0,72).map(q=>({...q.p})),branches:beam.map(q=>[...q.path].map(p=>({...p}))),route:(best||partial||null)?.map(p=>({...p})),origin:{...start},at:performance.now()};}
   if(best&&best.length>1)break;
  }
  const result=best||partial;
  if(!result||result.length<2){if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:[],route:null,at:performance.now()};return null}
  return result;
 }
-function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||now-(ud.scp3DRouteAt||0)>520){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dz);if(d<.04)return false;const horizontalDistance=Math.hypot(dx,dz),step=Math.min(speed*fd,horizontalDistance),n={x:p.x+dx/Math.max(horizontalDistance,.0001)*step,y:p.y,z:p.z+dz/Math.max(horizontalDistance,.0001)*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,0,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
+function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||((ud.scp3DRouteIndex||1)>=route.length-1&&Math.hypot(goal.x-p.x,goal.z-p.z)>1.2)){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dz);if(d<.04)return false;const horizontalDistance=Math.hypot(dx,dz),step=Math.min(speed*fd,horizontalDistance),n={x:p.x+dx/Math.max(horizontalDistance,.0001)*step,y:p.y,z:p.z+dz/Math.max(horizontalDistance,.0001)*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,0,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
 
 function drawSCPBeamSearchGizmo(obj){
  const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
@@ -378,7 +378,7 @@ function drawSCPBeamSearchGizmo(obj){
  for(const branch of debug.branches||[])addLine(branch,0x268cff,.48);
  const candidates=debug.candidates||[];
  if(candidates.length){const verts=[];for(const q of candidates)verts.push(q.x,(q.y??0)+.25,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x35eaff,size:.16,sizeAttenuation:true,depthTest:false})));}
- const route=ud.jsonGroundRoute||debug.route;if(route?.length>1)addLine(route,0xff9b24,1);
+ const route=debug.route;if(route?.length>1)addLine(route,0xff9b24,1);
  group.visible=true;
 }
 function moveSCPJsonGroundAI(obj,target,speed,dt){
