@@ -319,15 +319,15 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   const ud=obj.userData||(obj.userData={}),v=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());
   const p=obj.position,footOffset=isPlayer?1.7:0,radius=isPlayer?.32:.42,footY=p.y-footOffset;
   const probeY=footY+.14;let support=null;
-  const playerStair=isPlayer?scp3DStairAt(p.x,footY,p.z):null;
-  if(playerStair){const t=T.MathUtils.clamp((p.z-(playerStair.minZ+.6))/12,0,1);support={y:T.MathUtils.lerp(playerStair.fromY,playerStair.toY,t)}}
-  if(!playerStair)for(const q of scp3DGroundSurfaces){
+  const stair= scp3DStairs.find(q=>p.x>=q.minX&&p.x<=q.maxX&&p.z>=q.minZ&&p.z<=q.maxZ) || null;
+  if(stair){const t=T.MathUtils.clamp((p.z-(stair.minZ+.6))/12,0,1);support={y:T.MathUtils.lerp(stair.fromY,stair.toY,t),stair:true}}
+  if(!stair)for(const q of scp3DGroundSurfaces){
    if(p.x<q.minX-radius||p.x>q.maxX+radius||p.z<q.minZ-radius||p.z>q.maxZ+radius)continue;
    if(q.y<=probeY&&(!support||q.y>support.y))support=q;
   }
   v.y=Math.max(-32,v.y-24*dt);
   let nextFoot=footY+v.y*dt;
-  if(support&&nextFoot<=support.y+.035&&footY>=support.y-.9){nextFoot=support.y;v.y=0;ud.grounded=true;ud.groundHeight=support.y}
+  if(support&&((support.stair&&footY>=support.y-1.35&&footY<=support.y+1.1)||(nextFoot<=support.y+.035&&footY>=support.y-.9))){nextFoot=support.y;v.y=0;ud.grounded=true;ud.groundHeight=support.y}
   else{ud.grounded=false;if(nextFoot< -24){nextFoot=-24;v.y=0}}
   p.y=nextFoot+footOffset;
  }
@@ -364,7 +364,7 @@ function scpPlan3DBeamRoute(start,goal,owner){
  if(!result||result.length<2){if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:[],route:null,at:performance.now()};return null}
  return result;
 }
-function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||now-(ud.scp3DRouteAt||0)>520){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].y-p.y,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dy,dz);if(d<.04)return false;const step=Math.min(speed*fd,d),n={x:p.x+dx/d*step,y:p.y+dy/d*step,z:p.z+dz/d*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,dy/d*speed,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
+function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||now-(ud.scp3DRouteAt||0)>520){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dz);if(d<.04)return false;const horizontalDistance=Math.hypot(dx,dz),step=Math.min(speed*fd,horizontalDistance),n={x:p.x+dx/Math.max(horizontalDistance,.0001)*step,y:p.y,z:p.z+dz/Math.max(horizontalDistance,.0001)*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,0,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
 
 function drawSCPBeamSearchGizmo(obj){
  const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
