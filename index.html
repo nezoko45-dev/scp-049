@@ -2412,14 +2412,26 @@ function frame(now){
   if(now-lastAutomaticZombieSpawn>28000&&zombies.length<8){lastAutomaticZombieSpawn=now;spawnZombie();}
   if(heatNumbersVisible)refreshHeatNumbers();
   allies.forEach(a=>{if(a.userData.hp<=0){if(!a.userData.respawnAt)a.userData.respawnAt=now+6000;if(now>=a.userData.respawnAt){
+    // Respawn only on loaded, walkable JSON-ground. Random world coordinates
+    // could land outside streamed chunks, leaving the survivor without a route.
+    const playerPos=ctl.getObject().position;
+    let spawn=null;
+    for(let i=0;i<72&&!spawn;i++){
+     const angle=Math.random()*Math.PI*2,range=5+Math.random()*11;
+     const x=playerPos.x+Math.cos(angle)*range,z=playerPos.z+Math.sin(angle)*range;
+     if(scpGroundPointWalkable(x,z,.12))spawn={x,z};
+    }
+    if(!spawn&&scpGroundPointWalkable(playerPos.x,playerPos.z,.12))spawn={x:playerPos.x+1.1,z:playerPos.z};
+    if(!spawn){a.userData.respawnAt=now+700;a.userData.dead=true;a.visible=false;return;}
+    a.position.set(spawn.x,0,spawn.z);
     a.userData.hp=150;a.userData.dead=false;a.visible=true;
-    a.position.set((Math.random()-.5)*18,0,12+Math.random()*12);
     // Clear stale movement state so every respawn starts a fresh beam search.
     a.userData.path=[];a.userData.jsonGroundRoute=null;a.userData.jsonGroundRouteIndex=1;
     a.userData.jsonGroundRouteAt=0;a.userData.jsonGroundRouteRevision=-1;
     a.userData.jsonGroundTargetX=Infinity;a.userData.jsonGroundTargetZ=Infinity;
     a.userData.jsonGroundHeading=undefined;a.userData.jsonGroundBeamDebug=null;
-    a.userData.velocity?.set?.(0,0,0);a.userData.lastBossAttack=0;
+    a.userData.navigationMode='respawn-replan';a.userData.velocity||(a.userData.velocity=new T.Vector3());
+    a.userData.velocity.set(0,0,0);a.userData.lastBossAttack=0;a.userData.lastSCPHit=now;
     a.userData.dodgePhase=Math.random()*Math.PI*2;a.userData.respawnAt=0;
     if(a.userData.beamGizmoGroup)a.userData.beamGizmoGroup.visible=false;
    }else{a.userData.dead=true;a.visible=false;return;}}
