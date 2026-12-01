@@ -337,11 +337,12 @@ function scp3DObjectWrapCandidates(p,goal){
  const out=[],pad=.72,reach=14,level=p.y;
  for(const o of scp3DObstacles){
   if(level+1.25<=o.y-o.h*.5||level+.05>=o.y+o.h*.5)continue;
+  // Only scan obstacles whose actual bounds are within this NPC's local radius.
+  // The generated points still follow the obstacle's fixed world-space edges.
+  const nearX=T.MathUtils.clamp(p.x,o.x-o.w*.5,o.x+o.w*.5);
+  const nearZ=T.MathUtils.clamp(p.z,o.z-o.d*.5,o.z+o.d*.5);
+  if(Math.hypot(p.x-nearX,p.z-nearZ)>reach)continue;
   const minX=o.x-o.w*.5-pad,maxX=o.x+o.w*.5+pad,minZ=o.z-o.d*.5-pad,maxZ=o.z+o.d*.5+pad;
-  // Generate these coordinates from the obstacle's world-space bounds only.
-  // They do not orbit, trail, or recenter around the NPC.
-  // Scan the obstacle's expanded perimeter: corners, edge midpoints, and
-  // projections along each edge let the beam walk around long walls too.
   const edgeSamples=(a,b,fixed,vertical)=>{const len=Math.abs(b-a),count=Math.max(1,Math.ceil(len/SCP_BEAM_STEP));for(let i=0;i<=count;i++){const t=i/count,v=T.MathUtils.lerp(a,b,t);out.push(vertical?{x:fixed,y:level,z:v,wrap:true}:{x:v,y:level,z:fixed,wrap:true})}};
   edgeSamples(minX,maxX,minZ,false);edgeSamples(minX,maxX,maxZ,false);
   edgeSamples(minZ,maxZ,minX,true);edgeSamples(minZ,maxZ,maxX,true);
