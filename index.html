@@ -234,7 +234,8 @@ function scpClippedNavInside(x,z){
 }
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
-const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d});navMeshes.push(a)}}
+const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});navMeshes.push(a)}}
+function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);scp3DObstacles.push({x,z,w,d,y,h});return a}
 /* SCP-049's navigation source is the JSON ground map, not rendered geometry.
    Each streamed floor chunk adds walkable bounds; every generated wall writes
    its rectangular cutout directly into that chunk's JSON-backed nav record. */
@@ -309,6 +310,14 @@ function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg,owner=null){
  while(at<best.length-1){let nextIndex=at+1;for(let j=best.length-1;j>at+1;j--)if(scpGroundSegmentClear(best[at].x,best[at].z,best[j].x,best[j].z)){nextIndex=j;break}smooth.push(best[nextIndex]);at=nextIndex}
  return smooth;
 }
+const SCP_STORY_HEIGHT=6,SCP_BEAM_DEPTH=7,SCP_BEAM_WIDTH=10,SCP_BEAM_DIRECTIONS=19,SCP_BEAM_STEP=2.6;
+function scp3DLevel(y){return Math.round(y/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT}
+function scp3DStairAt(x,y,z){for(const q of scp3DStairs)if(x>=q.minX&&x<=q.maxX&&z>=q.minZ&&z<=q.maxZ&&y>=q.minY&&y<=q.maxY)return q;return null}
+function scp3DPointClear(x,y,z,r=.42){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
+function scp3DSegmentClear(a,b,r=.42){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.32));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
+function scpPlan3DBeamRoute(start,goal,owner){const stairs=[];for(const stair of scp3DStairs)for(const p of stair.points)stairs.push(p);let beam=[{p:{...start},path:[],cost:0,heading:null,visited:new Set()}],best=null,bestScore=Infinity;const key=p=>Math.round(p.x*2)+','+Math.round(p.y*2)+','+Math.round(p.z*2);for(let depth=0;depth<SCP_BEAM_DEPTH&&beam.length;depth++){const next=[];for(const state of beam){const remain=Math.hypot(goal.x-state.p.x,goal.y-state.p.y,goal.z-state.p.z);if(scp3DSegmentClear(state.p,goal)){const score=state.cost+remain;if(score<bestScore){bestScore=score;best=[start,...state.path,goal]}}const candidates=[];for(let i=0;i<SCP_BEAM_DIRECTIONS;i++){const a=i*Math.PI*2/SCP_BEAM_DIRECTIONS;candidates.push({x:state.p.x+Math.sin(a)*SCP_BEAM_STEP,y:state.p.y,z:state.p.z+Math.cos(a)*SCP_BEAM_STEP})}for(const q of stairs)if(Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)<=3.35)candidates.push({...q});for(const q of candidates){const k=key(q),d=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);if(state.visited.has(k)||d<.25||d>4.2||!scp3DSegmentClear(state.p,q))continue;const angle=Math.atan2(q.x-state.p.x,q.z-state.p.z),turn=state.heading===null?0:Math.abs(Math.atan2(Math.sin(angle-state.heading),Math.cos(angle-state.heading))),cost=state.cost+d+turn*.14+Math.abs(q.y-state.p.y)*.04,heuristic=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z),visited=new Set(state.visited);visited.add(k);next.push({p:q,path:[...state.path,q],visited,cost,heading:angle,score:cost+heuristic*1.08})}}next.sort((a,b)=>a.score-b.score);beam=next.slice(0,SCP_BEAM_WIDTH);if(owner)owner.userData.jsonGroundBeamDebug={candidates:next.slice(0,72).map(q=>q.p),branches:beam.map(q=>[start,...q.path]),route:best||null,at:performance.now()}}if(!best){if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:[],route:null,at:performance.now()};return null}return best}
+function moveSCP3DBeamAI(obj,target,speed,dt){const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y,goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},start={x:p.x,y:scp3DLevel(p.y),z:p.z},now=performance.now();let route=ud.scp3DRoute;const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>1;if(!route||moved||now-(ud.scp3DRouteAt||0)>520){route=scpPlan3DBeamRoute(start,goal,obj);ud.scp3DRoute=route;ud.scp3DRouteAt=now;ud.scp3DGoalX=goal.x;ud.scp3DGoalY=goal.y;ud.scp3DGoalZ=goal.z;ud.scp3DRouteIndex=1}if(!route||route.length<2){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='3d-beam-no-route';return false}let i=ud.scp3DRouteIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].y-p.y,route[i].z-p.z)<.62)i++;ud.scp3DRouteIndex=i;const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,d=Math.hypot(dx,dy,dz);if(d<.04)return false;const step=Math.min(speed*fd,d),n={x:p.x+dx/d*step,y:p.y+dy/d*step,z:p.z+dz/d*step};if(!scp3DSegmentClear(p,n)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}p.set(n.x,n.y,n.z);v.set(dx/d*speed,dy/d*speed,dz/d*speed);if(Math.hypot(dx,dz)>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='3d-multistep-beam';return step>.0001}
+
 function drawSCPBeamSearchGizmo(obj){
  const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
  if(!scpRayGizmos||!debug){if(ud.beamGizmoGroup)ud.beamGizmoGroup.visible=false;return}
@@ -317,10 +326,10 @@ function drawSCPBeamSearchGizmo(obj){
  if(performance.now()-(ud.beamGizmoAt||0)<140){group.visible=true;return}
  ud.beamGizmoAt=performance.now();
  while(group.children.length){const item=group.children[0];group.remove(item);item.geometry?.dispose();if(Array.isArray(item.material))item.material.forEach(m=>m.dispose());else item.material?.dispose()}
- const addLine=(points,color,opacity=0.72)=>{if(points.length<2)return;const verts=[];for(const q of points)verts.push(q.x,.22,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Line(geo,new T.LineBasicMaterial({color,transparent:true,opacity,depthTest:false})))};
+ const addLine=(points,color,opacity=0.72)=>{if(points.length<2)return;const verts=[];for(const q of points)verts.push(q.x,(q.y??0)+.22,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Line(geo,new T.LineBasicMaterial({color,transparent:true,opacity,depthTest:false})))};
  for(const branch of debug.branches||[])addLine(branch,0x268cff,.48);
  const candidates=debug.candidates||[];
- if(candidates.length){const verts=[];for(const q of candidates)verts.push(q.x,.25,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x35eaff,size:.16,sizeAttenuation:true,depthTest:false})));}
+ if(candidates.length){const verts=[];for(const q of candidates)verts.push(q.x,(q.y??0)+.25,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x35eaff,size:.16,sizeAttenuation:true,depthTest:false})));}
  const route=ud.jsonGroundRoute||debug.route;if(route?.length>1)addLine(route,0xff9b24,1);
  group.visible=true;
 }
@@ -1153,6 +1162,9 @@ function expandNavToChunk(cx,cz){
 function makeFacilityChunk(cx,cz){
  const key=cx+','+cz;if(facilityChunks.has(key))return;facilityChunks.add(key);expandNavToChunk(cx,cz);
  const floor=new T.Mesh(new T.BoxGeometry(40,.4,40),mats[0]);floor.position.set(cx+20,-.2,cz+20);floor.userData.navigationFloor=true;scene.add(floor);navMeshes.push(floor);
+ const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);scene.add(q)};
+ for(const level of [6,12]){addDeck(level,cx+20,cz+3.5,40,7);addDeck(level,cx+20,cz+31,40,18);addDeck(level,cx+3.5,cz+14,7,14);addDeck(level,cx+28.5,cz+14,23,14);B3D(cx+20,level+2,cz+26,40,4,1,1);B3D(cx+29,level+2,cz+14,1,4,16,1)}
+ for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12)B3D(x,fromY+(i+1)*.5-.25,z0+i+.5,4,(i+1)*.5,1,2)}scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
  // Boundary walls; leave openings for connected hallways on each side.
  // Global grid chunks must connect at their shared borders; interior partitions still form the maze.
  const openN=true,openS=true,openW=true,openE=true;
@@ -2446,7 +2458,7 @@ function frame(now){
     const radius=3.05+Math.sin(now*.0034+phase*1.7)*.72;
     chaseTarget={position:{x:bad.position.x+Math.cos(angle)*radius,y:a.position.y,z:bad.position.z+Math.sin(angle)*radius}};
    }
-   if(scpGroundNavState.ready)moveSCPJsonGroundAI(a,chaseTarget,a.userData.speed||1.8,dt);
+   if(scpGroundNavState.ready)moveSCP3DBeamAI(a,chaseTarget,a.userData.speed||1.8,dt);
    else{a.userData.velocity||(a.userData.velocity=new T.Vector3());a.userData.velocity.multiplyScalar(Math.exp(-7*dt));}
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
@@ -2491,7 +2503,7 @@ function frame(now){
    const target=ud.targetObj||null;
    const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
-   if(target&&d>1.05)zombieMoved=scpGroundNavState.ready?moveSCPJsonGroundAI(z,target,2.35,dt):moveSCPPolygonAI(z,target,2.35,dt);
+   if(target&&d>1.05)zombieMoved=moveSCP3DBeamAI(z,target,2.35,dt);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else zombieMoved=moveSCPPolygonAI(z,null,1.35,dt);
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
@@ -2559,7 +2571,7 @@ function frame(now){
   // Facility JSON occupancy-map routing owns all blocked-corridor navigation.
   scpParticleTrail.visible=false;scpParticleGeometry.setDrawRange(0,0);
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPJsonGroundAI(bad,targetObj,3.2,dt);
+  if(targetValid)scpMoved=moveSCP3DBeamAI(bad,targetObj,3.2,dt);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
