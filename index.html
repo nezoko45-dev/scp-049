@@ -1208,7 +1208,7 @@ function expandNavToChunk(cx,cz){
 function makeFacilityChunk(cx,cz){
  const key=cx+','+cz;if(facilityChunks.has(key))return;facilityChunks.add(key);expandNavToChunk(cx,cz);
  const floor=new T.Mesh(new T.BoxGeometry(40,.4,40),mats[0]);floor.position.set(cx+20,-.2,cz+20);floor.userData.navigationFloor=true;scene.add(floor);navMeshes.push(floor);addSCPGroundSurface(cx+20,cz+20,40,40,0);
- const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);q.userData.navigationFloor=true;scene.add(q);navMeshes.push(q);addSCPGroundSurface(x,z,w,d,level)};
+ const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);q.userData.navigationFloor=true;scene.add(q);addSCPGroundSurface(x,z,w,d,level)};
  for(const level of [6,12]){addDeck(level,cx+20,cz+3.5,40,7);addDeck(level,cx+20,cz+31,40,18);addDeck(level,cx+3.5,cz+14,7,14);addDeck(level,cx+28.5,cz+14,23,14);B3D(cx+20,level+2,cz+26,40,4,1,1);B3D(cx+29,level+2,cz+14,1,4,16,1)}
  for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12){const topY=fromY+(i+1)*.5;B3D(x,topY-.25,z0+i+.5,4,.5,1,2);addSCPGroundSurface(x,z0+i+.5,4,1,topY)}}scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
  // Boundary walls; leave openings for connected hallways on each side.
