@@ -338,8 +338,8 @@ function scp3DObjectWrapCandidates(p,goal){
  for(const o of scp3DObstacles){
   if(level+1.25<=o.y-o.h*.5||level+.05>=o.y+o.h*.5)continue;
   const minX=o.x-o.w*.5-pad,maxX=o.x+o.w*.5+pad,minZ=o.z-o.d*.5-pad,maxZ=o.z+o.d*.5+pad;
-  const nearX=T.MathUtils.clamp(p.x,minX,maxX),nearZ=T.MathUtils.clamp(p.z,minZ,maxZ);
-  if(Math.hypot(nearX-p.x,nearZ-p.z)>reach)continue;
+  // Generate these coordinates from the obstacle's world-space bounds only.
+  // They do not orbit, trail, or recenter around the NPC.
   // Scan the obstacle's expanded perimeter: corners, edge midpoints, and
   // projections along each edge let the beam walk around long walls too.
   const edgeSamples=(a,b,fixed,vertical)=>{const len=Math.abs(b-a),count=Math.max(1,Math.ceil(len/SCP_BEAM_STEP));for(let i=0;i<=count;i++){const t=i/count,v=T.MathUtils.lerp(a,b,t);out.push(vertical?{x:fixed,y:level,z:v,wrap:true}:{x:v,y:level,z:fixed,wrap:true})}};
@@ -351,7 +351,7 @@ function scp3DObjectWrapCandidates(p,goal){
 function scpPlan3DBeamRoute(start,goal,owner){
  const stairs=[];for(const stair of scp3DStairs)for(const p of stair.points)stairs.push(p);
  let beam=[{p:{...start},path:[],cost:0,heading:null,visited:new Set()}],best=null,bestScore=Infinity,partial=null,partialScore=Infinity;
- const exploredPoints=[],exploredBranches=[],exploredKeys=new Set();
+ const wrapCandidates=scp3DObjectWrapCandidates(start,goal),exploredBranches=[],exploredKeys=new Set();
  const key=p=>Math.round(p.x*2)+','+Math.round(p.y*2)+','+Math.round(p.z*2);
  for(let depth=0;depth<SCP_BEAM_DEPTH&&beam.length;depth++){
   const next=[];
@@ -363,7 +363,7 @@ function scpPlan3DBeamRoute(start,goal,owner){
    if(scp3DSegmentClear(state.p,goal)){const score=state.cost+remain;if(score<bestScore){bestScore=score;best=[start,...state.path,goal]}}
    const candidates=[];
    for(let i=0;i<SCP_BEAM_DIRECTIONS;i++){const angle=i*Math.PI*2/SCP_BEAM_DIRECTIONS;candidates.push({x:state.p.x+Math.sin(angle)*SCP_BEAM_STEP,y:state.p.y,z:state.p.z+Math.cos(angle)*SCP_BEAM_STEP})}
-   for(const q of scp3DObjectWrapCandidates(state.p,goal))candidates.push(q);
+   for(const q of wrapCandidates)if(Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)<=7.2)candidates.push(q);
    for(const q of stairs)if(Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)<=3.35)candidates.push({...q});
    for(const q of candidates){
     const k=key(q),distance=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
@@ -374,11 +374,10 @@ function scpPlan3DBeamRoute(start,goal,owner){
    }
   }
   next.sort((x,y)=>x.score-y.score);
-  for(const q of next){const k=key(q.p);if(!exploredKeys.has(k)){exploredKeys.add(k);exploredPoints.push({...q.p})}}
   const layer=next.slice(0,SCP_BEAM_WIDTH).map(q=>[start,...q.path].map(p=>({...p})));
   exploredBranches.push(...layer);
   beam=next.slice(0,SCP_BEAM_WIDTH);
-  if(owner){const ud=owner.userData||(owner.userData={});ud.jsonGroundBeamDebug={candidates:exploredPoints.slice(-600).map(p=>({...p})),branches:exploredBranches.slice(-80).map(path=>path.map(p=>({...p}))),route:(best||partial||null)?.map(p=>({...p})),origin:{...start},at:performance.now()};}
+  if(owner){const ud=owner.userData||(owner.userData={});ud.jsonGroundBeamDebug={candidates:wrapCandidates.map(p=>({...p})),branches:exploredBranches.slice(-80).map(path=>path.map(p=>({...p}))),route:(best||partial||null)?.map(p=>({...p})),origin:{...start},at:performance.now()};}
   if(best&&best.length>1)break;
  }
  const result=best||partial;
