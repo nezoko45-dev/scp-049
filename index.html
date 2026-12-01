@@ -319,7 +319,9 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   const ud=obj.userData||(obj.userData={}),v=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());
   const p=obj.position,footOffset=isPlayer?1.7:0,radius=isPlayer?.32:.42,footY=p.y-footOffset;
   const probeY=footY+.14;let support=null;
-  for(const q of scp3DGroundSurfaces){
+  const playerStair=isPlayer?scp3DStairAt(p.x,footY,p.z):null;
+  if(playerStair){const t=T.MathUtils.clamp((p.z-(playerStair.minZ+.6))/12,0,1);support={y:T.MathUtils.lerp(playerStair.fromY,playerStair.toY,t)}}
+  if(!playerStair)for(const q of scp3DGroundSurfaces){
    if(p.x<q.minX-radius||p.x>q.maxX+radius||p.z<q.minZ-radius||p.z>q.maxZ+radius)continue;
    if(q.y<=probeY&&(!support||q.y>support.y))support=q;
   }
