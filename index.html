@@ -331,8 +331,8 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   else{ud.grounded=false;if(nextFoot< -24){nextFoot=-24;v.y=0}}
   p.y=nextFoot+footOffset;
  }
- function scp3DPointClear(x,y,z,r=.42){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
-function scp3DSegmentClear(a,b,r=.42){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.32));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
+ function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundSurfaces)if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
+function scp3DSegmentClear(a,b,r=.58){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.32));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
 function scp3DObjectWrapCandidates(p,goal){
  const out=[],pad=.72,reach=9,level=p.y;
  for(const o of scp3DObstacles){
@@ -1264,6 +1264,12 @@ function streamFacility(now){
  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)makeFacilityChunk(chunkX+dx*40,chunkZ+dz*40);
  const bx=Math.floor(bad.position.x/40)*40,bz=Math.floor(bad.position.z/40)*40;
  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)makeFacilityChunk(bx+dx*40,bz+dz*40);
+ // NPCs can roam away from both the player and SCP. Stream a 3x3 floor neighborhood
+ // around every living survivor and zombie so their ground support never disappears.
+ for(const npc of [...(allies||[]),...(zombies||[])])if(npc?.userData?.hp>0&&!npc.userData.dead){
+  const nx=Math.floor(npc.position.x/40)*40,nz=Math.floor(npc.position.z/40)*40;
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)makeFacilityChunk(nx+dx*40,nz+dz*40);
+ }
  // Keep current paths fresh against the expanded navigation grid.
  if(navPath.length&&now-lastPathAt>900){navPath=[];lastPathAt=0}
  allies.forEach(a=>{if(a.userData.hp>0&&a.userData.pathAt&&now-a.userData.pathAt>1400)a.userData.path=[]});
