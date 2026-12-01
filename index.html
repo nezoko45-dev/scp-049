@@ -2438,6 +2438,12 @@ function frame(now){
     const choices=movingPool.filter(t=>t.obj!==ud.targetObj);
     const ranked=choices.sort((a,b)=>(b.moveSpeed*2-b.distance*.035)-(a.moveSpeed*2-a.distance*.035));
     let pick=ranked[0]||null;
+    if(!pick){
+     // If nobody is moving, this zombie hunts the nearest living survivor.
+     pick=pool.filter(t=>t.kind==='survivor')
+      .map(t=>({...t,distance:Math.hypot(t.obj.position.x-z.position.x,t.obj.position.z-z.position.z),moveSpeed:0}))
+      .sort((a,b)=>a.distance-b.distance)[0]||null;
+    }
     if(!pick&&ud.targetObj){
      const held=pool.find(t=>t.obj===ud.targetObj);
      if(held)pick={...held,distance:Math.hypot(held.obj.position.x-z.position.x,held.obj.position.z-z.position.z),moveSpeed:0};
@@ -2500,10 +2506,14 @@ function frame(now){
    const choices=movingPool.filter(t=>t.obj!==scpTarget?.obj);
    const ranked=choices.sort((a,b)=>(b.moveSpeed*2-b.distance*.035)-(a.moveSpeed*2-a.distance*.035));
    const held=livingPool.find(t=>t.obj===scpTarget?.obj)||null;
-   const nearest=livingPool.filter(t=>t.obj!==scpTarget?.obj)
+   const nearestSurvivor=livingPool.filter(t=>t.kind==='survivor')
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
     .sort((a,b)=>a.distance-b.distance)[0]||null;
-   const pick=ranked[0]||held||nearest;
+   const nearest=livingPool
+    .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
+    .sort((a,b)=>a.distance-b.distance)[0]||null;
+   // Moving victims still win; if nobody moves, hunt the nearest survivor.
+   const pick=ranked[0]||nearestSurvivor||held||nearest;
    if(pick){scpTarget={kind:pick.kind,obj:pick.obj,index:pick.index};scpTargetUntil=now+11000}
    else{scpTarget=null;scpTargetUntil=0}
   }
