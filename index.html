@@ -434,8 +434,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';return false}
- const p=obj.position,now=performance.now();
- const draw=records=>{if(now-(ud.candidateRayDrawAt||0)>100){ud.candidateRayDrawAt=now;updateSCPCandidateRayGizmos(obj,records)}};
+ const p=obj.position;
  const dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';ud.candidateRayEnd=null;ud.navigationMode='target-reached';return false}
  // Always test the direct target ray first. As soon as it clears, abandon
@@ -444,10 +443,8 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const targetRay={x:target.position.x,y:p.y,z:target.position.z,kind:'target-los'};
  const targetClear=scpCandidateRayClear(p,targetRay,targetObstacles,.58);
  if(targetClear){
-  if(now-(ud.candidateRayDrawAt||0)>100){
-   ud.candidateRayDrawAt=now;
-   updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:true}]);
-  }
+  // Refresh the target-ray gizmo on every movement frame.
+  updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:true}]);
   ud.candidateMovePhase='target';
   ud.candidateRayEnd=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
@@ -456,8 +453,12 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   ud.navigationMode='following-clear-target-ray';
   return true;
  }
- // The target ray is blocked: follow one clear candidate segment. Keep that
- // segment locked until its endpoint, then choose another while LOS is blocked.
+ // The target ray is blocked: rebuild and redraw object-candidate rays
+ // every frame, including while following a previously selected segment.
+ const plan=scpBuildRayCandidates(obj,target,.58);
+ updateSCPCandidateRayGizmos(obj,plan.records);
+ // Follow one clear candidate segment. Keep that segment locked until its
+ // endpoint, then choose another while LOS is blocked.
  if(ud.candidateMovePhase==='following-ray'&&ud.candidateRayEnd){
   const ex=ud.candidateRayEnd.x-p.x,ez=ud.candidateRayEnd.z-p.z,left=Math.hypot(ex,ez);
   if(left>.18){
@@ -470,14 +471,6 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
    }
   }
   ud.candidateMovePhase='ray';ud.candidateRayEnd=null;
- }
- const plan=scpBuildRayCandidates(obj,target,.58);
- // Draw the target ray plus every obstacle-corner/side candidate ray together.
- // This update happens after candidate generation so the gizmo visibly shows
- // the actual candidate endpoints rather than only the target LOS ray.
- if(now-(ud.candidateRayDrawAt||0)>100){
-  ud.candidateRayDrawAt=now;
-  updateSCPCandidateRayGizmos(obj,plan.records);
  }
  const chosen=plan.best;
  if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-candidate-ray';return false}
