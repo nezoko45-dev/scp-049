@@ -423,7 +423,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  const starts=[];
  for(let i=0;i<candidates.length;i++)if(scpCandidateSegmentClear(p,candidates[i],corridorObstacles,radius))starts.push(i);
  let bestPath=[],bestCost=Infinity,expanded=0;
- const maxDepth=20,maxExpanded=1400;
+ const maxDepth=16,maxExpanded=420;
  const walk=(index,path,visited,length)=>{
   if(expanded++>=maxExpanded)return;
   const here=candidates[index],goal={x:tx,y:p.y,z:tz};
@@ -471,7 +471,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  let plan=ud.candidatePlan;
  const targetShift=plan?Math.hypot(target.position.x-plan.targetX,target.position.z-plan.targetZ):Infinity;
  const originShift=plan?Math.hypot(p.x-plan.originX,p.z-plan.originZ):Infinity;
- if(!plan||now-plan.time>450||targetShift>1.8||originShift>2.4||plan.level!==scp3DLevel(p.y)){
+ if(!plan||now-plan.time>850||targetShift>2.4||originShift>3.2||plan.level!==scp3DLevel(p.y)){
   plan=scpBuildRayCandidates(obj,target,.58);
   ud.candidatePlan={...plan,time:now,targetX:target.position.x,targetZ:target.position.z,originX:p.x,originZ:p.z,level:scp3DLevel(p.y)};
   ud.candidatePlanDirty=true;
