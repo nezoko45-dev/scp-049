@@ -501,7 +501,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  const goal={x:tx,y:ty,z:tz};
  const heuristic=q=>Math.hypot(tx-q.x,tz-q.z)+Math.abs(ty-q.y)*1.4;
  const stateScore=state=>state.length+heuristic(candidates[state.index])*1.12+state.turnPenalty;
- const starts.sort((a,b)=>{
+ starts.sort((a,b)=>{
   const qa=candidates[a],qb=candidates[b];
   return heuristic(qa)-heuristic(qb);
  });
