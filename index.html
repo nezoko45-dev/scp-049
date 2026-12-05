@@ -466,6 +466,17 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   ud.candidateMovePhase='direct';ud.candidateDirectUntil=now+650;
  }
  if(ud.candidateMovePhase==='direct'){
+  const chase=ud.candidateRayTarget||target;
+  if(chase&&chase!==obj&&chase.userData?.hp!==0&&!chase.userData?.dead){
+   const dx=chase.position.x-p.x,dz=chase.position.z-p.z,distance=Math.hypot(dx,dz);
+   if(distance>stopDistance){
+    const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
+    p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
+    turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+    ud.navigationMode='direct-chase-after-clear-ray';
+    return true;
+   }
+  }
   ud.candidateMovePhase='ray';
  }
  const plan=scpBuildRayCandidates(obj,target,.58);
