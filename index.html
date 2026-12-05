@@ -492,33 +492,76 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   }
   if(scpCandidateSegmentClear(p,q,corridorObstacles,radius))starts.push(i);
  }
- // Search paths with a real 3D exit test at the target's elevation.
+ // Multistep beam search over the obstacle-clear 3D candidate graph.
+ // This planner deliberately does NOT query JSON ground data, floor meshes,
+ // grounded flags, or ground-height probes. Candidate validity comes from
+ // obstacle-volume clearance and the authored 3D stair links above.
  let bestPath=[],bestCost=Infinity,expanded=0;
- const maxDepth=24,maxExpanded=360;
- const walk=(index,path,visited,length)=>{
-  if(expanded++>=maxExpanded)return;
-  const here=candidates[index],goal={x:tx,y:ty,z:tz};
-  if(Math.abs(here.y-ty)<=.9&&scpCandidateSegmentClear(here,goal,corridorObstacles,radius)){
-   const cost=length+Math.hypot(tx-here.x,tz-here.z);
-   if(cost<bestCost){bestCost=cost;bestPath=path.slice()}
-   return;
-  }
-  if(path.length>=maxDepth)return;
-  const next=here.links.filter(i=>!visited.has(i)).sort((a,b)=>{
-   const qa=candidates[a],qb=candidates[b];
-   return (Math.hypot(tx-qa.x,tz-qa.z)+Math.abs(ty-qa.y)*1.4)-(Math.hypot(tx-qb.x,tz-qb.z)+Math.abs(ty-qb.y)*1.4);
-  });
-  for(const ni of next){
-   if(expanded>=maxExpanded)break;
-   const n=candidates[ni],d=Math.hypot(n.x-here.x,n.z-here.z)+Math.abs(n.y-here.y);
-   visited.add(ni);path.push(ni);walk(ni,path,visited,length+d);path.pop();visited.delete(ni);
-  }
- };
+ const beamWidth=18,maxDepth=12,maxExpanded=720;
+ const goal={x:tx,y:ty,z:tz};
+ const heuristic=q=>Math.hypot(tx-q.x,tz-q.z)+Math.abs(ty-q.y)*1.4;
+ const stateScore=state=>state.length+heuristic(candidates[state.index])*1.12+state.turnPenalty;
  starts.sort((a,b)=>{
   const qa=candidates[a],qb=candidates[b];
-  return (Math.hypot(tx-qa.x,tz-qa.z)+Math.abs(ty-qa.y)*1.4)-(Math.hypot(tx-qb.x,tz-qb.z)+Math.abs(ty-qb.y)*1.4);
+  return heuristic(qa)-heuristic(qb);
  });
- for(const i of starts){if(expanded>=maxExpanded)break;const q=candidates[i];walk(i,[i],new Set([i]),Math.hypot(q.x-p.x,q.z-p.z)+Math.abs(q.y-p.y))}
+ let beam=starts.map(index=>{
+  const q=candidates[index];
+  return {index,path:[index],visited:new Set([index]),
+   length:Math.hypot(q.x-p.x,q.z-p.z)+Math.abs(q.y-p.y),turnPenalty:0,
+   previous:{x:p.x,y:p.y,z:p.z}};
+ }).sort((a,b)=>stateScore(a)-stateScore(b)).slice(0,beamWidth);
+ let bestPartial=beam[0]||null,bestPartialScore=bestPartial?stateScore(bestPartial):Infinity;
+ for(let depth=0;depth<maxDepth&&beam.length&&expanded<maxExpanded;depth++){
+  const nextBeam=[],dedupe=new Set();
+  for(const state of beam){
+   if(expanded>=maxExpanded)break;
+   const here=candidates[state.index];
+   if(Math.abs(here.y-ty)<=.9&&scpCandidateSegmentClear(here,goal,corridorObstacles,radius)){
+    const total=state.length+Math.hypot(tx-here.x,tz-here.z);
+    if(total<bestCost){bestCost=total;bestPath=state.path.slice()}
+    continue;
+   }
+   const neighbors=here.links.filter(index=>!state.visited.has(index)).map(index=>{
+    const q=candidates[index],dx=q.x-here.x,dz=q.z-here.z,dy=q.y-here.y;
+    const step=Math.hypot(dx,dz)+Math.abs(dy);
+    const prevDx=here.x-state.previous.x,prevDz=here.z-state.previous.z;
+    const a=Math.hypot(prevDx,prevDz),b=Math.hypot(dx,dz);
+    const bend=a>.001&&b>.001?1-(prevDx*dx+prevDz*dz)/(a*b):0;
+    return {index,q,step,bend};
+   }).sort((a,b)=>(a.step+heuristic(a.q)*1.12+a.bend*.7)-(b.step+heuristic(b.q)*1.12+b.bend*.7));
+   for(const edge of neighbors){
+    if(expanded++>=maxExpanded)break;
+    const key=state.path[0]+":"+edge.index+":"+depth;
+    if(dedupe.has(key))continue;dedupe.add(key);
+    const visited=new Set(state.visited);visited.add(edge.index);
+    const child={index:edge.index,path:[...state.path,edge.index],visited,
+     length:state.length+edge.step,turnPenalty:state.turnPenalty+edge.bend*.7,
+     previous:{x:here.x,y:here.y,z:here.z}};
+    const score=stateScore(child);
+    if(score<bestPartialScore){bestPartial=child;bestPartialScore=score}
+    nextBeam.push(child);
+   }
+  }
+  nextBeam.sort((a,b)=>stateScore(a)-stateScore(b));
+  // Keep a spread of first moves so the beam does not collapse onto one
+  // locally attractive corner when several obstacle sides are viable.
+  const selected=[],firstMoves=new Set();
+  for(const state of nextBeam){
+   const first=state.path[0];
+   if(firstMoves.has(first))continue;
+   firstMoves.add(first);selected.push(state);
+   if(selected.length>=beamWidth)break;
+  }
+  if(selected.length<beamWidth){
+   for(const state of nextBeam){
+    if(selected.includes(state))continue;
+    selected.push(state);if(selected.length>=beamWidth)break;
+   }
+  }
+  beam=selected;
+ }
+ if(!bestPath.length&&bestPartial)bestPath=bestPartial.path.slice();
  // If the bounded graph search cannot connect all the way to the target,
  // never freeze the NPC. Advance to the best reachable object candidate;
  // the plan will be rebuilt after that short step, allowing it to work
