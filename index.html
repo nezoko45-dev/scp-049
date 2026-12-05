@@ -525,7 +525,7 @@ function buildSCPContinuousTrail(start,goal){
  let heading=null;
  const visitKey=q=>Math.round(q.x*1.35)+','+Math.round(q.z*1.35)+','+Math.round(q.y/2);
  visited.add(visitKey(p));
- for(let i=0;i<220;i++){
+ for(let i=0;i<140;i++){
   const gx=goal.x-p.x,gy=goal.y-p.y,gz=goal.z-p.z,distance=Math.hypot(gx,gy,gz);
   if(distance<.9&&scpTrailSegmentClear(p,goal)){points.push({...goal});break}
   const desired=Math.atan2(gx,gz);let best=null,bestScore=-Infinity;
@@ -539,7 +539,7 @@ function buildSCPContinuousTrail(start,goal){
   }
   // Add obstacle tangent/corner points so a wall can be rounded even when
   // every direct-to-goal steering ray is blocked.
-  for(const o of scp3DNearbyObstacles(p.x,p.z,5.5)){
+  const localObstacles=scp3DNearbyObstacles(p.x,p.z,5.5);\n  for(const o of localObstacles){
    if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
    const pad=.82;
    for(const x of [o.x-o.w*.5-pad,o.x+o.w*.5+pad])
