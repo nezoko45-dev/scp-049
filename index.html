@@ -312,8 +312,11 @@ let scpRayGizmosVisible=false;
 const scpCandidateRayObjects=new Set();
 const scpCandidateRayMaterial=new T.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.9});
 function setSCPCandidateRayGizmosVisible(visible){
- scpRayGizmosVisible=!!visible;
- for(const line of scpCandidateRayObjects)line.visible=scpRayGizmosVisible;for(const line of scpSpinRayObjects)line.visible=scpRayGizmosVisible;
+ // G no longer reveals route-connection lines.
+ scpRayGizmosVisible=false;
+ for(const line of scpCandidateRayObjects)line.visible=false;
+ for(const line of scpSpinRayObjects)line.visible=false;
+ if(scpChainViz)scpChainViz.visible=false;
 }
 function scpCandidateSegmentClear(a,b,obstacles,radius=.58){
  const dx=b.x-a.x,dz=b.z-a.z;
@@ -346,28 +349,10 @@ function scpCandidatePointClear(x,z,y,obstacles,radius=.58){
  return true;
 }
 function updateSCPCandidateRayGizmos(obj,records){
- if(!scpRayGizmosVisible)return;
- const ud=obj.userData||(obj.userData={});
- const now=performance.now();
- if(now-(ud.lastCandidateGizmoUpdate||0)<100)return;
- ud.lastCandidateGizmoUpdate=now;
- let line=ud.candidateRayLine;
- if(!line){
-  line=new T.LineSegments(new T.BufferGeometry(),scpCandidateRayMaterial);
-  line.frustumCulled=false;line.visible=true;ud.candidateRayLine=line;
-  scpCandidateRayObjects.add(line);scene.add(line);
- }
- const positions=[],colors=[];
- for(const q of records){
-  const from=q.from||obj.position;
-  positions.push(from.x,from.y+.72,from.z,q.x,q.y+.72,q.z);
-  const c=q.clear?0x39ff9a:0xff4b55;
-  for(let i=0;i<2;i++)colors.push(((c>>16)&255)/255,((c>>8)&255)/255,(c&255)/255);
- }
- const geometry=new T.BufferGeometry();
- geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
- geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
- line.geometry.dispose();line.geometry=geometry;
+ // Route-connection overlays are intentionally disabled; navigation remains
+ // fully active without drawing cyan/green/red candidate-link lines.
+ const line=obj.userData?.candidateRayLine;
+ if(line)line.visible=false;
 }
 function scpCandidateRayTargets(obj,fallback){
  const pool=[];
@@ -393,20 +378,31 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  const floorYs=[p.y];
  if(Math.abs(ty-p.y)>1.1)floorYs.push(ty);
  const addCandidate=(q)=>{const i=candidates.length;candidates.push({...q,links:[]});return i};
- // Ordinary obstacle-edge candidates are generated on both the actor's and
- // target's floors, so the graph can join the correct stair landing.
+ // Each nearby obstacle gets two nested candidate rings. The inner ring
+ // finds the first safe side; the expanded ring adds intermediate clearance
+ // steps so agents can widen their turn around bulky or awkward objects.
+ const ringPairs=[];
+ const obstacleLimit=Math.min(corridorObstacles.length,18);
  for(const floorY of floorYs){
-  for(let oi=0;oi<corridorObstacles.length;oi++){
+  for(let oi=0;oi<obstacleLimit;oi++){
    const o=corridorObstacles[oi];
    if(floorY+1.25<=o.y-o.h*.5||floorY+.05>=o.y+o.h*.5)continue;
-   const pad=radius+.48,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad,mx=(x0+x1)*.5,mz=(z0+z1)*.5,points=[[x0,z0],[mx,z0],[x1,z0],[x1,mz],[x1,z1],[mx,z1],[x0,z1],[x0,mz]],ring=[];
-   for(let ri=0;ri<points.length;ri++){
-    const [x,z]=points[ri];
-    if(!scpCandidatePointClear(x,z,floorY,corridorObstacles,radius))continue;
-    if(candidates.some(q=>Math.abs(q.y-floorY)<.1&&Math.hypot(q.x-x,q.z-z)<.12))continue;
-    ring.push(addCandidate({x,y:floorY,z,kind:'object-candidate',obstacleIndex:oi,ringIndex:ri}));
+   const obstacleRings=[];
+   for(let layer=0;layer<2;layer++){
+    const pad=radius+.34+layer*.95;
+    const x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad;
+    const mx=(x0+x1)*.5,mz=(z0+z1)*.5;
+    const points=[[x0,z0],[mx,z0],[x1,z0],[x1,mz],[x1,z1],[mx,z1],[x0,z1],[x0,mz]],ring=[];
+    for(let ri=0;ri<points.length;ri++){
+     const [x,z]=points[ri];
+     if(!scpCandidatePointClear(x,z,floorY,corridorObstacles,radius))continue;
+     if(candidates.length>=520)break;
+     if(candidates.some(q=>Math.abs(q.y-floorY)<.1&&Math.hypot(q.x-x,q.z-z)<.12))continue;
+     ring.push(addCandidate({x,y:floorY,z,kind:'object-candidate',obstacleIndex:oi,ringLayer:layer,ringIndex:ri}));
+    }
+    if(ring.length>1){rings.push(ring);obstacleRings.push(ring)}
    }
-   if(ring.length>1)rings.push(ring);
+   if(obstacleRings.length===2)ringPairs.push(obstacleRings);
   }
  }
  const connect=(ai,bi,kind)=>{
@@ -418,7 +414,17 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  };
  for(const ring of rings)for(let i=0;i<ring.length;i++){
   const ai=ring[i],bi=ring[(i+1)%ring.length];
-  if(scpCandidateSegmentClear(candidates[ai],candidates[bi],corridorObstacles,radius))connect(ai,bi,'perimeter-link');
+  if(scpCandidateSegmentClear(candidates[ai],candidates[bi],corridorObstacles,radius))connect(ai,bi,'perimeter-step');
+ }
+ // Expand outward in matching steps, but only where the connecting corridor
+ // is clear. This lets the selected route widen around the object's corners.
+ for(const pair of ringPairs){
+  const inner=pair[0],outer=pair[1];
+  for(const a of inner){
+   const ringIndex=candidates[a].ringIndex;
+   const b=outer.find(index=>candidates[index].ringIndex===ringIndex);
+   if(b!==undefined&&scpCandidateSegmentClear(candidates[a],candidates[b],corridorObstacles,radius))connect(a,b,'expanded-step');
+  }
  }
  // Stair flights are explicit 3D candidate chains. Their y coordinate follows
  // the authored ramp, while the gravity/support system keeps NPC feet on treads.
@@ -946,7 +952,7 @@ function drawSCPGroundRayGizmos(){scpGroundRayViz.visible=false;return;}
 const zombieRayViz=new T.Group();scene.add(zombieRayViz);zombieRayViz.visible=false;
 const zombieRayMatClear=new T.LineBasicMaterial({color:0xffb000,depthTest:false}),zombieRayMatHit=new T.LineBasicMaterial({color:0xff3355,depthTest:false});
 const rayHUD=document.createElement('div');rayHUD.style.cssText='position:fixed;top:58px;left:18px;z-index:99999;color:#00ffff;background:#00151ddd;border:2px solid #00ffff;padding:8px 12px;font:bold 14px monospace;display:block;pointer-events:none';document.body.appendChild(rayHUD);rayHUD.style.display='none';
-const scpChainViz=new T.Group();scene.add(scpChainViz);scpChainViz.visible=true;
+const scpChainViz=new T.Group();scene.add(scpChainViz);scpChainViz.visible=false;
 const scpChainMat=new T.LineBasicMaterial({color:0xffd400,depthTest:false});
 function followSCPParticleChain(obj,route,speed,dt){
  const p=obj.position,ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),moveDir=ud.moveDir||(ud.moveDir=new T.Vector3());
