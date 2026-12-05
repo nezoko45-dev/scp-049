@@ -306,50 +306,6 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   p.y=nextFoot+footOffset;
  }
  function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/SCP_SPATIAL_CELL),cz=Math.floor(z/SCP_SPATIAL_CELL),key=cx+','+cz;if(!facilityChunks.has((cx*SCP_SPATIAL_CELL)+','+(cz*SCP_SPATIAL_CELL)))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundCells.get(key)||[])if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacleCells.get(key)||[])if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
-/* Independent target ray + tangent wall rays. The target ray finds the first
-   expanded obstacle bound; two rays then skim its tangent in opposite directions.
-   The target remains the steering goal while the tangent rays choose a safe bypass. */
-function scpTangentWallRay(obj,target,radius=.58){
- const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.05)return null;
- const tx=dx/dist,tz=dz/dist,rayLength=Math.min(dist,7.5);
- let first=null,firstT=Infinity,firstNX=0,firstNZ=0;
- for(const o of scp3DNearbyObstacles(p.x,p.z,Math.min(8,rayLength+2))){
-  const minX=o.x-o.w*.5-radius,maxX=o.x+o.w*.5+radius,minZ=o.z-o.d*.5-radius,maxZ=o.z+o.d*.5+radius;
-  let tMin=0,tMax=rayLength,nx=0,nz=0;
-  if(Math.abs(tx)<1e-7){if(p.x<minX||p.x>maxX)continue}
-  else{let a=(minX-p.x)/tx,b=(maxX-p.x)/tx,sign=-Math.sign(tx);if(a>b){const q=a;a=b;b=q;sign=Math.sign(tx)}if(a>tMin){tMin=a;nx=sign;nz=0}tMax=Math.min(tMax,b)}
-  if(Math.abs(tz)<1e-7){if(p.z<minZ||p.z>maxZ)continue}
-  else{let a=(minZ-p.z)/tz,b=(maxZ-p.z)/tz,sign=-Math.sign(tz);if(a>b){const q=a;a=b;b=q;sign=Math.sign(tz)}if(a>tMin){tMin=a;nx=0;nz=sign}tMax=Math.min(tMax,b)}
-  if(tMax>=Math.max(0,tMin)&&tMin>=0&&tMin<firstT&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5){first=o;firstT=tMin;firstNX=nx;firstNZ=nz}
- }
- if(!first)return null;
- // The wall tangent is perpendicular to the target-ray impact normal.
- const tangentA={x:-firstNZ,z:firstNX},tangentB={x:firstNZ,z:-firstNX};
- const probe=Math.min(1.65,Math.max(.8,dist*.22));
- let best=null,bestScore=-Infinity;
- for(const tangent of [tangentA,tangentB]){
-  // Keep a small target-facing component so the tangent ray rounds the corner
-  // instead of walking indefinitely parallel to the wall.
-  const vx=tangent.x*.88+tx*.32,vz=tangent.z*.88+tz*.32,len=Math.hypot(vx,vz);
-  if(len<1e-5)continue;
-  const nx=vx/len,nz=vz/len;
-  let clear=true;
-  for(let s=1;s<=8&&clear;s++){
-   const qx=p.x+nx*probe*s/8,qz=p.z+nz*probe*s/8;
-   for(const o of scp3DNearbyObstacles(qx,qz,1.3)){
-    if(Math.abs(qx-o.x)<o.w*.5+radius&&Math.abs(qz-o.z)<o.d*.5+radius&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5){clear=false;break}
-   }
-  }
-  if(!clear)continue;
-  const progress=nx*tx+nz*tz;
-  const side=(obj.userData?.tangentWallSide||0)===0?0:(Math.sign(tangent.x*tx-tangent.z*tz)===(obj.userData.tangentWallSide)?0.08:0);
-  const score=progress+side;
-  if(score>bestScore){bestScore=score;best={x:nx,z:nz}}
- }
- if(best){obj.userData.tangentWallSide=Math.sign(best.x*tz-best.z*tx)||obj.userData.tangentWallSide||1;obj.userData.tangentWallUntil=performance.now()+420}
- return best;
-}
 /* Direct target-ray pursuit with two wall-tangent bypass rays. No paths,
    breadcrumbs, trails, waypoint queues, or beam-search plans are generated. */
 function scpRaySegmentClear(a,b,radius=.58){
@@ -386,7 +342,7 @@ function scpTangentWallRay(obj,target,radius=.58){
   const nx=vx/len,nz=vz/len,end={x:p.x+nx*probe,y:p.y,z:p.z+nz*probe};
   if(!scpRaySegmentClear(p,end,radius))continue;
   const progress=nx*tx+nz*tz,preferred=obj.userData?.tangentWallSide||0;
-  const side=preferred&&Math.sign(tangent.x*tx-tangent.z*tz)===preferred?.1:0;
+  const side=preferred&&Math.sign(tangent.x*tx-tangent.z*tz)===preferred ? 0.1 : 0;
   const score=progress+side;
   if(score>bestScore){bestScore=score;best={x:nx,z:nz,hitDistance:firstT}}
  }
@@ -2562,8 +2518,6 @@ function frame(now){
   }
   const targetObj=scpTarget?.obj||null;
   const targetValid=!!(targetObj&&(targetObj===playerObj||(targetObj.userData.hp>0&&!targetObj.userData.dead)));
-  // Facility JSON occupancy-map routing owns all blocked-corridor navigation.
-  scpParticleTrail.visible=false;scpParticleGeometry.setDrawRange(0,0);
   let scpMoved=false;
   if(targetValid)scpMoved=moveSCPRayTangentAI(bad,targetObj,3.2,dt,1.8);
   else{
