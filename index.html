@@ -385,22 +385,23 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   }
   if(ring.length>1)rings.push(ring);
  }
- const connect=(a,b,kind)=>{
-  if(a===b||a.links.some(i=>i===b))return;
-  a.links.push(b);b.links.push(a);
+ const connect=(ai,bi,kind)=>{
+  if(ai===bi||candidates[ai].links.includes(bi))return;
+  const a=candidates[ai],b=candidates[bi];
+  a.links.push(bi);b.links.push(ai);
   records.push({x:b.x,y:b.y,z:b.z,from:{x:a.x,y:a.y,z:a.z},clear:true,kind});
  };
  // Walk around each object's perimeter in order. This is the core map topology.
  for(const ring of rings)for(let i=0;i<ring.length;i++){
   const a=candidates[ring[i]],b=candidates[ring[(i+1)%ring.length]];
-  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(a,b,'perimeter-link');
+  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(ring[i],ring[(i+1)%ring.length],'perimeter-link');
  }
  // Bridge nearby object rings where the open ground corridor is walkable.
  // Segment checks sample the obstacle map; no Three.js raycaster is used.
  for(let i=0;i<candidates.length;i++)for(let j=i+1;j<candidates.length;j++){
   const a=candidates[i],b=candidates[j],d=Math.hypot(a.x-b.x,a.z-b.z);
   if(a.obstacleIndex===b.obstacleIndex||d>10||d<.12)continue;
-  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(a,b,'map-bridge');
+  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(i,j,'map-bridge');
  }
  const starts=[];
  for(let i=0;i<candidates.length;i++){
