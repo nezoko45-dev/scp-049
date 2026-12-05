@@ -266,7 +266,7 @@ function scpGroundSegmentClear(ax,az,bx,bz,extraRadius=0){
  for(let i=0;i<=n;i++){const t=i/n;if(!scpGroundPointWalkable(ax+(bx-ax)*t,az+(bz-az)*t,extraRadius))return false}
  return true;
 }
-const SCP_STORY_HEIGHT=6,SCP_BEAM_DEPTH=4,SCP_BEAM_WIDTH=6,SCP_BEAM_DIRECTIONS=10,SCP_BEAM_CANDIDATE_LIMIT=24,SCP_BEAM_STEP=2.8;
+const SCP_STORY_HEIGHT=6;
 function scp3DLevel(y){return Math.round(y/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT}
 function scp3DStairAt(x,y,z){for(const q of scp3DStairs)if(x>=q.minX&&x<=q.maxX&&z>=q.minZ&&z<=q.maxZ&&y>=q.minY&&y<=q.maxY)return q;return null}
 function scp3DStairHeightAt(x,z,referenceY){
@@ -306,424 +306,67 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   p.y=nextFoot+footOffset;
  }
  function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/SCP_SPATIAL_CELL),cz=Math.floor(z/SCP_SPATIAL_CELL),key=cx+','+cz;if(!facilityChunks.has((cx*SCP_SPATIAL_CELL)+','+(cz*SCP_SPATIAL_CELL)))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundCells.get(key)||[])if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacleCells.get(key)||[])if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
-function scp3DSegmentClear(a,b,r=.58){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.48));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
-/* Fresh NPC navigation core: multi-step visible beam search.
-   Each branch tests a bounded fan of visible points, retains the best 10,
-   and repeats for five steps. No A*, BFS, Dijkstra, navmesh, or breadcrumbs. */
-function scpVisibleBeamCandidates(state,goal){
- const out=[],seen=new Set(),step=SCP_BEAM_STEP;
- const add=(q,kind='direction')=>{
-  if(!q||!Number.isFinite(q.x)||!Number.isFinite(q.y)||!Number.isFinite(q.z))return;
-  const k=Math.round(q.x*2)+','+Math.round(q.y*2)+','+Math.round(q.z*2);
-  if(seen.has(k))return;seen.add(k);out.push({...q,kind});
- };
- // Twelve evenly spaced horizontal directions, each sampled at three depths.
- for(let i=0;i<SCP_BEAM_DIRECTIONS;i++){
-  const angle=i*Math.PI*2/SCP_BEAM_DIRECTIONS,dx=Math.sin(angle),dz=Math.cos(angle);
-  for(let ring=1;ring<=3;ring++){
-   const distance=step*ring;
-   add({x:state.p.x+dx*distance,y:state.p.y,z:state.p.z+dz*distance});
+/* Direct target-ray pursuit with two wall-tangent bypass rays. No paths,
+   breadcrumbs, trails, waypoint queues, or beam-search plans are generated. */
+function scpRaySegmentClear(a,b,radius=.58){
+ const distance=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),samples=Math.max(1,Math.ceil(distance/.14));
+ for(let i=1;i<=samples;i++){
+  const t=i/samples,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=a.y+(b.y-a.y)*t;
+  for(const o of scp3DNearbyObstacles(x,z,radius+1.0)){
+   if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;
   }
  }
- // Four direct-goal samples help the beam make progress down open corridors.
- const gx=goal.x-state.p.x,gy=goal.y-state.p.y,gz=goal.z-state.p.z,gl=Math.hypot(gx,gy,gz)||1;
- for(let ring=1;ring<=4;ring++){
-  const distance=Math.min(step*ring,gl);
-  add({x:state.p.x+gx/gl*distance,y:state.p.y+gy/gl*distance,z:state.p.z+gz/gl*distance},'goal-bearing');
- }
- // Add nearby obstacle corners so narrow doorways and tight turns remain
- // discoverable even when they fall between the 22.5-degree direction rays.
- const pad=.78,level=state.p.y;
- const localObstacles=scp3DNearbyObstacles(state.p.x,state.p.z,12).sort((a,b)=>Math.hypot(a.x-state.p.x,a.z-state.p.z)-Math.hypot(b.x-state.p.x,b.z-state.p.z)).slice(0,12);
- for(const o of localObstacles){
-  if(level+1.25<=o.y-o.h*.5||level+.05>=o.y+o.h*.5)continue;
-  const nearX=T.MathUtils.clamp(state.p.x,o.x-o.w*.5,o.x+o.w*.5);
-  const nearZ=T.MathUtils.clamp(state.p.z,o.z-o.d*.5,o.z+o.d*.5);
-  if(Math.hypot(state.p.x-nearX,state.p.z-nearZ)>12)continue;
-  const minX=o.x-o.w*.5-pad,maxX=o.x+o.w*.5+pad,minZ=o.z-o.d*.5-pad,maxZ=o.z+o.d*.5+pad;
-  add({x:minX,y:level,z:minZ},'obstacle-corner');
-  add({x:minX,y:level,z:maxZ},'obstacle-corner');
-  add({x:maxX,y:level,z:minZ},'obstacle-corner');
-  add({x:maxX,y:level,z:maxZ},'obstacle-corner');
- }
- // Stair ramp samples provide legal cross-floor transitions.
- const nearbyStairs=[];
- for(const stair of scp3DStairs)for(const q of stair.points){
-  const d=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
-  if(d>.25&&d<=10.5)nearbyStairs.push({q,d});
- }
- nearbyStairs.sort((a,b)=>a.d-b.d);
- for(const item of nearbyStairs.slice(0,8))add(item.q,'stair');
- // Keep the most promising visible candidates, not simply the first generated.
- out.sort((a,b)=>{
-  const score=q=>Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)+Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z)*1.12;
-  return score(a)-score(b);
- });
- return out.slice(0,SCP_BEAM_CANDIDATE_LIMIT);
+ return true;
 }
-function scpPlan3DBeamRoute(start,goal,owner){
- let beam=[{p:{...start},path:[],cost:0,heading:null,visited:new Set()}];
- let best=null,bestScore=Infinity,partial=null,partialScore=Infinity;
- const exploredBranches=[];
- const key=p=>Math.round(p.x*2)+','+Math.round(p.y*2)+','+Math.round(p.z*2);
- for(let depth=0;depth<SCP_BEAM_DEPTH&&beam.length;depth++){
-  const next=[];
-  for(const state of beam){
-   const remain=Math.hypot(goal.x-state.p.x,goal.y-state.p.y,goal.z-state.p.z);
-   const partialScoreNow=state.cost+remain*1.12;
-   if(state.path.length&&partialScoreNow<partialScore){
-    partialScore=partialScoreNow;partial=[start,...state.path];
-   }
-   if(scp3DSegmentClear(state.p,goal)){
-    const score=state.cost+remain;
-    if(score<bestScore){bestScore=score;best=[start,...state.path,goal]}
-   }
-   const candidates=scpVisibleBeamCandidates(state,goal);
-   for(const q of candidates){
-    const k=key(q),distance=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
-    if(state.visited.has(k)||distance<.25||distance>10.6||!scp3DSegmentClear(state.p,q))continue;
-    const heading=Math.atan2(q.x-state.p.x,q.z-state.p.z);
-    const turn=state.heading===null?0:Math.abs(Math.atan2(Math.sin(heading-state.heading),Math.cos(heading-state.heading)));
-    const cost=state.cost+distance+turn*.12+Math.abs(q.y-state.p.y)*.06;
-    const heuristic=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z);
-    const visited=new Set(state.visited);visited.add(k);
-    next.push({p:q,path:[...state.path,q],visited,cost,heading,score:cost+heuristic*1.12});
-   }
-  }
-  next.sort((a,b)=>a.score-b.score);
-  beam=next.slice(0,SCP_BEAM_WIDTH);
-  exploredBranches.push(...beam.map(state=>[start,...state.path].map(p=>({...p}))));
-  if(owner){
-   const ud=owner.userData||(owner.userData={});
-   ud.jsonGroundBeamDebug={
-    candidates:beam.map(state=>({...state.p})),
-    branches:exploredBranches.slice(-80),
-    route:(best||partial||null)?.map(p=>({...p})),
-    origin:{...start},depth:depth+1,
-    directions:SCP_BEAM_DIRECTIONS,at:performance.now()
-   };
-  }
-  if(best&&best.length>1)break;
- }
- const result=best||partial;
- if(!result||result.length<2){
-  if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:exploredBranches.slice(-80),route:null,origin:{...start},depth:SCP_BEAM_DEPTH,at:performance.now()};
-  return null;
- }
- return result;
-}
-const scpBeamPlanQueue=new Map();let scpBeamLastPlanAt=0;
-function scpQueueBeamPlan(obj,goal,now){
- const ud=obj.userData||(obj.userData={});scpBeamPlanQueue.set(obj,{goal:{...goal}});
- if(now-scpBeamLastPlanAt<24)return;
- const first=scpBeamPlanQueue.entries().next().value;if(!first)return;
- const [owner,request]=first;scpBeamPlanQueue.delete(owner);scpBeamLastPlanAt=now;
- const pos=owner.position,ownerData=owner.userData||(owner.userData={});
- const start={x:pos.x,y:scp3DLevel(ownerData.grounded&&Number.isFinite(ownerData.groundHeight)?ownerData.groundHeight:pos.y),z:pos.z};
- const route=scpPlan3DBeamRoute(start,request.goal,owner);
- ownerData.scp3DRoute=route;ownerData.scp3DRouteAt=now;ownerData.scp3DGoalX=request.goal.x;ownerData.scp3DGoalY=request.goal.y;ownerData.scp3DGoalZ=request.goal.z;ownerData.scp3DRouteIndex=1;
-}
-/* Independent target ray + tangent wall rays. The target ray finds the first
-   expanded obstacle bound; two rays then skim its tangent in opposite directions.
-   The target remains the steering goal while the tangent rays choose a safe bypass. */
 function scpTangentWallRay(obj,target,radius=.58){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.05)return null;
- const tx=dx/dist,tz=dz/dist,rayLength=Math.min(dist,7.5);
- let first=null,firstT=Infinity,firstNX=0,firstNZ=0;
- for(const o of scp3DNearbyObstacles(p.x,p.z,Math.min(8,rayLength+2))){
+ const tx=dx/dist,tz=dz/dist,rayLength=Math.min(dist,12);
+ let firstT=Infinity,firstNX=0,firstNZ=0;
+ for(const o of scp3DNearbyObstacles(p.x,p.z,Math.min(14,rayLength+2))){
+  if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
   const minX=o.x-o.w*.5-radius,maxX=o.x+o.w*.5+radius,minZ=o.z-o.d*.5-radius,maxZ=o.z+o.d*.5+radius;
-  let tMin=0,tMax=rayLength,nx=0,nz=0;
+  let near=-Infinity,far=Infinity,nx=0,nz=0;
   if(Math.abs(tx)<1e-7){if(p.x<minX||p.x>maxX)continue}
-  else{let a=(minX-p.x)/tx,b=(maxX-p.x)/tx,sign=-Math.sign(tx);if(a>b){const q=a;a=b;b=q;sign=Math.sign(tx)}if(a>tMin){tMin=a;nx=sign;nz=0}tMax=Math.min(tMax,b)}
+  else{let a=(minX-p.x)/tx,b=(maxX-p.x)/tx,normal=tx>0?-1:1;if(a>b){const q=a;a=b;b=q}if(a>near){near=a;nx=normal;nz=0}far=Math.min(far,b)}
   if(Math.abs(tz)<1e-7){if(p.z<minZ||p.z>maxZ)continue}
-  else{let a=(minZ-p.z)/tz,b=(maxZ-p.z)/tz,sign=-Math.sign(tz);if(a>b){const q=a;a=b;b=q;sign=Math.sign(tz)}if(a>tMin){tMin=a;nx=0;nz=sign}tMax=Math.min(tMax,b)}
-  if(tMax>=Math.max(0,tMin)&&tMin>=0&&tMin<firstT&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5){first=o;firstT=tMin;firstNX=nx;firstNZ=nz}
+  else{let a=(minZ-p.z)/tz,b=(maxZ-p.z)/tz,normal=tz>0?-1:1;if(a>b){const q=a;a=b;b=q}if(a>near){near=a;nx=0;nz=normal}far=Math.min(far,b)}
+  if(far>=Math.max(0,near)&&near>=0&&near<firstT){firstT=near;firstNX=nx;firstNZ=nz}
  }
- if(!first)return null;
- // The wall tangent is perpendicular to the target-ray impact normal.
- const tangentA={x:-firstNZ,z:firstNX},tangentB={x:firstNZ,z:-firstNX};
- const probe=Math.min(1.65,Math.max(.8,dist*.22));
+ if(!Number.isFinite(firstT))return null;
+ const tangents=[{x:-firstNZ,z:firstNX},{x:firstNZ,z:-firstNX}],probe=Math.min(1.7,Math.max(.85,dist*.2));
  let best=null,bestScore=-Infinity;
- for(const tangent of [tangentA,tangentB]){
-  // Keep a small target-facing component so the tangent ray rounds the corner
-  // instead of walking indefinitely parallel to the wall.
-  const vx=tangent.x*.88+tx*.32,vz=tangent.z*.88+tz*.32,len=Math.hypot(vx,vz);
+ for(const tangent of tangents){
+  const vx=tangent.x*.9+tx*.34,vz=tangent.z*.9+tz*.34,len=Math.hypot(vx,vz);
   if(len<1e-5)continue;
-  const nx=vx/len,nz=vz/len;
-  let clear=true;
-  for(let s=1;s<=8&&clear;s++){
-   const qx=p.x+nx*probe*s/8,qz=p.z+nz*probe*s/8;
-   for(const o of scp3DNearbyObstacles(qx,qz,1.3)){
-    if(Math.abs(qx-o.x)<o.w*.5+radius&&Math.abs(qz-o.z)<o.d*.5+radius&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5){clear=false;break}
-   }
-  }
-  if(!clear)continue;
-  const progress=nx*tx+nz*tz;
-  const side=(obj.userData?.tangentWallSide||0)===0?0:(Math.sign(tangent.x*tx-tangent.z*tz)===(obj.userData.tangentWallSide)?0.08:0);
+  const nx=vx/len,nz=vz/len,end={x:p.x+nx*probe,y:p.y,z:p.z+nz*probe};
+  if(!scpRaySegmentClear(p,end,radius))continue;
+  const progress=nx*tx+nz*tz,preferred=obj.userData?.tangentWallSide||0;
+  const side=preferred&&Math.sign(tangent.x*tx-tangent.z*tz)===preferred ? 0.1 : 0;
   const score=progress+side;
-  if(score>bestScore){bestScore=score;best={x:nx,z:nz}}
+  if(score>bestScore){bestScore=score;best={x:nx,z:nz,hitDistance:firstT}}
  }
- if(best){obj.userData.tangentWallSide=Math.sign(best.x*tz-best.z*tx)||obj.userData.tangentWallSide||1;obj.userData.tangentWallUntil=performance.now()+420}
+ if(best)obj.userData.tangentWallSide=Math.sign(best.x*tz-best.z*tx)||obj.userData.tangentWallSide||1;
  return best;
 }
-function moveSCP3DBeamAI(obj,target,speed,dt){
+function moveSCPRayTangentAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
- if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}
- const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y;
- const goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z};
- const start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z};
- const now=performance.now();let route=ud.scp3DRoute;
- const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>3.2;
- const routeExpired=now-(ud.scp3DRouteAt||0)>1400;
- if(!route||moved||routeExpired||((ud.scp3DRouteIndex||1)>=route.length-1&&Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z)>1.2)){
-  scpQueueBeamPlan(obj,goal,now);route=ud.scp3DRoute;
+ if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));return false}
+ const targetDir={x:dx/distance,z:dz/distance};
+ let tangent=scpTangentWallRay(obj,target,.58),dir=tangent&&tangent.hitDistance<2.25?tangent:targetDir;
+ const step=Math.min(speed*fd,distance-stopDistance),makeEnd=d=>({x:p.x+d.x*step,y:p.y,z:p.z+d.z*step});
+ let end=makeEnd(dir);
+ if(!scpRaySegmentClear(p,end,.58)){
+  tangent=tangent||scpTangentWallRay(obj,target,.58);
+  if(tangent){dir=tangent;end=makeEnd(dir)}
+  if(!tangent||!scpRaySegmentClear(p,end,.58)){v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='target-ray-blocked-no-tangent';return false}
  }
- if(!route||route.length<2){
-  // Recovery steering: a failed/queued beam plan must not freeze an NPC.
-  // Probe a short fan of collision-checked directions and choose the one
-  // that makes the most progress toward the target without entering solids.
-  const goalAngle=Math.atan2(goal.x-p.x,goal.z-p.z);
-  const probeDistance=2.1,radius=.58;
-  // Do not consult the floor/chunk navigation index here: if that index is
-  // incomplete or stale it must not immobilize every NPC. Check only actual
-  // nearby solid AABBs, then let shared gravity handle vertical support.
-  const obstacleClear=(angle,distance)=>{
-   const steps=Math.max(2,Math.ceil(distance/.22));
-   for(let j=1;j<=steps;j++){
-    const t=j/steps,x=p.x+Math.sin(angle)*distance*t,z=p.z+Math.cos(angle)*distance*t;
-    for(const o of scp3DNearbyObstacles(x,z,1.2)){
-     if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5)return false;
-    }
-   }
-   return true;
-  };
-  let bestAngle=null,bestScore=-Infinity;
-  for(let n=0;n<36;n++){
-   const offset=n===0?0:(n%2?1:-1)*Math.ceil(n/2)*Math.PI*2/36;
-   const angle=goalAngle+offset;
-   if(!obstacleClear(angle,probeDistance))continue;
-   const score=Math.cos(offset)*4-Math.abs(offset)*.12;
-   if(score>bestScore){bestScore=score;bestAngle=angle}
-  }
-  if(bestAngle!==null){
-   const step=Math.min(speed*fd,probeDistance),nx=p.x+Math.sin(bestAngle)*step,nz=p.z+Math.cos(bestAngle)*step;
-   if(obstacleClear(bestAngle,step)){
-    p.x=nx;p.z=nz;
-    const stair=scp3DStairHeightAt(nx,nz,p.y);
-    if(stair)p.y=stair.y;
-    v.set(Math.sin(bestAngle)*speed,0,Math.cos(bestAngle)*speed);
-    turnSCPTowardMove(obj,Math.sin(bestAngle),Math.cos(bestAngle),dt,ud);
-    ud.navigationMode='obstacle-only-recovery-steer';
-    return true;
-   }
-  }
-  v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='visible-beam-no-route-blocked';return false;
- }
- let i=ud.scp3DRouteIndex||1;
- while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].z-p.z)<.62&&Math.abs(route[i].y-p.y)<1.05)i++;
- ud.scp3DRouteIndex=i;
- const q=route[i],dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,horizontalDistance=Math.hypot(dx,dz);
- if(horizontalDistance<.04){if(Math.abs(dy)<.55)return false;ud.scp3DRoute=null;return false}
- const step=Math.min(speed*fd,horizontalDistance),nx=p.x+dx/Math.max(horizontalDistance,.0001)*step,nz=p.z+dz/Math.max(horizontalDistance,.0001)*step;
- const stairReferenceY=p.y+(q.y-p.y)*Math.min(1,step/Math.max(horizontalDistance,.0001));
- const stair=scp3DStairHeightAt(nx,nz,stairReferenceY);
- const nextY=stair?stair.y:p.y,next={x:nx,y:nextY,z:nz};
- if(!scp3DSegmentClear(p,next)){
-  ud.scp3DRoute=null;
-  const tangent=scpTangentWallRay(obj,target,.58);
-  if(tangent){
-   const tangentStep=Math.min(speed*fd,.14),tx=p.x+tangent.x*tangentStep,tz=p.z+tangent.z*tangentStep;
-   const probe={x:tx,y:p.y,z:tz};
-   if(scp3DSegmentClear(p,probe)){p.x=tx;p.z=tz;v.set(tangent.x*speed,0,tangent.z*speed);turnSCPTowardMove(obj,tangent.x,tangent.z,dt,ud);ud.navigationMode='target-ray+tangent-wall-ray';return true}
-  }
-  v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='visible-beam-replan';return false;
- }
- const verticalStep=nextY-p.y;
- p.set(next.x,next.y,next.z);
- v.set(dx/Math.max(horizontalDistance,.0001)*speed,stair?verticalStep/Math.max(fd,.001):0,dz/Math.max(horizontalDistance,.0001)*speed);
- if(horizontalDistance>.01)turnSCPTowardMove(obj,dx,dz,dt,ud);
- ud.navigationMode=stair?'visible-beam-stairs':'visible-multistep-beam';
- return step>.0001;
-}
-
-/* SCP-049 continuous 3D trail pursuit. A single greedy trail is regenerated
-   toward the live target; the boss follows its actual line points. */
-let scpFollowTrailVisible=false;
-const scpFollowTrailGeometry=new T.BufferGeometry();
-const scpFollowTrailMaterial=new T.LineBasicMaterial({color:0x35eaff,transparent:true,opacity:.92,depthTest:false});
-const scpFollowTrailLine=new T.Line(scpFollowTrailGeometry,scpFollowTrailMaterial);
-scpFollowTrailLine.visible=false;scene.add(scpFollowTrailLine);
-function scpTrailPointClear(x,y,z,radius=.58){
- for(const o of scp3DNearbyObstacles(x,z,2.2)){
-  if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;
- }
+ p.x=end.x;p.z=end.z;v.set(dir.x*speed,0,dir.z*speed);
+ turnSCPTowardMove(obj,dir.x,dir.z,dt,ud);
+ ud.navigationMode=dir===targetDir?'target-ray':'target-ray+tangent-wall-rays';
  return true;
-}
-// Check the whole swept body corridor, not just its destination. This prevents
-// trails and their look-ahead steering from cutting through wall corners.
-function scpTrailSegmentClear(a,b,radius=.58){
- const distance=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),samples=Math.max(1,Math.ceil(distance/.16));
- for(let i=1;i<=samples;i++){
-  const t=i/samples,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
-  const y=a.y+(b.y-a.y)*t;
-  if(!scpTrailPointClear(x,y,z,radius))return false;
- }
- return true;
-}
-function buildSCPContinuousTrail(start,goal){
- const points=[{x:start.x,y:start.y,z:start.z}],p={...start},visited=new Set();
- let heading=null;
- const visitKey=q=>Math.round(q.x*1.35)+','+Math.round(q.z*1.35)+','+Math.round(q.y/2);
- visited.add(visitKey(p));
- for(let i=0;i<140;i++){
-  const gx=goal.x-p.x,gy=goal.y-p.y,gz=goal.z-p.z,distance=Math.hypot(gx,gy,gz);
-  if(distance<.9&&scpTrailSegmentClear(p,goal)){points.push({...goal});break}
-  const desired=Math.atan2(gx,gz);let best=null,bestScore=-Infinity;
-  // Full 360-degree continuous steering. Every candidate's complete segment
-  // is collision-tested, and recently visited positions are rejected.
-  const candidates=[];
-  for(let n=0;n<36;n++){
-   const angle=n*Math.PI*2/36,step=.62,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
-   candidates.push({x:nx,y:p.y,z:nz,angle,kind:'direction'});
-  }
-  // Add obstacle tangent/corner points so a wall can be rounded even when
-  // every direct-to-goal steering ray is blocked.
-  const localObstacles=scp3DNearbyObstacles(p.x,p.z,5.5);
-  for(const o of localObstacles){
-   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-   const pad=.82;
-   for(const x of [o.x-o.w*.5-pad,o.x+o.w*.5+pad])
-    for(const z of [o.z-o.d*.5-pad,o.z+o.d*.5+pad]){
-     const dx=x-p.x,dz=z-p.z,d=Math.hypot(dx,dz);
-     if(d>.25&&d<=3.4)candidates.push({x,y:p.y,z,angle:Math.atan2(dx,dz),kind:'corner'});
-    }
-  }
-  for(const q of candidates){
-   const key=visitKey(q);
-   if(visited.has(key)||!scpTrailSegmentClear(p,q))continue;
-   const remaining=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z);
-   const turn=heading===null?0:Math.abs(Math.atan2(Math.sin(q.angle-heading),Math.cos(q.angle-heading)));
-   const progress=distance-remaining;
-   const score=progress*2.6-turn*.17-(q.kind==='corner'?.035:0)-remaining*.002;
-   if(score>bestScore){bestScore=score;best=q}
-  }
-  if(!best)break;
-  p.x=best.x;p.y=best.y;p.z=best.z;heading=best.angle;visited.add(visitKey(p));points.push({x:p.x,y:p.y,z:p.z});
- }
- return points;
-}
-let scpFollowTrailDrawAt=0;
-const scpFollowTrailLines=new Set([scpFollowTrailLine]);
-function drawSCPContinuousTrail(points,obj=bad){
- if(!scpFollowTrailVisible){
-  if(obj===bad)scpFollowTrailLine.visible=false;
-  else if(obj.userData?.followTrailLine)obj.userData.followTrailLine.visible=false;
-  return;
- }
- const now=performance.now(),ud=obj.userData||(obj.userData={});
- if(now-(ud.followTrailDrawAt||0)<90)return;ud.followTrailDrawAt=now;
- let line=obj===bad?scpFollowTrailLine:ud.followTrailLine;
- if(!line){
-  const geometry=new T.BufferGeometry(),material=new T.LineBasicMaterial({color:0x35eaff,transparent:true,opacity:.72,depthTest:false});
-  line=new T.Line(geometry,material);ud.followTrailLine=line;scene.add(line);scpFollowTrailLines.add(line);
- }
- const vertices=points.map(q=>new T.Vector3(q.x,q.y+.32,q.z));
- line.geometry.setFromPoints(vertices);line.geometry.computeBoundingSphere();line.visible=vertices.length>1;
-}
-function scpTrailEscapePoint(p,goal,heading){
- let best=null,bestScore=-Infinity;
- for(let i=0;i<36;i++){
-  const angle=i*Math.PI*2/36,nx=p.x+Math.sin(angle)*1.05,nz=p.z+Math.cos(angle)*1.05;
-  const ny=p.y;
-  if(!scpTrailPointClear(nx,ny,nz))continue;
-  const before=Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z),after=Math.hypot(goal.x-nx,goal.y-ny,goal.z-nz);
-  const turn=heading==null?0:Math.abs(Math.atan2(Math.sin(angle-heading),Math.cos(angle-heading)));
-  const score=(before-after)*2.2-turn*.16;
-  if(score>bestScore){bestScore=score;best={x:nx,y:ny,z:nz,angle}}
- }
- return best;
-}
-function moveSCPContinuousTrailAI(obj,target,speed,dt){
- const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
- if(!target||fd<=0||speed<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
- const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y;
- const goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},now=performance.now();
- const movedSince=ud.followTrailProgressPos?Math.hypot(p.x-ud.followTrailProgressPos.x,p.z-ud.followTrailProgressPos.z):Infinity;
- if(!ud.followTrailProgressAt||now-ud.followTrailProgressAt>=800){
-  if(ud.followTrailProgressAt&&movedSince<.22&&Math.hypot(goal.x-p.x,goal.z-p.z)>1.15)ud.followTrailStuckCount=(ud.followTrailStuckCount||0)+1;
-  else ud.followTrailStuckCount=0;
-  ud.followTrailProgressPos={x:p.x,z:p.z};ud.followTrailProgressAt=now;
- }
- const stuck=ud.followTrailStuckCount>=1;
- const needsBuild=!ud.followTrail||stuck||now-(ud.followTrailAt||0)>160||Math.hypot(goal.x-(ud.followTrailGoalX??Infinity),goal.y-(ud.followTrailGoalY??Infinity),goal.z-(ud.followTrailGoalZ??Infinity))>.45;
- if(needsBuild){
-  const start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z};
-  let trail;
-  if(stuck){
-   const currentHeading=Math.atan2(v.x||0,v.z||1),escape=scpTrailEscapePoint(start,goal,currentHeading);
-   if(escape){
-    const tail=buildSCPContinuousTrail(escape,goal);trail=[start,escape,...tail.slice(1)];
-   }else trail=buildSCPContinuousTrail(start,goal);
-   ud.followTrailStuckCount=0;ud.followTrailProgressPos={x:p.x,z:p.z};ud.followTrailProgressAt=now;
-  }else trail=buildSCPContinuousTrail(start,goal);
-  ud.followTrail=trail;ud.followTrailAt=now;ud.followTrailGoalX=goal.x;ud.followTrailGoalY=goal.y;ud.followTrailGoalZ=goal.z;ud.followTrailIndex=1;
- }
- const trail=ud.followTrail||[];
- if(trail.length<2){v.multiplyScalar(Math.exp(-4*fd));return false}
- let index=ud.followTrailIndex||1;
- // Rejoin the closest nearby forward segment so tight bends cannot leave SCP
- // chasing an obsolete point behind its current position.
- let nearest=index,nearestD=Infinity;
- for(let j=index;j<Math.min(trail.length,index+9);j++){
-  const d=Math.hypot(trail[j].x-p.x,trail[j].z-p.z);
-  if(d<nearestD){nearestD=d;nearest=j}
- }
- if(nearestD<.95)index=nearest;
- while(index<trail.length-1&&Math.hypot(trail[index].x-p.x,trail[index].z-p.z)<.32&&Math.abs(trail[index].y-p.y)<.9)index++;
- ud.followTrailIndex=index;
- // Aim a short distance down the polyline rather than at a sharp corner point.
- let look={x:trail[index].x,y:trail[index].y,z:trail[index].z},remaining=.82,from={x:p.x,y:p.y,z:p.z};
- for(let j=index;j<trail.length&&remaining>0;j++){
-  const q=trail[j],dxq=q.x-from.x,dyq=q.y-from.y,dzq=q.z-from.z,len=Math.hypot(dxq,dyq,dzq);
-  if(len>.001){
-   const take=Math.min(remaining,len),t=take/len;
-   look={x:from.x+dxq*t,y:from.y+dyq*t,z:from.z+dzq*t};remaining-=take;
-  }
-  from=q;
- }
- const dx=look.x-p.x,dz=look.z-p.z,horizontal=Math.hypot(dx,dz);
- if(horizontal<.035){v.multiplyScalar(Math.exp(-4*fd));return false}
- const step=Math.min(speed*fd,horizontal),nx=p.x+dx/horizontal*step,nz=p.z+dz/horizontal*step;
- const ny=p.y+(look.y-p.y)*Math.min(1,step/horizontal);
- if(!scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},{x:nx,y:ny,z:nz})){
-  ud.followTrailAt=0;ud.followTrailStuckCount=1;ud.followTrailIndex=1;
-  const tangent=scpTangentWallRay(obj,target,.58);
-  if(tangent){
-   const tangentStep=Math.min(speed*fd,.14),tx=p.x+tangent.x*tangentStep,tz=p.z+tangent.z*tangentStep;
-   const probe={x:tx,y:p.y,z:tz};
-   if(scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},probe)){p.x=tx;p.z=tz;v.set(tangent.x*speed,0,tangent.z*speed);turnSCPTowardMove(obj,tangent.x,tangent.z,dt,ud);ud.navigationMode='target-ray+tangent-wall-ray';return true}
-  }
-  v.multiplyScalar(Math.exp(-5*fd));return false
- }
- const verticalStep=ny-p.y;p.set(nx,ny,nz);v.set(dx/horizontal*speed,verticalStep/Math.max(fd,.001),dz/horizontal*speed);
- turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='continuous-3d-trail-following';
- drawSCPContinuousTrail(trail,obj);return true;
-}
-function drawSCPBeamSearchGizmo(obj){
- const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
- if(!scpRayGizmos||!debug){if(ud.beamGizmoGroup)ud.beamGizmoGroup.visible=false;return}
- let group=ud.beamGizmoGroup;
- if(!group){group=new T.Group();scene.add(group);ud.beamGizmoGroup=group;}
- if(performance.now()-(ud.beamGizmoAt||0)<140){group.visible=true;return}
- ud.beamGizmoAt=performance.now();
- while(group.children.length){const item=group.children[0];group.remove(item);item.geometry?.dispose();if(Array.isArray(item.material))item.material.forEach(m=>m.dispose());else item.material?.dispose()}
- const addLine=(points,color,opacity=0.72)=>{if(points.length<2)return;const verts=[];for(const q of points)verts.push(q.x,(q.y??0)+.22,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Line(geo,new T.LineBasicMaterial({color,transparent:true,opacity,depthTest:false})))};
- for(const branch of debug.branches||[])addLine(branch,0x268cff,.48);
- const candidates=debug.candidates||[];
- if(candidates.length){const verts=[];for(const q of candidates)verts.push(q.x,(q.y??0)+.25,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x35eaff,size:.16,sizeAttenuation:true,depthTest:false})));}
- const route=debug.route;if(route?.length>1)addLine(route,0xff9b24,1);
- group.visible=true;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
@@ -747,18 +390,6 @@ let navData=null,navReady=false,gridRayChecks=0,gridRayBlocks=0,navPath=[],navPa
 const heatNumberGroup=new T.Group();scene.add(heatNumberGroup);heatNumberGroup.visible=false;const heatNumberTextures=new Map();let heatNumberRefreshAt=0,heatNumberFieldKey='';
 const scpObservedMotion=new WeakMap();
 // SCP particle-chain pursuit: AABB-only trail generation and velocity following.
-const scpParticleCapacity=420,scpParticlePositions=new Float32Array(scpParticleCapacity*3);
-const scpParticleGeometry=new T.BufferGeometry();
-scpParticleGeometry.setAttribute('position',new T.BufferAttribute(scpParticlePositions,3).setUsage(T.DynamicDrawUsage));
-const scpParticleTrail=new T.Points(scpParticleGeometry,new T.PointsMaterial({color:0xffd34d,size:.19,sizeAttenuation:true,transparent:true,opacity:.95,depthTest:false}));
-scene.add(scpParticleTrail);
-function updateSCPParticleTrail(route){
- const count=Math.min(route.length,scpParticleCapacity);
- for(let i=0;i<count;i++){const q=route[i],k=i*3;scpParticlePositions[k]=q.x;scpParticlePositions[k+1]=.24;scpParticlePositions[k+2]=q.z}
- scpParticleGeometry.attributes.position.needsUpdate=true;
- scpParticleGeometry.setDrawRange(0,count);
- scpParticleGeometry.computeBoundingSphere();
-}
 let facilityJSON=null;fetch('./facility-nav.json').then(r=>{if(!r.ok)throw Error('facility-nav.json '+r.status);return r.json()}).then(j=>{if(j.format==='scp049-facility-navmap-v1'&&j.scores)facilityJSON=j;else throw Error('Invalid facility score JSON')}).catch(e=>console.warn('Facility JSON map unavailable; using generated fallback',e));
 const SCP_SCORE_MEMORY='scp049-facility-score-memory-v1';
 let scoreMemorySaveTimer=0,scoreMemoryDirty=false;function saveSCPScoreMemory(){scoreMemoryDirty=true;if(scoreMemorySaveTimer)return;scoreMemorySaveTimer=setTimeout(()=>{scoreMemorySaveTimer=0;if(!scoreMemoryDirty||!navData?.grid)return;scoreMemoryDirty=false;try{localStorage.setItem(SCP_SCORE_MEMORY,JSON.stringify({width:navData.width,height:navData.height,cellSize:navData.cellSize,origin:navData.origin,grid:navData.grid}))}catch(e){console.warn('SCP score memory save failed',e)}},2500)}
@@ -1657,10 +1288,10 @@ function spawnZombie(){
 function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount);damageSinceZombie+=amount;
  // Random chance plus deterministic reinforcement every 450 damage.
  if(Math.random()<.03||damageSinceZombie>=450){damageSinceZombie=Math.max(0,damageSinceZombie-450);spawnZombie();}
- if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
+ if(bossHP===0){dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpFollowTrailVisible=!scpFollowTrailVisible;for(const line of scpFollowTrailLines)line.visible=scpFollowTrailVisible;rayHUD.style.display='none';scpSteeringViz.visible=false;}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Preparing facility…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Preparing facility…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
@@ -2406,60 +2037,6 @@ function scpVictimVisible(obj,target){
 // no waypoint marker or particle-by-particle steering is used.
 // Each hunter owns an independent trail line and steering point. Zombies
 // use the same continuous curved-line navigation without overwriting SCP's gizmo.
-function clearSCPTrailLine(obj){
- const trail=obj?.userData?.scpTrailGizmo;if(!trail)return;
- if(trail.line){scene.remove(trail.line);trail.line.geometry?.dispose();trail.line.material?.dispose()}
- delete obj.userData.scpTrailGizmo;
-}
-function updateSCPTrailLine(obj,points){
- const ud=obj.userData||(obj.userData={});
- let trailGizmo=ud.scpTrailGizmo;
- if(!trailGizmo){
-  const geometry=new T.BufferGeometry();
-  const material=new T.LineBasicMaterial({color:obj===bad?0xffd34d:0x55e6ff,transparent:true,opacity:.96,depthTest:false});
-  const line=new T.Line(geometry,material);line.renderOrder=30;scene.add(line);
-  trailGizmo=ud.scpTrailGizmo={line,steeringTarget:new T.Vector3()};
- }
- const y=.22,raw=[{x:obj.position.x,z:obj.position.z},...points],path=[new T.Vector3(raw[0].x,y,raw[0].z)];
- // Round corners into a smooth continuous curve, but keep a curve only if
- // every sampled segment clears the facility's expanded collision bounds.
- for(let i=1;i<raw.length-1;i++){
-  const a=raw[i-1],c=raw[i],b=raw[i+1],cut=.28;
-  const entry={x:c.x+(a.x-c.x)*cut,z:c.z+(a.z-c.z)*cut};
-  const exit={x:c.x+(b.x-c.x)*cut,z:c.z+(b.z-c.z)*cut};
-  const arc=[];for(let j=1;j<=8;j++){const t=j/8,u=1-t;arc.push({x:u*u*entry.x+2*u*t*c.x+t*t*exit.x,z:u*u*entry.z+2*u*t*c.z+t*t*exit.z})}
-  let safe=scpBridgeClear(path[path.length-1].x,path[path.length-1].z,entry.x,entry.z,.48),last=entry;
-  for(const q of arc){if(!safe||!scpBridgeClear(last.x,last.z,q.x,q.z,.48)){safe=false;break}last=q}
-  if(safe){path.push(new T.Vector3(entry.x,y,entry.z));for(const q of arc)path.push(new T.Vector3(q.x,y,q.z))}
-  else path.push(new T.Vector3(c.x,y,c.z));
- }
- const last=raw[raw.length-1];if(raw.length>1)path.push(new T.Vector3(last.x,y,last.z));
- if(path.length<2)path.push(path[0].clone());
- const geometry=new T.BufferGeometry().setFromPoints(path);
- trailGizmo.line.geometry.dispose();trailGizmo.line.geometry=geometry;
- // A previous no-target frame may have hidden the line; every valid route redraw re-enables it.
- trailGizmo.line.visible=true;
- // Project SCP onto the actual rendered line, then look ahead along its vertices.
- const vertices=geometry.attributes.position,count=vertices.count;
- let best=Infinity,bestIndex=0,bestT=0;
- for(let i=0;i<count-1;i++){
-  const ax=vertices.getX(i),az=vertices.getZ(i),bx=vertices.getX(i+1),bz=vertices.getZ(i+1),dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz;
-  const t=l2>1e-8?T.MathUtils.clamp(((obj.position.x-ax)*dx+(obj.position.z-az)*dz)/l2,0,1):0;
-  const px=ax+dx*t,pz=az+dz*t,d2=(obj.position.x-px)**2+(obj.position.z-pz)**2;
-  if(d2<best){best=d2;bestIndex=i;bestT=t}
- }
- let x=vertices.getX(bestIndex)+(vertices.getX(bestIndex+1)-vertices.getX(bestIndex))*bestT;
- let z=vertices.getZ(bestIndex)+(vertices.getZ(bestIndex+1)-vertices.getZ(bestIndex))*bestT,look=1.35;
- for(let i=bestIndex;i<count-1;i++){
-  let sx=vertices.getX(i),sz=vertices.getZ(i),bx=vertices.getX(i+1),bz=vertices.getZ(i+1);
-  if(i===bestIndex){sx=x;sz=z}
-  const dx=bx-sx,dz=bz-sz,len=Math.hypot(dx,dz);
-  if(len>=look){x=sx+dx/len*look;z=sz+dz/len*look;look=0;break}
-  look-=len;x=bx;z=bz;
- }
- trailGizmo.steeringTarget.set(x,0,z);
- return trailGizmo;
-}
 // Downward probes against the rendered clipped navmesh. A missing hit means
 // the forward sample lies over a carved cutout, so the usable look-ahead ends
 // at the last confirmed walkable sample.
@@ -2833,14 +2410,13 @@ function frame(now){
     chaseTarget={position:{x:bad.position.x+Math.cos(angle)*radius,y:a.position.y,z:bad.position.z+Math.sin(angle)*radius}};
    }
    // Survivors follow the same continuously rebuilt 3D trail as SCP-049.
-   moveSCPContinuousTrailAI(a,chaseTarget,a.userData.speed||1.8,dt);
+   moveSCPRayTangentAI(a,chaseTarget,a.userData.speed||1.8,dt,.45);
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
     bossDamage(8);
    }
    const faceX=bad.position.x-a.position.x,faceZ=bad.position.z-a.position.z;
    if(Math.hypot(faceX,faceZ)>.01)a.rotation.y=Math.atan2(faceX,faceZ);
-   drawSCPContinuousTrail(a.userData.followTrail||[],a);
   });
   zombies.forEach(z=>{
    // Match SCP-049: prioritize moving victims, score movement vs distance,
@@ -2877,12 +2453,11 @@ function frame(now){
    const target=ud.targetObj||null;
    const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
-   if(target&&d>1.05)zombieMoved=moveSCP3DBeamAI(z,target,2.35,dt);
+   if(target&&d>1.05)zombieMoved=moveSCPRayTangentAI(z,target,2.35,dt,1.05);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else{z.userData.velocity||(z.userData.velocity=new T.Vector3());z.userData.velocity.multiplyScalar(Math.exp(-5.5*dt));}
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
    ud.mixer?.update(dt);
-   drawSCPBeamSearchGizmo(z);
    const wanted=d<=1.15?'attack':(zombieMoved?'walk':'idle');
    const next=ud.actions?.[wanted]||ud.actions?.idle||ud.actions?.walk;
    if(next&&next!==ud.currentAction){next.reset().fadeIn(.18).play();ud.currentAction?.fadeOut(.18);ud.currentAction=next;}
@@ -2897,7 +2472,7 @@ function frame(now){
     else victim.userData.hp=Math.max(0,victim.userData.hp-12);
    }
   });
-  zombies=zombies.filter(z=>{if(z.userData.hp<=0){clearSCPTrailLine(z);scene.remove(z);return false}return true});
+  zombies=zombies.filter(z=>{if(z.userData.hp<=0){scene.remove(z);return false}return true});
   if(playerHP<=0)gameover('YOU WERE OVERRUN');
   
   let f=+!!keys.KeyW-+!!keys.KeyS,side=+!!keys.KeyD-+!!keys.KeyA,sprint=(keys.ShiftLeft||keys.ShiftRight)&&stam>0&&f>0;
@@ -2943,16 +2518,13 @@ function frame(now){
   }
   const targetObj=scpTarget?.obj||null;
   const targetValid=!!(targetObj&&(targetObj===playerObj||(targetObj.userData.hp>0&&!targetObj.userData.dead)));
-  // Facility JSON occupancy-map routing owns all blocked-corridor navigation.
-  scpParticleTrail.visible=false;scpParticleGeometry.setDrawRange(0,0);
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPContinuousTrailAI(bad,targetObj,3.2,dt);
+  if(targetValid)scpMoved=moveSCPRayTangentAI(bad,targetObj,3.2,dt,1.8);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
    bad.userData.velocity.multiplyScalar(Math.exp(-2.8*dt));
   }
-  if(bad.userData.followTrail)drawSCPContinuousTrail(bad.userData.followTrail);else scpFollowTrailLine.visible=false;
   if(mixer){mixer.update(dt);let action=scpMoved&&walk?walk:idle;if(action&&action!==bad.userData.a){action.reset().fadeIn(.2).play();bad.userData.a?.fadeOut(.2);bad.userData.a=action}}
   if(dist<1.8&&now-(window.playerLastSCPHit||0)>=3000){window.playerLastSCPHit=now;playerHP=Math.max(0,playerHP-25);if(playerHP<=0)respawnPlayer(now);}allies.forEach(a=>{if(a.userData.hp>0&&Math.hypot(a.position.x-bad.position.x,a.position.z-bad.position.z)<1.8&&now-a.userData.lastSCPHit>=3000){a.userData.lastSCPHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;a.userData.respawnAt=now+6000;if(scpTarget?.kind==='survivor'&&scpTarget.index===allies.indexOf(a)){scpTarget=null;scpTargetUntil=0;navPath=[]}}}});
   // Shared gravity and collidable ground support for the player and all NPCs.
