@@ -419,10 +419,11 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  // Expand outward in matching steps, but only where the connecting corridor
  // is clear. This lets the selected route widen around the object's corners.
  for(const pair of ringPairs){
-  const inner=pair[0],outer=pair[1],count=Math.min(inner.length,outer.length);
-  for(let i=0;i<count;i++){
-   const a=inner[i],b=outer[i];
-   if(scpCandidateSegmentClear(candidates[a],candidates[b],corridorObstacles,radius))connect(a,b,'expanded-step');
+  const inner=pair[0],outer=pair[1];
+  for(const a of inner){
+   const ringIndex=candidates[a].ringIndex;
+   const b=outer.find(index=>candidates[index].ringIndex===ringIndex);
+   if(b!==undefined&&scpCandidateSegmentClear(candidates[a],candidates[b],corridorObstacles,radius))connect(a,b,'expanded-step');
   }
  }
  // Stair flights are explicit 3D candidate chains. Their y coordinate follows
