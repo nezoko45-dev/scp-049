@@ -429,7 +429,8 @@ function moveSCP3DBeamAI(obj,target,speed,dt){
  // The old mover discarded every waypoint's Y value and moved only on a flat
  // plane. Snap the feet to the generated stair ramp while traversing its run;
  // gravity then takes over on the landing/floor above.
- const stair=scp3DStairHeightAt(nx,nz,p.y);
+ const stairReferenceY=p.y+(q.y-p.y)*Math.min(1,step/Math.max(horizontalDistance,.0001));
+ const stair=scp3DStairHeightAt(nx,nz,stairReferenceY);
  const nextY=stair?stair.y:p.y;
  const next={x:nx,y:nextY,z:nz};
  if(!scp3DSegmentClear(p,next)){ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));return false}
