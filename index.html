@@ -529,7 +529,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='endpoint';ud.candidateRayEnd=null;ud.candidatePlan=null;return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.navigationMode='target-reached';return false}
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.navigationMode='target-reached';return false}
  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4))),goal={x:target.position.x,y:p.y,z:target.position.z};
  if(Math.abs(target.position.y-p.y)<=1.1&&scpCandidateSegmentClear(p,goal,obstacles,.58)){
   if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
