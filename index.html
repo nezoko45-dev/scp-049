@@ -355,7 +355,8 @@ function updateSCPCandidateRayGizmos(obj,records){
  }
  const positions=[],colors=[];
  for(const q of records){
-  positions.push(obj.position.x,obj.position.y+.72,obj.position.z,q.x,q.y+.72,q.z);
+  const from=q.from||obj.position;
+  positions.push(from.x,from.y+.72,from.z,q.x,q.y+.72,q.z);
   const c=q.clear?0x39ff9a:0xff4b55;
   for(let i=0;i<2;i++)colors.push(((c>>16)&255)/255,((c>>8)&255)/255,(c&255)/255);
  }
@@ -386,50 +387,77 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  const nearbyObstacles=scp3DNearbyObstacles(p.x,p.z,18);
  const corridorRadius=Math.min(96,Math.max(18,targetDistance+3));
  const corridorObstacles=scp3DNearbyObstacles(p.x,p.z,corridorRadius);
- const records=[],candidates=[],direct={x:tx,y:p.y,z:tz,kind:'target-los'};
- // Target LOS is diagnostic only; target direction never chooses the ray.
- records.push({...direct,clear:scpCandidateRayClear(p,direct,corridorObstacles,radius)});
- // Candidate rays are generated ONLY from points around nearby obstacle bounds.
- // No generic 360-degree fan: each visible ray now aims at a concrete
- // corner or side point around an object that may be blocking the target.
+ const candidates=[];
+ // Create candidate endpoints around nearby obstacle bounds. These are graph
+ // nodes, not independent rays from the NPC.
  for(const o of nearbyObstacles){
   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
   const pad=radius+.42,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad;
   const around=[[x0,z0],[x0,(z0+z1)*.5],[x0,z1],[(x0+x1)*.5,z0],[(x0+x1)*.5,z1],[x1,z0],[x1,(z0+z1)*.5],[x1,z1]];
-  for(const [x,z] of around)if(Math.hypot(x-p.x,z-p.z)<=18)candidates.push({x,y:p.y,z,kind:'object-candidate'});
+  for(const [x,z] of around){
+   if(Math.hypot(x-p.x,z-p.z)>18||!scpCandidatePointClear(x,z,p.y,nearbyObstacles,radius))continue;
+   if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.16))continue;
+   candidates.push({x,y:p.y,z,kind:'object-candidate',links:[]});
+  }
  }
- let best=null,bestScore=-Infinity;
- const clearCandidates=[];
- for(const q of candidates){
-  const clear=scpCandidatePointClear(q.x,q.z,p.y,nearbyObstacles,radius)&&scpCandidateRayClear(p,q,corridorObstacles,radius);
-  records.push({...q,clear});
-  if(!clear)continue;
-  clearCandidates.push(q);
-  const vx=q.x-p.x,vz=q.z-p.z,travel=Math.hypot(vx,vz);
-  // Measure the actual free space around each candidate ray. The target is
-  // deliberately excluded from this score: clearance chooses direction first.
-  let minClearance=8;
-  for(let sample=1;sample<=8;sample++){
-   const t=sample/8,x=p.x+vx*t,z=p.z+vz*t;
-   for(const o of nearbyObstacles){
-    if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-    const ox=Math.max(o.x-o.w*.5-radius,Math.min(x,o.x+o.w*.5+radius));
-    const oz=Math.max(o.z-o.d*.5-radius,Math.min(z,o.z+o.d*.5+radius));
-    minClearance=Math.min(minClearance,Math.hypot(x-ox,z-oz));
+ // The first link must be visible from the NPC. Later links connect candidate
+ // endpoints to one another, forming a continuous chain around obstacles.
+ const starts=[];
+ for(let i=0;i<candidates.length;i++){
+  const q=candidates[i];
+  if(scpCandidateRayClear(p,q,corridorObstacles,radius))starts.push(i);
+  for(let j=i+1;j<candidates.length;j++){
+   const n=candidates[j],d=Math.hypot(n.x-q.x,n.z-q.z);
+   if(d<.16||d>18)continue;
+   if(scpCandidateRayClear(q,n,corridorObstacles,radius)){
+    q.links.push(j);n.links.push(i);
    }
   }
-  const remaining=Math.hypot(tx-q.x,tz-q.z);
-  const progress=targetDistance-remaining;
-  const alignment=(vx*(tx-p.x)+vz*(tz-p.z))/(travel*(targetDistance||1));
-  const angle=Math.atan2(vx,vz),previous=obj.userData?.candidateRayHeading;
-  const turnPenalty=Number.isFinite(previous)?Math.abs(Math.atan2(Math.sin(angle-previous),Math.cos(angle-previous))):0;
-  // Progress toward the actual target dominates clearance. Clearance only
-  // breaks close calls; lateral candidates are still allowed when they are
-  // necessary to get around a blocking corner.
-  const score=progress*5+alignment*1.4+Math.min(8,minClearance)*.12-turnPenalty*.22;
-  if(score>bestScore){bestScore=score;best=q}
  }
- return {best,records,obstacles:corridorObstacles,clearCandidates};
+ let bestPath=[],bestScore=-Infinity,bestCanSeeTarget=false,expanded=0;
+ const maxDepth=7,maxExpanded=700;
+ const evaluate=(path,length)=>{
+  const last=candidates[path[path.length-1]],toTarget=Math.hypot(tx-last.x,tz-last.z);
+  const visible=scpCandidateRayClear(last,{x:tx,y:p.y,z:tz},corridorObstacles,radius);
+  const progress=targetDistance-toTarget;
+  const score=progress*5-path.length*.35-length*.08+(visible?500:0);
+  if(score>bestScore){bestScore=score;bestPath=path.slice();bestCanSeeTarget=visible}
+ };
+ const walk=(index,path,visited,length)=>{
+  if(expanded++>=maxExpanded)return;
+  evaluate(path,length);
+  if(path.length>=maxDepth)return;
+  const here=candidates[index];
+  // Visit the most target-progressing connected endpoints first, but retain
+  // alternatives so a chain can wrap around either side of an object.
+  const next=here.links.filter(i=>!visited.has(i)).sort((a,b)=>{
+   const da=Math.hypot(tx-candidates[a].x,tz-candidates[a].z);
+   const db=Math.hypot(tx-candidates[b].x,tz-candidates[b].z);
+   return da-db;
+  });
+  for(const ni of next){
+   if(expanded>=maxExpanded)break;
+   const n=candidates[ni],d=Math.hypot(n.x-here.x,n.z-here.z);
+   visited.add(ni);path.push(ni);walk(ni,path,visited,length+d);path.pop();visited.delete(ni);
+  }
+ };
+ for(const i of starts){
+  if(expanded>=maxExpanded)break;
+  walk(i,[i],new Set([i]),Math.hypot(candidates[i].x-p.x,candidates[i].z-p.z));
+ }
+ const chain=bestPath.map(i=>candidates[i]);
+ const records=[];
+ let from={x:p.x,y:p.y,z:p.z};
+ for(const q of chain){
+  records.push({...q,from:{...from},clear:true,kind:'chain-link'});
+  from={x:q.x,y:q.y,z:q.z};
+ }
+ // Once the final candidate can see the target, connect the last chain link
+ // to the target. Otherwise the NPC continues from this endpoint next frame.
+ if(chain.length&&bestCanSeeTarget){
+  records.push({x:tx,y:p.y,z:tz,from:{...from},clear:true,kind:'chain-target'});
+ }
+ return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
