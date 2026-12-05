@@ -313,7 +313,7 @@ const scpCandidateRayObjects=new Set();
 const scpCandidateRayMaterial=new T.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.9});
 function setSCPCandidateRayGizmosVisible(visible){
  scpRayGizmosVisible=!!visible;
- for(const line of scpCandidateRayObjects)line.visible=scpRayGizmosVisible;
+ for(const line of scpCandidateRayObjects)line.visible=scpRayGizmosVisible;for(const line of scpLidarObjects)line.visible=scpRayGizmosVisible;
 }
 function scpCandidateSegmentClear(a,b,obstacles,radius=.58){
  const dx=b.x-a.x,dz=b.z-a.z;
@@ -525,13 +525,72 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  }
  return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
+// Lightweight virtual LiDAR: two horizontal scan rings, cached per NPC.
+// The scanner reads the nearby collision map and stores a local point/occupancy map.
+const SCP_LIDAR_RAYS=48,SCP_LIDAR_RANGE=15,SCP_LIDAR_INTERVAL=220;
+const scpLidarObjects=new Set();
+function scpLidarRayAABB(x,z,dx,dz,o,maxRange){
+ const hx=o.w*.5,hz=o.d*.5,minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
+ let lo=0,hi=maxRange;
+ if(Math.abs(dx)<1e-8){if(x<minX||x>maxX)return Infinity}else{let a=(minX-x)/dx,b=(maxX-x)/dx;if(a>b)[a,b]=[b,a];lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi)return Infinity}
+ if(Math.abs(dz)<1e-8){if(z<minZ||z>maxZ)return Infinity}else{let a=(minZ-z)/dz,b=(maxZ-z)/dz;if(a>b)[a,b]=[b,a];lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi)return Infinity}
+ return hi>=0&&lo<=maxRange?Math.max(0,lo):Infinity;
+}
+function scpUpdateNPCLidar(obj,now=performance.now()){
+ const ud=obj.userData||(obj.userData={}),old=ud.lidar;
+ if(old&&now-old.time<SCP_LIDAR_INTERVAL)return old;
+ const p=obj.position,obstacles=scp3DNearbyObstacles(p.x,p.z,SCP_LIDAR_RANGE+1),rings=[[],[]],points=[],occupied=new Map();
+ for(let ring=0;ring<2;ring++){
+  const scanY=p.y+(ring===0?.72:1.38),hits=rings[ring];
+  for(let i=0;i<SCP_LIDAR_RAYS;i++){
+   const angle=i/SCP_LIDAR_RAYS*Math.PI*2,dx=Math.sin(angle),dz=Math.cos(angle);let nearest=SCP_LIDAR_RANGE,hit=null;
+   for(const o of obstacles){
+    if(scanY<o.y-o.h*.5-.05||scanY>o.y+o.h*.5+.05)continue;
+    const distance=scpLidarRayAABB(p.x,p.z,dx,dz,o,SCP_LIDAR_RANGE);
+    if(distance<nearest){nearest=distance;hit=o}
+   }
+   hits.push({angle,distance:nearest,hit:!!hit});
+   if(hit){
+    const point={x:p.x+dx*nearest,y:scanY,z:p.z+dz*nearest,ring};
+    points.push(point);const key=Math.round(point.x*1.25)+','+Math.round(point.y*1.25)+','+Math.round(point.z*1.25);
+    occupied.set(key,point);
+   }
+  }
+ }
+ const scan={time:now,rings,points,occupied,origin:{x:p.x,y:p.y,z:p.z},range:SCP_LIDAR_RANGE};
+ ud.lidar=scan;return scan;
+}
+function scpLidarSegmentClear(scan,a,b){
+ if(!scan)return true;const dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz);
+ if(d<.1||d>SCP_LIDAR_RANGE)return true;
+ const angle=(Math.atan2(dx,dz)+Math.PI*2)%(Math.PI*2),index=Math.round(angle/(Math.PI*2)*SCP_LIDAR_RAYS)%SCP_LIDAR_RAYS;
+ // Check the nearest beam and its neighbors to account for finite angular resolution.
+ for(const ring of scan.rings)for(let offset=-1;offset<=1;offset++){
+  const hit=ring[(index+offset+SCP_LIDAR_RAYS)%SCP_LIDAR_RAYS];
+  if(hit.hit&&hit.distance<d-.45)return false;
+ }
+ return true;
+}
+function updateSCPLidarGizmo(obj,scan){
+ if(!scpRayGizmosVisible||!scan)return;
+ const ud=obj.userData;let line=ud.lidarLine;
+ if(!line){line=new T.LineSegments(new T.BufferGeometry(),scpCandidateRayMaterial);line.frustumCulled=false;ud.lidarLine=line;scpLidarObjects.add(line);scene.add(line)}
+ const positions=[],colors=[];
+ for(let ring=0;ring<2;ring++)for(const ray of scan.rings[ring]){
+  const y=scan.origin.y+(ring===0?.72:1.38),end=ray.hit?ray.distance:SCP_LIDAR_RANGE;
+  positions.push(scan.origin.x,y,scan.origin.z,scan.origin.x+Math.sin(ray.angle)*end,y,scan.origin.z+Math.cos(ray.angle)*end);
+  const c=ray.hit?0xff765c:0x38cfff;for(let k=0;k<2;k++)colors.push(((c>>16)&255)/255,((c>>8)&255)/255,(c&255)/255);
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));line.geometry.dispose();line.geometry=g;
+}
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='endpoint';ud.candidateRayEnd=null;ud.candidatePlan=null;return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.navigationMode='target-reached';return false}
  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4))),goal={x:target.position.x,y:p.y,z:target.position.z};
- if(Math.abs(target.position.y-p.y)<=1.1&&scpCandidateSegmentClear(p,goal,obstacles,.58)){
+ const lidar=scpUpdateNPCLidar(obj);if(scpRayGizmosVisible)updateSCPLidarGizmo(obj,lidar);
+ if(Math.abs(target.position.y-p.y)<=1.1&&scpCandidateSegmentClear(p,goal,obstacles,.58)&&scpLidarSegmentClear(lidar,p,goal)){
   if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
   ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
@@ -554,7 +613,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   if(left<=.22){p.x=endpoint.x;p.z=endpoint.z;ud.candidateRayEnd=null;endpoint=null;ud.candidateMovePhase='candidate-reached';ud.candidatePlan=null}
   else{
    const dirX=ex/left,dirZ=ez/left,step=Math.min(speed*fd,left),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
-   if(scpCandidateSegmentClear(p,next,obstacles,.58)){
+   if(scpCandidateSegmentClear(p,next,obstacles,.58)&&scpLidarSegmentClear(lidar,p,next)){
     p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
     ud.navigationMode='walking-candidate-network';ud.candidateMovePhase='candidate';return true;
    }
@@ -566,7 +625,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const vx=chosen.x-p.x,vz=chosen.z-p.z,len=Math.hypot(vx,vz);
  if(len<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidatePlan=null;return false}
  const dirX=vx/len,dirZ=vz/len,step=Math.min(speed*fd,len),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
- if(!scpCandidateSegmentClear(p,next,obstacles,.58)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';ud.candidatePlan=null;return false}
+ if(!scpCandidateSegmentClear(p,next,obstacles,.58)||!scpLidarSegmentClear(lidar,p,next)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';ud.candidatePlan=null;return false}
  ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};ud.candidateMovePhase='candidate';
  p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
  ud.navigationMode='walking-candidate-network';return true;
