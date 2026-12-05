@@ -237,6 +237,7 @@ const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
  const scp3DGroundSurfaces=[];function addSCPGroundSurface(x,z,w,d,y){scp3DGroundSurfaces.push({minX:x-w*.5,maxX:x+w*.5,minZ:z-d*.5,maxZ:z+d*.5,y});}function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});navMeshes.push(a)}}
 function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);scp3DObstacles.push({x,z,w,d,y,h});return a}
+function B3DWall(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});return a}
 /* SCP-049's navigation source is the JSON ground map, not rendered geometry.
    Each streamed floor chunk adds walkable bounds; every generated wall writes
    its rectangular cutout directly into that chunk's JSON-backed nav record. */
@@ -1292,10 +1293,10 @@ function makeFacilityChunk(cx,cz){
   addDeck(level,cx+3.5,cz+14,7,14);addDeck(level,cx+28.5,cz+14,23,14);
   // Split each partition around a real 5-unit doorway. These wall segments
   // remain solid obstacles, while the center gaps connect the room network.
-  B(cx+8.75,level+2,cz+26,17.5,4,1,1);
-  B(cx+31.25,level+2,cz+26,17.5,4,1,1);
-  B(cx+29,level+2,cz+8.8,1,4,5.6,1);
-  B(cx+29,level+2,cz+19.2,1,4,5.6,1);
+  B3DWall(cx+8.75,level+2,cz+26,17.5,4,1,1);
+  B3DWall(cx+31.25,level+2,cz+26,17.5,4,1,1);
+  B3DWall(cx+29,level+2,cz+8.8,1,4,5.6,1);
+  B3DWall(cx+29,level+2,cz+19.2,1,4,5.6,1);
  }
  for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12){const topY=fromY+(i+1)*.5;B3D(x,topY-.25,z0+i+.5,4,.5,1,2);addSCPGroundSurface(x,z0+i+.5,4,1,topY)}}const addLanding=(level,z)=>{const pad=new T.Mesh(new T.BoxGeometry(4.8,.4,3.2),mats[0]);pad.position.set(x,level-.2,z);pad.userData.navigationFloor=true;scene.add(pad);addSCPGroundSurface(x,z,4.8,3.2,level)};addLanding(fromY,z0);addLanding(toY,z0+12);scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
  // Boundary walls; leave openings for connected hallways on each side.
