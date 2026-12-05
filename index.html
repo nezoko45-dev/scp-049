@@ -261,57 +261,6 @@ function scpGroundSegmentClear(ax,az,bx,bz,extraRadius=0){
  for(let i=0;i<=n;i++){const t=i/n;if(!scpGroundPointWalkable(ax+(bx-ax)*t,az+(bz-az)*t,extraRadius))return false}
  return true;
 }
-function scpPlanJsonGroundRoute(sx,sz,gx,gz,cfg,owner=null){
- if(scpGroundSegmentClear(sx,sz,gx,gz))return [{x:sx,z:sz},{x:gx,z:gz}];
- const settings=cfg.routePlanning||{},margin=settings.detourMargin||12,pad=(cfg.cutouts.clearance||0)+(cfg.agent.radius||.48)+(settings.cornerPadding||.35);
- const minX=Math.min(sx,gx)-margin,maxX=Math.max(sx,gx)+margin,minZ=Math.min(sz,gz)-margin,maxZ=Math.max(sz,gz)+margin;
- const vx=gx-sx,vz=gz-sz,lenSq=vx*vx+vz*vz||1,raw=[];
- const distanceToDirect=(x,z)=>{const t=T.MathUtils.clamp(((x-sx)*vx+(z-sz)*vz)/lenSq,0,1);return Math.hypot(x-(sx+vx*t),z-(sz+vz*t))};
- for(const chunk of Object.values(cfg.chunks||{}))for(const o of chunk.cutouts||[]){
-  if(o.x+o.halfW<minX||o.x-o.halfW>maxX||o.z+o.halfD<minZ||o.z-o.halfD>maxZ)continue;
-  if(distanceToDirect(o.x,o.z)>margin+Math.hypot(o.halfW,o.halfD))continue;
-  const hx=o.halfW+pad,hz=o.halfD+pad;
-  for(const sxn of [-1,1])for(const szn of [-1,1]){
-   const x=o.x+sxn*hx,z=o.z+szn*hz;
-   if(!scpGroundPointWalkable(x,z))continue;
-   raw.push({x,z,near:distanceToDirect(x,z)});
-  }
- }
- raw.sort((a,b)=>a.near-b.near);
- const limit=settings.candidateLimit||96,candidates=[],seen=new Set();
- for(const p of raw){const key=Math.round(p.x*20)+','+Math.round(p.z*20);if(seen.has(key))continue;seen.add(key);candidates.push(p);if(candidates.length>=limit)break}
- const maxDepth=settings.maxDepth||10,width=settings.beamWidth||18;
- let beam=[{x:sx,z:sz,path:[],visited:new Set(),cost:0,heading:null}],best=null,bestScore=Infinity;
- for(let depth=0;depth<maxDepth&&beam.length;depth++){
-  const next=[];
-  for(const state of beam){
-   const goalDistance=Math.hypot(gx-state.x,gz-state.z);
-   if(scpGroundSegmentClear(state.x,state.z,gx,gz)){
-    const score=state.cost+goalDistance;
-    if(score<bestScore){bestScore=score;best=[{x:sx,z:sz},...state.path,{x:gx,z:gz}]}
-   }
-   for(let i=0;i<candidates.length;i++){
-    if(state.visited.has(i))continue;
-    const p=candidates[i],distance=Math.hypot(p.x-state.x,p.z-state.z);
-    if(distance<.25||distance>Math.max(24,margin*2))continue;
-    if(!scpGroundSegmentClear(state.x,state.z,p.x,p.z))continue;
-    const angle=Math.atan2(p.x-state.x,p.z-state.z);
-    const turn=state.heading===null?0:Math.abs(Math.atan2(Math.sin(angle-state.heading),Math.cos(angle-state.heading)));
-    const cost=state.cost+distance+turn*.16,heuristic=Math.hypot(gx-p.x,gz-p.z);
-    const visited=new Set(state.visited);visited.add(i);
-    next.push({x:p.x,z:p.z,path:[...state.path,{x:p.x,z:p.z}],visited,cost,heading:angle,score:cost+heuristic*1.08});
-   }
-  }
-  next.sort((a,b)=>a.score-b.score);
-  beam=next.slice(0,width);
-  if(owner){const ud=owner.userData||(owner.userData={});ud.jsonGroundBeamDebug={candidates,branches:beam.map(state=>[{x:sx,z:sz},...state.path]),route:best||null,at:performance.now()};}
- }
- if(!best){if(owner?.userData)owner.userData.jsonGroundBeamDebug={candidates,branches:[],route:null,at:performance.now()};return null;}
- // Remove redundant corners whenever the JSON map confirms direct visibility.
- const smooth=[best[0]];let at=0;
- while(at<best.length-1){let nextIndex=at+1;for(let j=best.length-1;j>at+1;j--)if(scpGroundSegmentClear(best[at].x,best[at].z,best[j].x,best[j].z)){nextIndex=j;break}smooth.push(best[nextIndex]);at=nextIndex}
- return smooth;
-}
 const SCP_STORY_HEIGHT=6,SCP_BEAM_DEPTH=7,SCP_BEAM_WIDTH=19,SCP_BEAM_DIRECTIONS=19,SCP_BEAM_CANDIDATE_LIMIT=76,SCP_BEAM_STEP=2.6;
 function scp3DLevel(y){return Math.round(y/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT}
 function scp3DStairAt(x,y,z){for(const q of scp3DStairs)if(x>=q.minX&&x<=q.maxX&&z>=q.minZ&&z<=q.maxZ&&y>=q.minY&&y<=q.maxY)return q;return null}
@@ -506,41 +455,6 @@ function drawSCPBeamSearchGizmo(obj){
  if(candidates.length){const verts=[];for(const q of candidates)verts.push(q.x,(q.y??0)+.25,q.z);const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x35eaff,size:.16,sizeAttenuation:true,depthTest:false})));}
  const route=debug.route;if(route?.length>1)addLine(route,0xff9b24,1);
  group.visible=true;
-}
-function moveSCPJsonGroundAI(obj,target,speed,dt){
- const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3()),frameDt=Math.max(0,Math.min(dt,.05));
- if(!target||speed<=0||frameDt<=0||!scpGroundNavState.ready){velocity.multiplyScalar(Math.exp(-7*frameDt));return false}
- const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,goalDistance=Math.hypot(dx,dz);
- if(goalDistance<.08){velocity.multiplyScalar(Math.exp(-5*frameDt));return false}
- const cfg=scpGroundNavState.config,settings=cfg.routePlanning||{},now=performance.now();
- let route=ud.jsonGroundRoute;
- const targetMoved=Math.hypot(target.position.x-(ud.jsonGroundTargetX??Infinity),target.position.z-(ud.jsonGroundTargetZ??Infinity))>(settings.targetReplanDistance||.9);
- const stale=!route||ud.jsonGroundRouteRevision!==scpGroundNavState.revision||targetMoved||now-(ud.jsonGroundRouteAt||0)>(settings.replanSeconds||.65)*1000;
- if(stale){
-  route=scpPlanJsonGroundRoute(p.x,p.z,target.position.x,target.position.z,cfg,obj);
-  ud.jsonGroundRoute=route;ud.jsonGroundRouteAt=now;ud.jsonGroundRouteRevision=scpGroundNavState.revision;
-  ud.jsonGroundTargetX=target.position.x;ud.jsonGroundTargetZ=target.position.z;ud.jsonGroundRouteIndex=1;
- }
- if(!route||route.length<2){velocity.multiplyScalar(Math.exp(-6*frameDt));ud.navigationMode='json-map-no-route-found';return false}
- let index=ud.jsonGroundRouteIndex||1;
- while(index<route.length-1&&Math.hypot(route[index].x-p.x,route[index].z-p.z)<.48)index++;
- ud.jsonGroundRouteIndex=index;
- let waypoint=route[index];
- if(!scpGroundSegmentClear(p.x,p.z,waypoint.x,waypoint.z)){
-  ud.jsonGroundRoute=null;velocity.multiplyScalar(Math.exp(-6*frameDt));ud.navigationMode='json-map-route-invalidated';return false;
- }
- const wx=waypoint.x-p.x,wz=waypoint.z-p.z,waypointDistance=Math.hypot(wx,wz);
- if(waypointDistance<.04){velocity.multiplyScalar(Math.exp(-5*frameDt));return false}
- const desired=Math.atan2(wx,wz),current=Number.isFinite(ud.jsonGroundHeading)?ud.jsonGroundHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:desired);
- const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
- const heading=current+T.MathUtils.clamp(delta,-3.1*frameDt,3.1*frameDt);
- const step=Math.min(speed*frameDt,waypointDistance),move=(angle)=>({x:p.x+Math.sin(angle)*step,z:p.z+Math.cos(angle)*step});
- let next=move(heading);
- if(!scpGroundSegmentClear(p.x,p.z,next.x,next.z)){next=move(desired);if(!scpGroundSegmentClear(p.x,p.z,next.x,next.z)){ud.jsonGroundRoute=null;velocity.multiplyScalar(Math.exp(-7*frameDt));return false}}
- const actualX=next.x-p.x,actualZ=next.z-p.z;p.x=next.x;p.z=next.z;
- ud.jsonGroundHeading=desired;ud.navigationMode='json-map-reasoned-route';ud.jsonGroundRouteLength=route.length;ud.jsonGroundRouteStep=index;
- velocity.set(actualX/frameDt,0,actualZ/frameDt);turnSCPTowardMove(obj,actualX,actualZ,dt,ud);
- return Math.hypot(actualX,actualZ)>.0001;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
