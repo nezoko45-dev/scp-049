@@ -369,50 +369,64 @@ function scp3DObjectWrapCandidates(p,goal){
  return out;
 }
 function scpPlan3DBeamRoute(start,goal,owner){
- const stairs=[];for(const stair of scp3DStairs)for(const p of stair.points)stairs.push(p);
+ const stairPoints=[];for(const stair of scp3DStairs)for(const p of stair.points)stairPoints.push(p);
  let beam=[{p:{...start},path:[],cost:0,heading:null,visited:new Set()}],best=null,bestScore=Infinity,partial=null,partialScore=Infinity;
- const wrapCandidates=scp3DObjectWrapCandidates(start,goal),exploredBranches=[],exploredKeys=new Set();
+ const exploredBranches=[];
  const key=p=>Math.round(p.x*2)+','+Math.round(p.y*2)+','+Math.round(p.z*2);
- const candidateMap=new Map();
- for(const q of wrapCandidates)candidateMap.set(key(q),{...q,wrap:true});
- for(const q of stairs)candidateMap.set(key(q),{...q,stair:true});
- // Keep a bounded, multi-step search frontier: obstacle-edge and stair-ramp
- // samples are ranked from both ends so long routes can connect through them.
- const candidatePool=[...candidateMap.values()].sort((a,b)=>{
-  const score=q=>{const ds=Math.hypot(q.x-start.x,q.y-start.y,q.z-start.z),dg=Math.hypot(q.x-goal.x,q.y-goal.y,q.z-goal.z);return Math.min(ds+dg*.18,dg+ds*.18)};
-  return score(a)-score(b);
- }).slice(0,SCP_BEAM_CANDIDATE_LIMIT);
  for(let depth=0;depth<SCP_BEAM_DEPTH&&beam.length;depth++){
   const next=[];
   for(const state of beam){
    const remain=Math.hypot(goal.x-state.p.x,goal.y-state.p.y,goal.z-state.p.z);
-   // Preserve the best reachable partial route. Long pursuits advance one beam horizon at a time.
    const partialCost=state.cost+remain*1.08;
    if(state.path.length&&partialCost<partialScore){partialScore=partialCost;partial=[start,...state.path]}
-   if(scp3DSegmentClear(state.p,goal)){const score=state.cost+remain;if(score<bestScore){bestScore=score;best=[start,...state.path,goal]}}
-   // Expand the beam along nearby obstacle-boundary samples, not NPC-centred radial spokes.
-   // Each candidate is a fixed world-space point on an obstacle's padded bounds.
-   // Expand from the same bounded world-space candidate set at every
-   // depth. This is a true multi-step beam, not a one-hop steering choice.
-   const candidates=candidatePool.filter(q=>Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)<=(q.wrap?7.2:(q.stair?6.5:4.2)));
-   for(const q of candidates){
+   if(scp3DSegmentClear(state.p,goal)){
+    const score=state.cost+remain;
+    if(score<bestScore){bestScore=score;best=[start,...state.path,goal]}
+   }
+   // Rebuild obstacle-edge samples around EVERY branch at EVERY depth.
+   // A static pool around the original NPC position stranded searches after
+   // the first obstacle and could not discover the next corridor opening.
+   const candidateMap=new Map();
+   for(const q of scp3DObjectWrapCandidates(state.p,goal))candidateMap.set(key(q),{...q,wrap:true});
+   for(const q of stairPoints){
+    if(Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)<=6.5)
+     candidateMap.set(key(q),{...q,stair:true});
+   }
+   const candidatePool=[...candidateMap.values()].sort((a,b)=>{
+    const score=q=>{
+     const ds=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
+     const dg=Math.hypot(q.x-goal.x,q.y-goal.y,q.z-goal.z);
+     return ds+dg*1.08;
+    };
+    return score(a)-score(b);
+   }).slice(0,SCP_BEAM_CANDIDATE_LIMIT);
+   for(const q of candidatePool){
     const k=key(q),distance=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
-    if(state.visited.has(k)||distance<.25||distance>(q.wrap?7.2:(q.stair?6.5:4.2))||!scp3DSegmentClear(state.p,q))continue;
-    const heading=Math.atan2(q.x-state.p.x,q.z-state.p.z),turn=state.heading===null?0:Math.abs(Math.atan2(Math.sin(heading-state.heading),Math.cos(heading-state.heading)));
-    const cost=state.cost+distance+turn*.14+Math.abs(q.y-state.p.y)*.04,heuristic=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z),visited=new Set(state.visited);visited.add(k);
+    const maxDistance=q.wrap?7.2:6.5;
+    if(state.visited.has(k)||distance<.25||distance>maxDistance||!scp3DSegmentClear(state.p,q))continue;
+    const heading=Math.atan2(q.x-state.p.x,q.z-state.p.z);
+    const turn=state.heading===null?0:Math.abs(Math.atan2(Math.sin(heading-state.heading),Math.cos(heading-state.heading)));
+    const cost=state.cost+distance+turn*.14+Math.abs(q.y-state.p.y)*.04;
+    const heuristic=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z);
+    const visited=new Set(state.visited);visited.add(k);
     next.push({p:q,path:[...state.path,q],visited,cost,heading,score:cost+heuristic*1.08});
    }
   }
   next.sort((x,y)=>x.score-y.score);
-  // Draw only the explored obstacle/stair scan coordinates; omit the NPC-relative origin.
   const layer=next.slice(0,SCP_BEAM_WIDTH).map(q=>q.path.map(p=>({...p})));
   exploredBranches.push(...layer);
   beam=next.slice(0,SCP_BEAM_WIDTH);
-  if(owner){const ud=owner.userData||(owner.userData={});ud.jsonGroundBeamDebug={candidates:candidatePool.map(p=>({...p})),branches:exploredBranches.slice(-80).map(path=>path.map(p=>({...p}))),route:(best||partial||null)?.map(p=>({...p})),origin:{...start},at:performance.now()};}
+  if(owner){
+   const ud=owner.userData||(owner.userData={});
+   ud.jsonGroundBeamDebug={candidates:beam.flatMap(q=>q.path).map(p=>({...p})),branches:exploredBranches.slice(-80).map(path=>path.map(p=>({...p}))),route:(best||partial||null)?.map(p=>({...p})),origin:{...start},depth:depth+1,at:performance.now()};
+  }
   if(best&&best.length>1)break;
  }
  const result=best||partial;
- if(!result||result.length<2){if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:[],route:null,at:performance.now()};return null}
+ if(!result||result.length<2){
+  if(owner)owner.userData.jsonGroundBeamDebug={candidates:[],branches:[],route:null,at:performance.now()};
+  return null;
+ }
  return result;
 }
 function moveSCP3DBeamAI(obj,target,speed,dt){
