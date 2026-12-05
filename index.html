@@ -504,32 +504,62 @@ const scpFollowTrailMaterial=new T.LineBasicMaterial({color:0x35eaff,transparent
 const scpFollowTrailLine=new T.Line(scpFollowTrailGeometry,scpFollowTrailMaterial);
 scpFollowTrailLine.visible=false;scene.add(scpFollowTrailLine);
 function scpTrailPointClear(x,y,z,radius=.58){
- for(const o of scp3DNearbyObstacles(x,z,1.4)){
+ for(const o of scp3DNearbyObstacles(x,z,2.2)){
   if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;
  }
  return true;
 }
+// Check the whole swept body corridor, not just its destination. This prevents
+// trails and their look-ahead steering from cutting through wall corners.
+function scpTrailSegmentClear(a,b,radius=.58){
+ const distance=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),samples=Math.max(1,Math.ceil(distance/.16));
+ for(let i=1;i<=samples;i++){
+  const t=i/samples,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
+  const stair=scp3DStairHeightAt(x,z,a.y+(b.y-a.y)*t),y=stair?stair.y:a.y+(b.y-a.y)*t;
+  if(!scpTrailPointClear(x,y,z,radius))return false;
+ }
+ return true;
+}
 function buildSCPContinuousTrail(start,goal){
- const points=[{x:start.x,y:start.y,z:start.z}],p={...start};
+ const points=[{x:start.x,y:start.y,z:start.z}],p={...start},visited=new Set();
  let heading=null;
- for(let i=0;i<150;i++){
-  const gx=goal.x-p.x,gy=goal.y-p.y,gz=goal.z-p.z;
-  if(Math.hypot(gx,gy,gz)<.85){points.push({...goal});break}
+ const visitKey=q=>Math.round(q.x*1.35)+','+Math.round(q.z*1.35)+','+Math.round(q.y/2);
+ visited.add(visitKey(p));
+ for(let i=0;i<140;i++){
+  const gx=goal.x-p.x,gy=goal.y-p.y,gz=goal.z-p.z,distance=Math.hypot(gx,gy,gz);
+  if(distance<.9&&scpTrailSegmentClear(p,goal)){points.push({...goal});break}
   const desired=Math.atan2(gx,gz);let best=null,bestScore=-Infinity;
-  // Greedy steering: choose one clear direction at each short trail segment.
-  for(let n=0;n<25;n++){
-   const offset=n===0?0:(n%2?1:-1)*Math.ceil(n/2)*Math.PI/24;
-   const angle=desired+offset,step=.72,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
-   const stair=scp3DStairHeightAt(nx,nz,p.y+(goal.y-p.y)*.18);
-   const ny=stair?stair.y:p.y;
-   if(!scpTrailPointClear(nx,ny,nz))continue;
-   const remaining=Math.hypot(goal.x-nx,goal.y-ny,goal.z-nz);
-   const turn=heading===null?0:Math.abs(Math.atan2(Math.sin(angle-heading),Math.cos(angle-heading)));
-   const score=(Math.hypot(gx,gy,gz)-remaining)*2.4-Math.abs(offset)*.035-turn*.12;
-   if(score>bestScore){bestScore=score;best={x:nx,y:ny,z:nz,angle}}
+  // Full 360-degree continuous steering. Every candidate's complete segment
+  // is collision-tested, and recently visited positions are rejected.
+  const candidates=[];
+  for(let n=0;n<36;n++){
+   const angle=n*Math.PI*2/36,step=.62,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
+   const stair=scp3DStairHeightAt(nx,nz,p.y+(goal.y-p.y)*.12),ny=stair?stair.y:p.y;
+   candidates.push({x:nx,y:ny,z:nz,angle,kind:'direction'});
+  }
+  // Add obstacle tangent/corner points so a wall can be rounded even when
+  // every direct-to-goal steering ray is blocked.
+  const localObstacles=scp3DNearbyObstacles(p.x,p.z,5.5);
+  for(const o of localObstacles){
+   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
+   const pad=.82;
+   for(const x of [o.x-o.w*.5-pad,o.x+o.w*.5+pad])
+    for(const z of [o.z-o.d*.5-pad,o.z+o.d*.5+pad]){
+     const dx=x-p.x,dz=z-p.z,d=Math.hypot(dx,dz);
+     if(d>.25&&d<=3.4)candidates.push({x,y:p.y,z,angle:Math.atan2(dx,dz),kind:'corner'});
+    }
+  }
+  for(const q of candidates){
+   const key=visitKey(q);
+   if(visited.has(key)||!scpTrailSegmentClear(p,q))continue;
+   const remaining=Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z);
+   const turn=heading===null?0:Math.abs(Math.atan2(Math.sin(q.angle-heading),Math.cos(q.angle-heading)));
+   const progress=distance-remaining;
+   const score=progress*2.6-turn*.17-(q.kind==='corner'?.035:0)-remaining*.002;
+   if(score>bestScore){bestScore=score;best=q}
   }
   if(!best)break;
-  p.x=best.x;p.y=best.y;p.z=best.z;heading=best.angle;points.push({x:p.x,y:p.y,z:p.z});
+  p.x=best.x;p.y=best.y;p.z=best.z;heading=best.angle;visited.add(visitKey(p));points.push({x:p.x,y:p.y,z:p.z});
  }
  return points;
 }
@@ -617,7 +647,9 @@ function moveSCPContinuousTrailAI(obj,target,speed,dt){
  const step=Math.min(speed*fd,horizontal),nx=p.x+dx/horizontal*step,nz=p.z+dz/horizontal*step;
  const stair=scp3DStairHeightAt(nx,nz,p.y+(look.y-p.y)*Math.min(1,step/horizontal));
  const ny=stair?stair.y:p.y;
- if(!scpTrailPointClear(nx,ny,nz)){ud.followTrailAt=0;ud.followTrailStuckCount=1;v.multiplyScalar(Math.exp(-5*fd));return false}
+ if(!scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},{x:nx,y:ny,z:nz})){
+  ud.followTrailAt=0;ud.followTrailStuckCount=1;ud.followTrailIndex=1;v.multiplyScalar(Math.exp(-5*fd));return false
+ }
  const verticalStep=ny-p.y;p.set(nx,ny,nz);v.set(dx/horizontal*speed,verticalStep/Math.max(fd,.001),dz/horizontal*speed);
  turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='continuous-3d-trail-following';
  drawSCPContinuousTrail(trail,obj);return true;
