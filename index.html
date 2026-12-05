@@ -306,68 +306,114 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   p.y=nextFoot+footOffset;
  }
  function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/SCP_SPATIAL_CELL),cz=Math.floor(z/SCP_SPATIAL_CELL),key=cx+','+cz;if(!facilityChunks.has((cx*SCP_SPATIAL_CELL)+','+(cz*SCP_SPATIAL_CELL)))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundCells.get(key)||[])if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacleCells.get(key)||[])if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
-/* Direct target-ray pursuit with two wall-tangent bypass rays. No paths,
-   breadcrumbs, trails, waypoint queues, or beam-search plans are generated. */
-function scpRaySegmentClear(a,b,radius=.58){
- const distance=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),samples=Math.max(1,Math.ceil(distance/.14));
- for(let i=1;i<=samples;i++){
-  const t=i/samples,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=a.y+(b.y-a.y)*t;
-  for(const o of scp3DNearbyObstacles(x,z,radius+1.0)){
-   if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;
-  }
+/* Wall-boundary line navigation. Nearby obstacle bounds are drawn as continuous
+   clearance-offset loops; NPCs approach and follow those wall lines around corners.
+   No target raycasts, tangent raycasts, beam plans, or breadcrumb routes are used. */
+let scpWallGuidesVisible=false;
+const scpWallGuideMaterial=new T.LineBasicMaterial({color:0x35dfff,depthTest:false,transparent:true,opacity:.9});
+const scpWallGuideObjects=new Set();
+function setSCPWallGuidesVisible(visible){
+ scpWallGuidesVisible=!!visible;
+ for(const line of scpWallGuideObjects)line.visible=scpWallGuidesVisible;
+}
+function updateSCPWallGuideGeometry(obj,radius=.58){
+ const ud=obj.userData||(obj.userData={}),now=performance.now();
+ if(ud.wallGuideLine&&now-(ud.wallGuideDrawAt||0)<300&&Math.hypot(obj.position.x-(ud.wallGuideDrawX||0),obj.position.z-(ud.wallGuideDrawZ||0))<1.1)return;
+ ud.wallGuideDrawAt=now;ud.wallGuideDrawX=obj.position.x;ud.wallGuideDrawZ=obj.position.z;
+ let line=ud.wallGuideLine;
+ if(!line){line=new T.LineSegments(new T.BufferGeometry(),scpWallGuideMaterial);line.frustumCulled=false;line.visible=scpWallGuidesVisible;ud.wallGuideLine=line;scpWallGuideObjects.add(line);scene.add(line)}
+ const positions=[],nearby=scp3DNearbyObstacles(obj.position.x,obj.position.z,14).slice(0,48),y=obj.position.y+.12;
+ for(const o of nearby){
+  if(y+1.25<=o.y-o.h*.5||y+.05>=o.y+o.h*.5)continue;
+  const x0=o.x-o.w*.5-radius-.18,x1=o.x+o.w*.5+radius+.18,z0=o.z-o.d*.5-radius-.18,z1=o.z+o.d*.5+radius+.18;
+  positions.push(x0,y,z0,x1,y,z0,x1,y,z0,x1,y,z1,x1,y,z1,x0,y,z1,x0,y,z1,x0,y,z0);
  }
+ const geometry=new T.BufferGeometry();
+ geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+ line.geometry.dispose();line.geometry=geometry;line.visible=scpWallGuidesVisible;
+}
+function scpWallPointBlocked(x,z,y,obstacles,radius=.58){
+ for(const o of obstacles){
+  if(y+1.25<=o.y-o.h*.5||y+.05>=o.y+o.h*.5)continue;
+  if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius)return true;
+ }
+ return false;
+}
+function scpWallSegmentClear(a,b,radius=.58){
+ const distance=Math.hypot(b.x-a.x,b.z-a.z),steps=Math.max(1,Math.ceil(distance/.18));
+ const obstacles=scp3DNearbyObstacles((a.x+b.x)*.5,(a.z+b.z)*.5,distance*.5+radius+1.2);
+ for(let i=1;i<=steps;i++){const t=i/steps,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=a.y+(b.y-a.y)*t;if(scpWallPointBlocked(x,z,y,obstacles,radius))return false}
  return true;
 }
-function scpTangentWallRay(obj,target,radius=.58){
- const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.05)return null;
- const tx=dx/dist,tz=dz/dist,rayLength=Math.min(dist,12);
- let firstT=Infinity,firstNX=0,firstNZ=0;
- for(const o of scp3DNearbyObstacles(p.x,p.z,Math.min(14,rayLength+2))){
-  if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-  const minX=o.x-o.w*.5-radius,maxX=o.x+o.w*.5+radius,minZ=o.z-o.d*.5-radius,maxZ=o.z+o.d*.5+radius;
-  let near=-Infinity,far=Infinity,nx=0,nz=0;
-  if(Math.abs(tx)<1e-7){if(p.x<minX||p.x>maxX)continue}
-  else{let a=(minX-p.x)/tx,b=(maxX-p.x)/tx,normal=tx>0?-1:1;if(a>b){const q=a;a=b;b=q}if(a>near){near=a;nx=normal;nz=0}far=Math.min(far,b)}
-  if(Math.abs(tz)<1e-7){if(p.z<minZ||p.z>maxZ)continue}
-  else{let a=(minZ-p.z)/tz,b=(maxZ-p.z)/tz,normal=tz>0?-1:1;if(a>b){const q=a;a=b;b=q}if(a>near){near=a;nx=0;nz=normal}far=Math.min(far,b)}
-  if(far>=Math.max(0,near)&&near>=0&&near<firstT){firstT=near;firstNX=nx;firstNZ=nz}
+function scpWallFirstBlocker(obj,target,radius=.58){
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.05)return null;
+ const limit=Math.min(distance,14),steps=Math.max(2,Math.ceil(limit/.22));
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(16,limit+2));
+ for(let i=1;i<=steps;i++){
+  const t=Math.min(limit,distance*i/steps),x=p.x+dx/distance*t,z=p.z+dz/distance*t;
+  for(const o of obstacles){
+   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
+   if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius)return o;
+  }
  }
- if(!Number.isFinite(firstT))return null;
- const tangents=[{x:-firstNZ,z:firstNX},{x:firstNZ,z:-firstNX}],probe=Math.min(1.7,Math.max(.85,dist*.2));
+ return null;
+}
+function scpWallBoundaryDirection(obj,target,obstacle,radius=.58){
+ const p=obj.position,tx=target.position.x,tz=target.position.z;
+ const x0=obstacle.x-obstacle.w*.5-radius-.22,x1=obstacle.x+obstacle.w*.5+radius+.22;
+ const z0=obstacle.z-obstacle.d*.5-radius-.22,z1=obstacle.z+obstacle.d*.5+radius+.22;
+ const edges=[
+  {ax:x0,az:z0,bx:x1,bz:z0,tx:1,tz:0},
+  {ax:x1,az:z0,bx:x1,bz:z1,tx:0,tz:1},
+  {ax:x1,az:z1,bx:x0,bz:z1,tx:-1,tz:0},
+  {ax:x0,az:z1,bx:x0,bz:z0,tx:0,tz:-1}
+ ];
+ let nearest=null,nearestDistance=Infinity;
+ for(const edge of edges){
+  const ex=edge.bx-edge.ax,ez=edge.bz-edge.az,lenSq=ex*ex+ez*ez;
+  const t=T.MathUtils.clamp(((p.x-edge.ax)*ex+(p.z-edge.az)*ez)/lenSq,0,1);
+  const qx=edge.ax+ex*t,qz=edge.az+ez*t,d=Math.hypot(qx-p.x,qz-p.z);
+  if(d<nearestDistance){nearestDistance=d;nearest={edge,qx,qz,d}}
+ }
+ if(!nearest)return null;
+ if(nearest.d>.62){
+  const dx=nearest.qx-p.x,dz=nearest.qz-p.z,len=Math.hypot(dx,dz);
+  if(len>.001)return {x:dx/len,z:dz/len,mode:'wall-approach'};
+ }
+ const edge=nearest.edge,options=[{x:edge.tx,z:edge.tz},{x:-edge.tx,z:-edge.tz}];
  let best=null,bestScore=-Infinity;
- for(const tangent of tangents){
-  const vx=tangent.x*.9+tx*.34,vz=tangent.z*.9+tz*.34,len=Math.hypot(vx,vz);
-  if(len<1e-5)continue;
-  const nx=vx/len,nz=vz/len,end={x:p.x+nx*probe,y:p.y,z:p.z+nz*probe};
-  if(!scpRaySegmentClear(p,end,radius))continue;
-  const progress=nx*tx+nz*tz,preferred=obj.userData?.tangentWallSide||0;
-  const side=preferred&&Math.sign(tangent.x*tx-tangent.z*tz)===preferred ? 0.1 : 0;
-  const score=progress+side;
-  if(score>bestScore){bestScore=score;best={x:nx,z:nz,hitDistance:firstT}}
+ for(const option of options){
+  const probe=1.4,ex=p.x+option.x*probe,ez=p.z+option.z*probe;
+  if(!scpWallSegmentClear(p,{x:ex,y:p.y,z:ez},radius))continue;
+  const before=Math.hypot(tx-p.x,tz-p.z),after=Math.hypot(tx-ex,tz-ez);
+  const preferred=obj.userData?.wallFollowSide||0;
+  const side=Math.sign(option.x*(tz-p.z)-option.z*(tx-p.x));
+  const score=(before-after)+(preferred&&side===preferred?.16:0);
+  if(score>bestScore){bestScore=score;best={x:option.x,z:option.z,mode:'wall-follow',side}}
  }
- if(best)obj.userData.tangentWallSide=Math.sign(best.x*tz-best.z*tx)||obj.userData.tangentWallSide||1;
+ if(best)obj.userData.wallFollowSide=best.side||obj.userData.wallFollowSide||1;
  return best;
 }
 function moveSCPRayTangentAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
+ updateSCPWallGuideGeometry(obj,.58);
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));return false}
- const targetDir={x:dx/distance,z:dz/distance};
- let tangent=scpTangentWallRay(obj,target,.58),dir=tangent&&tangent.hitDistance<2.25?tangent:targetDir;
- const step=Math.min(speed*fd,distance-stopDistance),makeEnd=d=>({x:p.x+d.x*step,y:p.y,z:p.z+d.z*step});
- let end=makeEnd(dir);
- if(!scpRaySegmentClear(p,end,.58)){
-  tangent=tangent||scpTangentWallRay(obj,target,.58);
-  if(tangent){dir=tangent;end=makeEnd(dir)}
-  if(!tangent||!scpRaySegmentClear(p,end,.58)){v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='target-ray-blocked-no-tangent';return false}
+ const blocker=scpWallFirstBlocker(obj,target,.58);
+ let dir=blocker?scpWallBoundaryDirection(obj,target,blocker,.58):null;
+ if(!dir)dir={x:dx/distance,z:dz/distance,mode:'direct-chase'};
+ const step=Math.min(speed*fd,distance-stopDistance),end={x:p.x+dir.x*step,y:p.y,z:p.z+dir.z*step};
+ if(!scpWallSegmentClear(p,end,.58)){
+  v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='wall-line-blocked';return false;
  }
  p.x=end.x;p.z=end.z;v.set(dir.x*speed,0,dir.z*speed);
  turnSCPTowardMove(obj,dir.x,dir.z,dt,ud);
- ud.navigationMode=dir===targetDir?'target-ray':'target-ray+tangent-wall-rays';
+ ud.navigationMode=dir.mode;
  return true;
 }
+
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
 function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
@@ -1291,7 +1337,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(bossHP===0){dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Preparing facility…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){setSCPWallGuidesVisible(!scpWallGuidesVisible);}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Preparing facility…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
