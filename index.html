@@ -533,8 +533,10 @@ function buildSCPContinuousTrail(start,goal){
  }
  return points;
 }
+let scpFollowTrailDrawAt=0;
 function drawSCPContinuousTrail(points){
  if(!scpFollowTrailVisible){scpFollowTrailLine.visible=false;return}
+ if(performance.now()-scpFollowTrailDrawAt<90)return;scpFollowTrailDrawAt=performance.now();
  const vertices=points.map(q=>new T.Vector3(q.x,q.y+.32,q.z));
  scpFollowTrailGeometry.setFromPoints(vertices);
  scpFollowTrailGeometry.computeBoundingSphere();
@@ -561,7 +563,7 @@ function moveSCPContinuousTrailAI(obj,target,speed,dt){
  const stair=scp3DStairHeightAt(nx,nz,p.y+(q.y-p.y)*Math.min(1,step/horizontal));
  const ny=stair?stair.y:p.y;
  if(!scpTrailPointClear(nx,ny,nz)){ud.followTrailAt=0;v.multiplyScalar(Math.exp(-5*fd));return false}
- p.set(nx,ny,nz);v.set(dx/horizontal*speed,(ny-p.y)/Math.max(fd,.001),dz/horizontal*speed);
+ const verticalStep=ny-p.y;p.set(nx,ny,nz);v.set(dx/horizontal*speed,verticalStep/Math.max(fd,.001),dz/horizontal*speed);
  turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='continuous-3d-trail-following';
  drawSCPContinuousTrail(trail);return true;
 }
