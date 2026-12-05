@@ -581,32 +581,38 @@ function scpRememberedPathBlocker(obj,target,obstacles){
 function scpScanAroundObstacle(obj,target,obstacle,obstacles,dt){
  const ud=obj.userData||(obj.userData={}),p=obj.position,now=performance.now();
  let scan=ud.spinObjectScan;
- if(!scan||scan.obstacle!==obstacle||now-scan.started>1800){
-  scan=ud.spinObjectScan={obstacle,started:now,angle:0,best:null,bestScore:Infinity,samples:0};
+ // Never restart a sweep because it took longer than expected. Low frame
+ // rates must slow the scan down, not trap the NPC in an endless reset loop.
+ if(!scan||scan.obstacle!==obstacle){
+  scan=ud.spinObjectScan={obstacle,started:now,angle:0,best:null,bestScore:Infinity,samples:0,localBest:null,localBestScore:Infinity};
  }
- // Sweep one perimeter sample per update. The NPC waits until the full
- // circumference has been checked before choosing a direction to move.
  const pad=.58+.62,rx=obstacle.w*.5+pad,rz=obstacle.d*.5+pad;
  const angle=scan.angle,cs=Math.cos(angle),sn=Math.sin(angle);
  const denom=Math.max(Math.abs(cs),Math.abs(sn),.001);
  const q={x:obstacle.x+(cs/denom)*rx,y:p.y,z:obstacle.z+(sn/denom)*rz};
  scan.samples++;
- // Render the inspection sweep as a ray orbiting the hit object's perimeter.
  if(scpRayGizmosVisible&&ud.spinRayLine){
   const attr=ud.spinRayLine.geometry.attributes.position;
   attr.setXYZ(0,obstacle.x,p.y+.72,obstacle.z);
   attr.setXYZ(1,q.x,p.y+.72,q.z);
   attr.needsUpdate=true;ud.spinRayLine.geometry.computeBoundingSphere();
  }
+ // First require a safe way to reach the perimeter point. Prefer a point
+ // with a clear onward path, but retain the best reachable point as fallback.
  if(scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)&&
-    scpCandidateSegmentClear(p,q,obstacles,.58)&&
-    scpCandidateSegmentClear(q,{x:target.position.x,y:p.y,z:target.position.z},obstacles,.58)){
-  const score=Math.hypot(q.x-p.x,q.z-p.z)+Math.hypot(target.position.x-q.x,target.position.z-q.z)*.9;
-  if(score<scan.bestScore){scan.bestScore=score;scan.best={x:q.x,y:p.y,z:q.z}}
+    scpCandidateSegmentClear(p,q,obstacles,.58)){
+  const targetDistance=Math.hypot(target.position.x-q.x,target.position.z-q.z);
+  const score=Math.hypot(q.x-p.x,q.z-p.z)+targetDistance*.9;
+  if(score<scan.localBestScore){scan.localBestScore=score;scan.localBest={x:q.x,y:p.y,z:q.z}}
+  if(scpCandidateSegmentClear(q,{x:target.position.x,y:p.y,z:target.position.z},obstacles,.58)&&score<scan.bestScore){
+   scan.bestScore=score;scan.best={x:q.x,y:p.y,z:q.z};
+  }
  }
  scan.angle+=Math.PI*2/24;
- if(scan.angle>=Math.PI*2){
-  const result=scan.best;
+ if(scan.samples>=24){
+  // A locally reachable perimeter point is better than standing still when
+  // another obstacle blocks every direct exit toward the target.
+  const result=scan.best||scan.localBest;
   ud.spinObjectScan=null;
   ud.spinInspectedObstacle=obstacle;
   ud.spinInspectedAt=now;
