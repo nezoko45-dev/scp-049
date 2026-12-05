@@ -532,14 +532,15 @@ function buildSCPContinuousTrail(start,goal){
   // Full 360-degree continuous steering. Every candidate's complete segment
   // is collision-tested, and recently visited positions are rejected.
   const candidates=[];
-  for(let n=0;n<72;n++){
-   const angle=n*Math.PI*2/72,step=.62,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
+  for(let n=0;n<36;n++){
+   const angle=n*Math.PI*2/36,step=.62,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
    const stair=scp3DStairHeightAt(nx,nz,p.y+(goal.y-p.y)*.12),ny=stair?stair.y:p.y;
    candidates.push({x:nx,y:ny,z:nz,angle,kind:'direction'});
   }
   // Add obstacle tangent/corner points so a wall can be rounded even when
   // every direct-to-goal steering ray is blocked.
-  const localObstacles=scp3DNearbyObstacles(p.x,p.z,5.5);\n  for(const o of localObstacles){
+  const localObstacles=scp3DNearbyObstacles(p.x,p.z,5.5);
+  for(const o of localObstacles){
    if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
    const pad=.82;
    for(const x of [o.x-o.w*.5-pad,o.x+o.w*.5+pad])
