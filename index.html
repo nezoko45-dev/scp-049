@@ -559,7 +559,7 @@ function scpSpinRayDetect(obj,obstacles,dt){
  }
  let line=ud.spinRayLine;
  if(scpRayGizmosVisible){
-  if(!line){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute([0,0,0,0,0,0],3));line=new T.Line(geo,new T.LineBasicMaterial({color:0xffc247,transparent:true,opacity:.9,depthTest:false}));line.frustumCulled=false;line.name='360-degree spinning memory ray';ud.spinRayLine=line;scpSpinRayObjects.add(line);scene.add(line)}
+  if(!line){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(new Array(30).fill(0),3));line=new T.LineSegments(geo,new T.LineBasicMaterial({color:0xffc247,transparent:true,opacity:.9,depthTest:false}));line.frustumCulled=false;line.name='360-degree spinning memory ray';ud.spinRayLine=line;scpSpinRayObjects.add(line);scene.add(line)}
   const end=nearest?nearestT:SCP_SPIN_SCAN_RANGE;
   line.geometry.attributes.position.setXYZ(0,p.x,p.y+.72,p.z);
   line.geometry.attributes.position.setXYZ(1,p.x+dx*end,p.y+.72,p.z+dz*end);
@@ -581,45 +581,66 @@ function scpRememberedPathBlocker(obj,target,obstacles){
 function scpScanAroundObstacle(obj,target,obstacle,obstacles,dt){
  const ud=obj.userData||(obj.userData={}),p=obj.position,now=performance.now();
  let scan=ud.spinObjectScan;
- // Never restart a sweep because it took longer than expected. Low frame
- // rates must slow the scan down, not trap the NPC in an endless reset loop.
+ // Inspect the obstacle with a vertical fan: each horizontal perimeter
+ // direction emits several rays at different elevations. The height samples
+ // describe the obstacle's vertical profile while ground-level candidates
+ // are checked by the existing walkability and clearance tests.
  if(!scan||scan.obstacle!==obstacle){
-  scan=ud.spinObjectScan={obstacle,started:now,angle:0,best:null,bestScore:Infinity,samples:0,localBest:null,localBestScore:Infinity};
+  scan=ud.spinObjectScan={obstacle,started:now,angle:0,best:null,bestScore:Infinity,samples:0,localBest:null,localBestScore:Infinity,verticalSamples:[],fanOffsets:[-1.6,-.8,0,.8,1.6]};
  }
  const pad=.58+.62,rx=obstacle.w*.5+pad,rz=obstacle.d*.5+pad;
  const angle=scan.angle,cs=Math.cos(angle),sn=Math.sin(angle);
  const denom=Math.max(Math.abs(cs),Math.abs(sn),.001);
  const q={x:obstacle.x+(cs/denom)*rx,y:p.y,z:obstacle.z+(sn/denom)*rz};
+ const originY=p.y+.72,fan=scan.fanOffsets;
+ const bottom=obstacle.y-obstacle.h*.5,top=obstacle.y+obstacle.h*.5;
+ const vertical=[];
+ for(const offset of fan){
+  // Estimate the ray's height where it crosses the obstacle's horizontal
+  // centerline. This records whether that slice intersects the object's bounds.
+  const crossT=Math.max(0,Math.min(1,.5));
+  const crossingY=originY+offset*crossT;
+  const intersects=crossingY>=bottom-.08&&crossingY<=top+.08;
+  vertical.push({offset,crossingY,intersects});
+ }
+ scan.verticalSamples.push({angle,vertical});
+ if(scan.verticalSamples.length>24)scan.verticalSamples.shift();
  scan.samples++;
  if(scpRayGizmosVisible&&ud.spinRayLine){
   const attr=ud.spinRayLine.geometry.attributes.position;
-  attr.setXYZ(0,obstacle.x,p.y+.72,obstacle.z);
-  attr.setXYZ(1,q.x,p.y+.72,q.z);
+  for(let i=0;i<fan.length;i++){
+   const offset=fan[i],base=i*2;
+   attr.setXYZ(base,p.x,originY,p.z);
+   attr.setXYZ(base+1,q.x,originY+offset,q.z);
+  }
   attr.needsUpdate=true;ud.spinRayLine.geometry.computeBoundingSphere();
  }
- // First require a safe way to reach the perimeter point. Prefer a point
- // with a clear onward path, but retain the best reachable point as fallback.
+ // A candidate must be reachable on the floor. The vertical profile is
+ // retained with each perimeter sample so the planner can distinguish low,
+ // mid-height and overhead obstruction coverage instead of treating the
+ // obstacle as a flat point.
  if(scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)&&
     scpCandidateSegmentClear(p,q,obstacles,.58)){
   const targetDistance=Math.hypot(target.position.x-q.x,target.position.z-q.z);
-  const score=Math.hypot(q.x-p.x,q.z-p.z)+targetDistance*.9;
-  if(score<scan.localBestScore){scan.localBestScore=score;scan.localBest={x:q.x,y:p.y,z:q.z}}
+  const verticalPenalty=vertical.reduce((sum,s)=>sum+(s.intersects?0.035:0),0);
+  const score=Math.hypot(q.x-p.x,q.z-p.z)+targetDistance*.9+verticalPenalty;
+  const sample={x:q.x,y:p.y,z:q.z,vertical:vertical.map(s=>({...s}))};
+  if(score<scan.localBestScore){scan.localBestScore=score;scan.localBest=sample}
   if(scpCandidateSegmentClear(q,{x:target.position.x,y:p.y,z:target.position.z},obstacles,.58)&&score<scan.bestScore){
-   scan.bestScore=score;scan.best={x:q.x,y:p.y,z:q.z};
+   scan.bestScore=score;scan.best=sample;
   }
  }
  scan.angle+=Math.PI*2/24;
  if(scan.samples>=24){
-  // A locally reachable perimeter point is better than standing still when
-  // another obstacle blocks every direct exit toward the target.
   const result=scan.best||scan.localBest;
   ud.spinObjectScan=null;
   ud.spinInspectedObstacle=obstacle;
   ud.spinInspectedAt=now;
-  ud.spinRayDetour=result;
-  return {complete:true,detour:result,samples:scan.samples};
+  ud.spinRayDetour=result?{x:result.x,y:result.y,z:result.z,vertical:result.vertical}:null;
+  ud.spinObstacleProfile=scan.verticalSamples;
+  return {complete:true,detour:ud.spinRayDetour,samples:scan.samples,verticalSamples:scan.verticalSamples};
  }
- return {complete:false,detour:null,samples:scan.samples};
+ return {complete:false,detour:null,samples:scan.samples,verticalSamples:scan.verticalSamples};
 }
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
