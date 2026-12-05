@@ -307,8 +307,8 @@ function updateSCPGravity(obj,dt,isPlayer=false){
  function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/SCP_SPATIAL_CELL),cz=Math.floor(z/SCP_SPATIAL_CELL),key=cx+','+cz;if(!facilityChunks.has((cx*SCP_SPATIAL_CELL)+','+(cz*SCP_SPATIAL_CELL)))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundCells.get(key)||[])if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacleCells.get(key)||[])if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
 function scp3DSegmentClear(a,b,r=.58){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.48));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
 /* Fresh NPC navigation core: multi-step visible beam search.
-   Each branch tests a bounded fan of visible points, retains the best 19,
-   and repeats for seven steps. No A*, BFS, Dijkstra, navmesh, or breadcrumbs. */
+   Each branch tests a bounded fan of visible points, retains the best 10,
+   and repeats for five steps. No A*, BFS, Dijkstra, navmesh, or breadcrumbs. */
 function scpVisibleBeamCandidates(state,goal){
  const out=[],seen=new Set(),step=SCP_BEAM_STEP;
  const add=(q,kind='direction')=>{
@@ -316,7 +316,7 @@ function scpVisibleBeamCandidates(state,goal){
   const k=Math.round(q.x*2)+','+Math.round(q.y*2)+','+Math.round(q.z*2);
   if(seen.has(k))return;seen.add(k);out.push({...q,kind});
  };
- // Sixteen evenly spaced horizontal directions, each sampled at four depths.
+ // Twelve evenly spaced horizontal directions, each sampled at three depths.
  for(let i=0;i<SCP_BEAM_DIRECTIONS;i++){
   const angle=i*Math.PI*2/SCP_BEAM_DIRECTIONS,dx=Math.sin(angle),dz=Math.cos(angle);
   for(let ring=1;ring<=3;ring++){
