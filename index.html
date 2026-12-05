@@ -591,6 +591,13 @@ function scpScanAroundObstacle(obj,target,obstacle,obstacles,dt){
  const denom=Math.max(Math.abs(cs),Math.abs(sn),.001);
  const q={x:obstacle.x+(cs/denom)*rx,y:p.y,z:obstacle.z+(sn/denom)*rz};
  scan.samples++;
+ // Render the inspection sweep as a ray orbiting the hit object's perimeter.
+ if(scpRayGizmosVisible&&ud.spinRayLine){
+  const attr=ud.spinRayLine.geometry.attributes.position;
+  attr.setXYZ(0,obstacle.x,p.y+.72,obstacle.z);
+  attr.setXYZ(1,q.x,p.y+.72,q.z);
+  attr.needsUpdate=true;ud.spinRayLine.geometry.computeBoundingSphere();
+ }
  if(scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)&&
     scpCandidateSegmentClear(p,q,obstacles,.58)&&
     scpCandidateSegmentClear(q,{x:target.position.x,y:p.y,z:target.position.z},obstacles,.58)){
@@ -622,8 +629,8 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const goal={x:target.position.x,y:p.y,z:target.position.z};
  const scan= scpSpinRayDetect(obj,obstacles,fd);
  const rememberedBlocker=Math.abs(target.position.y-p.y)<=1.1?scpRememberedPathBlocker(obj,target,obstacles):null;
- const rayObject=scan.obstacle&&scan.distance<14&&scan.obstacle!==ud.spinInspectedObstacle?scan.obstacle:null;
- const objectToInspect=ud.spinObjectScan?.obstacle||rayObject||rememberedBlocker;
+ const rayObject=!ud.spinRayDetour&&scan.obstacle&&scan.distance<14&&scan.obstacle!==ud.spinInspectedObstacle?scan.obstacle:null;
+ const objectToInspect=ud.spinObjectScan?.obstacle||rayObject||(!ud.spinInspectedObstacle?rememberedBlocker:null);
  if(objectToInspect&&Math.abs(target.position.y-p.y)<=1.1){
   const inspection=scpScanAroundObstacle(obj,target,objectToInspect,obstacles,fd);
   if(!inspection.complete){
@@ -632,8 +639,9 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   }
   if(inspection.detour){ud.navigationMode='object-perimeter-detour';}
  }
- const inspectedDetour=ud.spinRayDetour;
- if(inspectedDetour&&scpCandidateSegmentClear(p,inspectedDetour,obstacles,.58)){
+ let inspectedDetour=ud.spinRayDetour;
+ if(inspectedDetour&&!scpCandidateSegmentClear(p,inspectedDetour,obstacles,.58)){ud.spinRayDetour=null;inspectedDetour=null;}
+ if(inspectedDetour){
   const ex=inspectedDetour.x-p.x,ez=inspectedDetour.z-p.z,len=Math.hypot(ex,ez),step=Math.min(speed*fd,len);
   if(len>.18){const mx=ex/len,mz=ez/len,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
    if(scpCandidateSegmentClear(p,next,obstacles,.58)){p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);ud.navigationMode='object-perimeter-detour';ud.candidatePlan=null;return true;}
