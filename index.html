@@ -432,84 +432,57 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';return false}
  const p=obj.position,now=performance.now();
  const draw=records=>{if(now-(ud.candidateRayDrawAt||0)>100){ud.candidateRayDrawAt=now;updateSCPCandidateRayGizmos(obj,records)}};
- // A selected ray is followed as one short, locked movement segment. Once it
- // reaches its endpoint, switch to direct pursuit briefly, then select a new ray.
- if(ud.candidateMovePhase==='direct'){
-  const chase=ud.candidateRayTarget;
-  if(!chase||chase===obj||chase.userData?.hp<=0||chase.userData?.dead){ud.candidateMovePhase='ray';ud.candidateRayTarget=target}
-  else{
-   const dx=chase.position.x-p.x,dz=chase.position.z-p.z,distance=Math.hypot(dx,dz);
-   if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';ud.candidateRayTarget=target;return false}
-   if(now<(ud.candidateDirectUntil||0)){
-    const dirX=dx/distance,dirZ=dz/distance;
-    const step=Math.min(speed*fd,distance);
-    p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
-    turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
-    ud.navigationMode='direct-chase-after-clear-ray';
-    return true;
-   }
-   ud.candidateMovePhase='ray';
-  }
+ const dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';ud.candidateRayEnd=null;ud.navigationMode='target-reached';return false}
+ // Always test the direct target ray first. As soon as it clears, abandon
+ // any detour and resume direct pursuit of the actual target.
+ const targetObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(18,distance+3)));
+ const targetRay={x:target.position.x,y:p.y,z:target.position.z,kind:'target-los'};
+ const targetClear=scpCandidateRayClear(p,targetRay,targetObstacles,.58);
+ if(now-(ud.candidateRayDrawAt||0)>100){
+  ud.candidateRayDrawAt=now;
+  updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:targetClear}]);
  }
+ if(targetClear){
+  ud.candidateMovePhase='target';
+  ud.candidateRayEnd=null;
+  const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
+  p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
+  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+  ud.navigationMode='following-clear-target-ray';
+  return true;
+ }
+ // The target ray is blocked: follow one clear candidate segment. Keep that
+ // segment locked until its endpoint, then choose another while LOS is blocked.
  if(ud.candidateMovePhase==='following-ray'&&ud.candidateRayEnd){
   const ex=ud.candidateRayEnd.x-p.x,ez=ud.candidateRayEnd.z-p.z,left=Math.hypot(ex,ez);
   if(left>.18){
-   const obstacles=scp3DNearbyObstacles(p.x,p.z,18);
-   const dirX=ex/left,dirZ=ez/left;
+   const obstacles=scp3DNearbyObstacles(p.x,p.z,18),dirX=ex/left,dirZ=ez/left;
    let step=Math.min(speed*fd,left),end={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
    while(step>.025&&!scpCandidateRayClear(p,end,obstacles,.58)){step*=.5;end={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step}}
    if(step>.025){
     p.x=end.x;p.z=end.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
-    ud.navigationMode='following-locked-clear-ray';return true;
+    ud.navigationMode='following-candidate-ray-until-target-ray-clears';return true;
    }
   }
-  ud.candidateMovePhase='direct';ud.candidateDirectUntil=now+650;
- }
- if(ud.candidateMovePhase==='direct'){
-  const chase=ud.candidateRayTarget||target;
-  if(chase&&chase!==obj&&chase.userData?.hp!==0&&!chase.userData?.dead){
-   const dx=chase.position.x-p.x,dz=chase.position.z-p.z,distance=Math.hypot(dx,dz);
-   if(distance>stopDistance){
-    const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
-    p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
-    turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
-    ud.navigationMode='direct-chase-after-clear-ray';
-    return true;
-   }
-  }
-  ud.candidateMovePhase='ray';
+  ud.candidateMovePhase='ray';ud.candidateRayEnd=null;
  }
  const plan=scpBuildRayCandidates(obj,target,.58);
  draw(plan.records);
  const chosen=plan.best;
- if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-steering-ray';return false}
+ if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-candidate-ray';return false}
  const rayX=chosen.x-p.x,rayZ=chosen.z-p.z,rayLength=Math.hypot(rayX,rayZ);
- if(rayLength<.04){v.multiplyScalar(Math.exp(-3*fd));return false}
+ if(rayLength<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidateMovePhase='ray';return false}
  const rayDirX=rayX/rayLength,rayDirZ=rayZ/rayLength;
- // Pick the target most aligned with this clear ray, then use direct chase
- // toward that target after completing the ray segment.
- let pursued=target,bestAlignment=-Infinity,bestDistance=Infinity;
- for(const candidate of scpCandidateRayTargets(obj,target)){
-  const dx=candidate.position.x-p.x,dz=candidate.position.z-p.z,distance=Math.hypot(dx,dz);
-  if(distance<=.001)continue;
-  const alignment=(dx*rayDirX+dz*rayDirZ)/distance;
-  if(alignment>bestAlignment+.0001||(Math.abs(alignment-bestAlignment)<=.0001&&distance<bestDistance)){
-   bestAlignment=alignment;bestDistance=distance;pursued=candidate;
-  }
- }
- const targetDistance=Math.hypot(pursued.position.x-p.x,pursued.position.z-p.z);
- if(targetDistance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));return false}
- ud.candidateRayTarget=pursued;
  ud.candidateRayHeading=Math.atan2(rayDirX,rayDirZ);
  ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};
  ud.candidateMovePhase='following-ray';
- // Start following the selected clear ray immediately.
  let step=Math.min(speed*fd,rayLength),end={x:p.x+rayDirX*step,y:p.y,z:p.z+rayDirZ*step};
  while(step>.025&&!scpCandidateRayClear(p,end,plan.obstacles,.58)){step*=.5;end={x:p.x+rayDirX*step,y:p.y,z:p.z+rayDirZ*step}}
- if(step<=.025){ud.candidateMovePhase='ray';v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='rechecking-clear-steering-rays';return false}
+ if(step<=.025){ud.candidateMovePhase='ray';ud.candidateRayEnd=null;v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='rechecking-clear-candidate-rays';return false}
  p.x=end.x;p.z=end.z;v.set(rayDirX*speed,0,rayDirZ*speed);
  turnSCPTowardMove(obj,rayDirX,rayDirZ,dt,ud);
- ud.navigationMode='following-locked-clear-ray';
+ ud.navigationMode='following-candidate-ray-until-target-ray-clears';
  return true;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
