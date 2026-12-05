@@ -362,7 +362,7 @@ function scpVisibleBeamCandidates(state,goal){
   const k=Math.round(q.x*2)+','+Math.round(q.y*2)+','+Math.round(q.z*2);
   if(seen.has(k))return;seen.add(k);out.push({...q,kind});
  };
- // Sixteen evenly spaced horizontal directions plus a direct-goal direction.
+ // Sixteen evenly spaced horizontal directions, each sampled at four depths.
  for(let i=0;i<16;i++){
   const angle=i*Math.PI*2/16,dx=Math.sin(angle),dz=Math.cos(angle);
   for(let ring=1;ring<=4;ring++){
@@ -370,20 +370,39 @@ function scpVisibleBeamCandidates(state,goal){
    add({x:state.p.x+dx*distance,y:state.p.y,z:state.p.z+dz*distance});
   }
  }
+ // Four direct-goal samples help the beam make progress down open corridors.
  const gx=goal.x-state.p.x,gy=goal.y-state.p.y,gz=goal.z-state.p.z,gl=Math.hypot(gx,gy,gz)||1;
  for(let ring=1;ring<=4;ring++){
   const distance=Math.min(step*ring,gl);
   add({x:state.p.x+gx/gl*distance,y:state.p.y+gy/gl*distance,z:state.p.z+gz/gl*distance},'goal-bearing');
  }
- // Stair samples are the only non-horizontal candidates; they let the beam
- // change floors without guessing a vertical jump through a wall.
+ // Add nearby obstacle corners so narrow doorways and tight turns remain
+ // discoverable even when they fall between the 22.5-degree direction rays.
+ const pad=.78,level=state.p.y;
+ for(const o of scp3DObstacles){
+  if(level+1.25<=o.y-o.h*.5||level+.05>=o.y+o.h*.5)continue;
+  const nearX=T.MathUtils.clamp(state.p.x,o.x-o.w*.5,o.x+o.w*.5);
+  const nearZ=T.MathUtils.clamp(state.p.z,o.z-o.d*.5,o.z+o.d*.5);
+  if(Math.hypot(state.p.x-nearX,state.p.z-nearZ)>12)continue;
+  const minX=o.x-o.w*.5-pad,maxX=o.x+o.w*.5+pad,minZ=o.z-o.d*.5-pad,maxZ=o.z+o.d*.5+pad;
+  add({x:minX,y:level,z:minZ},'obstacle-corner');
+  add({x:minX,y:level,z:maxZ},'obstacle-corner');
+  add({x:maxX,y:level,z:minZ},'obstacle-corner');
+  add({x:maxX,y:level,z:maxZ},'obstacle-corner');
+ }
+ // Stair ramp samples provide legal cross-floor transitions.
  const nearbyStairs=[];
  for(const stair of scp3DStairs)for(const q of stair.points){
   const d=Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z);
   if(d>.25&&d<=10.5)nearbyStairs.push({q,d});
  }
  nearbyStairs.sort((a,b)=>a.d-b.d);
- for(const item of nearbyStairs.slice(0,12))add(item.q,'stair');
+ for(const item of nearbyStairs.slice(0,16))add(item.q,'stair');
+ // Keep the most promising visible candidates, not simply the first generated.
+ out.sort((a,b)=>{
+  const score=q=>Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)+Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z)*1.12;
+  return score(a)-score(b);
+ });
  return out.slice(0,SCP_BEAM_CANDIDATE_LIMIT);
 }
 function scpPlan3DBeamRoute(start,goal,owner){
