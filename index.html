@@ -440,24 +440,37 @@ function moveSCP3DBeamAI(obj,target,speed,dt){
   // Probe a short fan of collision-checked directions and choose the one
   // that makes the most progress toward the target without entering solids.
   const goalAngle=Math.atan2(goal.x-p.x,goal.z-p.z);
-  const probeDistance=2.1;
+  const probeDistance=2.1,radius=.58;
+  // Do not consult the floor/chunk navigation index here: if that index is
+  // incomplete or stale it must not immobilize every NPC. Check only actual
+  // nearby solid AABBs, then let shared gravity handle vertical support.
+  const obstacleClear=(angle,distance)=>{
+   const steps=Math.max(2,Math.ceil(distance/.22));
+   for(let j=1;j<=steps;j++){
+    const t=j/steps,x=p.x+Math.sin(angle)*distance*t,z=p.z+Math.cos(angle)*distance*t;
+    for(const o of scp3DNearbyObstacles(x,z,1.2)){
+     if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5)return false;
+    }
+   }
+   return true;
+  };
   let bestAngle=null,bestScore=-Infinity;
-  for(let n=0;n<24;n++){
-   const angle=goalAngle+n*Math.PI*2/24;
-   const test={x:p.x+Math.sin(angle)*probeDistance,y:start.y,z:p.z+Math.cos(angle)*probeDistance};
-   if(!scp3DSegmentClear(start,test))continue;
-   const score=Math.cos(angle-goalAngle)*3-Math.abs(n===0?0:Math.min(n,24-n))*0.035;
+  for(let n=0;n<36;n++){
+   const offset=n===0?0:(n%2?1:-1)*Math.ceil(n/2)*Math.PI*2/36;
+   const angle=goalAngle+offset;
+   if(!obstacleClear(angle,probeDistance))continue;
+   const score=Math.cos(offset)*4-Math.abs(offset)*.12;
    if(score>bestScore){bestScore=score;bestAngle=angle}
   }
   if(bestAngle!==null){
    const step=Math.min(speed*fd,probeDistance),nx=p.x+Math.sin(bestAngle)*step,nz=p.z+Math.cos(bestAngle)*step;
-   const stair=scp3DStairHeightAt(nx,nz,p.y);
-   const next={x:nx,y:stair?stair.y:p.y,z:nz};
-   if(scp3DSegmentClear(p,next)){
-    p.set(next.x,next.y,next.z);
-    v.set(Math.sin(bestAngle)*speed,stair?(next.y-start.y)/Math.max(fd,.001):0,Math.cos(bestAngle)*speed);
+   if(obstacleClear(bestAngle,step)){
+    p.x=nx;p.z=nz;
+    const stair=scp3DStairHeightAt(nx,nz,p.y);
+    if(stair)p.y=stair.y;
+    v.set(Math.sin(bestAngle)*speed,0,Math.cos(bestAngle)*speed);
     turnSCPTowardMove(obj,Math.sin(bestAngle),Math.cos(bestAngle),dt,ud);
-    ud.navigationMode='visible-beam-recovery-steer';
+    ud.navigationMode='obstacle-only-recovery-steer';
     return true;
    }
   }
