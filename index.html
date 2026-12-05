@@ -515,7 +515,7 @@ function scpTrailSegmentClear(a,b,radius=.58){
  const distance=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),samples=Math.max(1,Math.ceil(distance/.16));
  for(let i=1;i<=samples;i++){
   const t=i/samples,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
-  const stair=scp3DStairHeightAt(x,z,a.y+(b.y-a.y)*t),y=stair?stair.y:a.y+(b.y-a.y)*t;
+  const y=a.y+(b.y-a.y)*t;
   if(!scpTrailPointClear(x,y,z,radius))return false;
  }
  return true;
@@ -534,8 +534,7 @@ function buildSCPContinuousTrail(start,goal){
   const candidates=[];
   for(let n=0;n<36;n++){
    const angle=n*Math.PI*2/36,step=.62,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
-   const stair=scp3DStairHeightAt(nx,nz,p.y+(goal.y-p.y)*.12),ny=stair?stair.y:p.y;
-   candidates.push({x:nx,y:ny,z:nz,angle,kind:'direction'});
+   candidates.push({x:nx,y:p.y,z:nz,angle,kind:'direction'});
   }
   // Add obstacle tangent/corner points so a wall can be rounded even when
   // every direct-to-goal steering ray is blocked.
@@ -585,7 +584,7 @@ function scpTrailEscapePoint(p,goal,heading){
  let best=null,bestScore=-Infinity;
  for(let i=0;i<36;i++){
   const angle=i*Math.PI*2/36,nx=p.x+Math.sin(angle)*1.05,nz=p.z+Math.cos(angle)*1.05;
-  const stair=scp3DStairHeightAt(nx,nz,p.y),ny=stair?stair.y:p.y;
+  const ny=p.y;
   if(!scpTrailPointClear(nx,ny,nz))continue;
   const before=Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z),after=Math.hypot(goal.x-nx,goal.y-ny,goal.z-nz);
   const turn=heading==null?0:Math.abs(Math.atan2(Math.sin(angle-heading),Math.cos(angle-heading)));
@@ -645,8 +644,7 @@ function moveSCPContinuousTrailAI(obj,target,speed,dt){
  const dx=look.x-p.x,dz=look.z-p.z,horizontal=Math.hypot(dx,dz);
  if(horizontal<.035){v.multiplyScalar(Math.exp(-4*fd));return false}
  const step=Math.min(speed*fd,horizontal),nx=p.x+dx/horizontal*step,nz=p.z+dz/horizontal*step;
- const stair=scp3DStairHeightAt(nx,nz,p.y+(look.y-p.y)*Math.min(1,step/horizontal));
- const ny=stair?stair.y:p.y;
+ const ny=p.y+(look.y-p.y)*Math.min(1,step/horizontal);
  if(!scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},{x:nx,y:ny,z:nz})){
   ud.followTrailAt=0;ud.followTrailStuckCount=1;ud.followTrailIndex=1;v.multiplyScalar(Math.exp(-5*fd));return false
  }
