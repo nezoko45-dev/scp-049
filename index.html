@@ -433,60 +433,68 @@ function scpBuildRayCandidates(obj,target,radius=.58){
 }
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
- if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';return false}
+ if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='endpoint';ud.candidateRayEnd=null;return false}
  const p=obj.position;
  const dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='ray';ud.candidateRayEnd=null;ud.navigationMode='target-reached';return false}
- // Always test the direct target ray first. As soon as it clears, abandon
- // any detour and resume direct pursuit of the actual target.
+ if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.navigationMode='target-reached';return false}
+ // The direct target ray always wins. A clear line cancels the current
+ // waypoint immediately and returns the NPC to direct target pursuit.
  const targetObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(18,distance+3)));
  const targetRay={x:target.position.x,y:p.y,z:target.position.z,kind:'target-los'};
- const targetClear=scpCandidateRayClear(p,targetRay,targetObstacles,.58);
- if(targetClear){
-  // Refresh the target-ray gizmo on every movement frame.
+ if(scpCandidateRayClear(p,targetRay,targetObstacles,.58)){
   updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:true}]);
-  ud.candidateMovePhase='target';
-  ud.candidateRayEnd=null;
+  ud.candidateMovePhase='target';ud.candidateRayEnd=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
   p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
-  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
-  ud.navigationMode='following-clear-target-ray';
-  return true;
+  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);ud.navigationMode='following-clear-target-ray';return true;
  }
- // The target ray is blocked: rebuild and redraw object-candidate rays
- // every frame, including while following a previously selected segment.
+ // With target LOS blocked, display the freshly checked object candidates.
  const plan=scpBuildRayCandidates(obj,target,.58);
  updateSCPCandidateRayGizmos(obj,plan.records);
- // Follow one clear candidate segment. Keep that segment locked until its
- // endpoint, then choose another while LOS is blocked.
- if(ud.candidateMovePhase==='following-ray'&&ud.candidateRayEnd){
-  const ex=ud.candidateRayEnd.x-p.x,ez=ud.candidateRayEnd.z-p.z,left=Math.hypot(ex,ez);
-  if(left>.18){
-   const obstacles=scp3DNearbyObstacles(p.x,p.z,18),dirX=ex/left,dirZ=ez/left;
-   let step=Math.min(speed*fd,left),end={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
-   while(step>.025&&!scpCandidateRayClear(p,end,obstacles,.58)){step*=.5;end={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step}}
-   if(step>.025){
-    p.x=end.x;p.z=end.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
-    ud.navigationMode='following-candidate-ray-until-target-ray-clears';return true;
+ // A candidate ray is now used only to choose a destination. Movement is
+ // point-to-point toward its endpoint; the NPC does not trace or steer along
+ // the ray itself. Keep the chosen endpoint locked until reached.
+ let endpoint=ud.candidateRayEnd;
+ if(endpoint){
+  const ex=endpoint.x-p.x,ez=endpoint.z-p.z,left=Math.hypot(ex,ez);
+  if(left<=.22){
+   p.x=endpoint.x;p.z=endpoint.z;
+   ud.candidateRayEnd=null;ud.candidateMovePhase='endpoint-reached';
+   endpoint=null;
+  }else{
+   const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(18,left+2)));
+   const dirX=ex/left,dirZ=ez/left,step=Math.min(speed*fd,left);
+   const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
+   // Validate the direct segment to the endpoint before advancing. If it
+   // becomes obstructed, discard that destination and choose a fresh one.
+   if(scpCandidateRayClear(p,endpoint,obstacles,.58)&&scpCandidateRayClear(p,next,obstacles,.58)){
+    p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);
+    turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+    ud.navigationMode='moving-to-candidate-endpoint';ud.candidateMovePhase='endpoint';
+    return true;
    }
+   ud.candidateRayEnd=null;ud.candidateMovePhase='endpoint-replan';
+   endpoint=null;
   }
-  ud.candidateMovePhase='ray';ud.candidateRayEnd=null;
  }
+ // Pick the next visible endpoint only after the previous endpoint has been
+ // reached (or invalidated). Then move directly toward that point.
  const chosen=plan.best;
- if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-candidate-ray';return false}
+ if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-candidate-endpoint';return false}
  const rayX=chosen.x-p.x,rayZ=chosen.z-p.z,rayLength=Math.hypot(rayX,rayZ);
- if(rayLength<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidateMovePhase='ray';return false}
- const rayDirX=rayX/rayLength,rayDirZ=rayZ/rayLength;
- ud.candidateRayHeading=Math.atan2(rayDirX,rayDirZ);
+ if(rayLength<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidateMovePhase='endpoint-replan';return false}
+ ud.candidateRayHeading=Math.atan2(rayX,rayZ);
  ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};
- ud.candidateMovePhase='following-ray';
- let step=Math.min(speed*fd,rayLength),end={x:p.x+rayDirX*step,y:p.y,z:p.z+rayDirZ*step};
- while(step>.025&&!scpCandidateRayClear(p,end,plan.obstacles,.58)){step*=.5;end={x:p.x+rayDirX*step,y:p.y,z:p.z+rayDirZ*step}}
- if(step<=.025){ud.candidateMovePhase='ray';ud.candidateRayEnd=null;v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='rechecking-clear-candidate-rays';return false}
- p.x=end.x;p.z=end.z;v.set(rayDirX*speed,0,rayDirZ*speed);
- turnSCPTowardMove(obj,rayDirX,rayDirZ,dt,ud);
- ud.navigationMode='following-candidate-ray-until-target-ray-clears';
- return true;
+ ud.candidateMovePhase='endpoint';
+ const dirX=rayX/rayLength,dirZ=rayZ/rayLength,step=Math.min(speed*fd,rayLength);
+ const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
+ if(!scpCandidateRayClear(p,ud.candidateRayEnd,plan.obstacles,.58)||!scpCandidateRayClear(p,next,plan.obstacles,.58)){
+  ud.candidateRayEnd=null;ud.candidateMovePhase='endpoint-replan';
+  v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='rechecking-candidate-endpoint';return false;
+ }
+ p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);
+ turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+ ud.navigationMode='moving-to-candidate-endpoint';return true;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
