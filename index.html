@@ -532,40 +532,31 @@ const SCP_SPIN_SCAN_RANGE=96,SCP_SPIN_SCAN_TURN_RATE=Math.PI*2/2.4,SCP_SPIN_MEMO
 const scpSpinRayObjects=new Set();
 function scpSpinRayDetect(obj,obstacles,dt){
  const ud=obj.userData||(obj.userData={}),p=obj.position,now=performance.now();
- ud.spinRayAngle=((ud.spinRayAngle??(obj.rotation.y||0))+SCP_SPIN_SCAN_TURN_RATE*Math.max(0,Math.min(dt,.05)))%(Math.PI*2);
- const angle=ud.spinRayAngle,dx=Math.sin(angle),dz=Math.cos(angle),originY=p.y+.72;
- let nearest=null,nearestT=SCP_SPIN_SCAN_RANGE;
- for(const o of obstacles){
-  if(originY<=o.y-o.h*.5||originY>=o.y+o.h*.5)continue;
-  const minX=o.x-o.w*.5-.08,maxX=o.x+o.w*.5+.08,minZ=o.z-o.d*.5-.08,maxZ=o.z+o.d*.5+.08;
-  let tMin=0,tMax=nearestT;
-  const slab=(origin,dir,min,max)=>{
-   if(Math.abs(dir)<1e-8)return origin>=min&&origin<=max;
-   let a=(min-origin)/dir,b=(max-origin)/dir;if(a>b){const q=a;a=b;b=q}
-   tMin=Math.max(tMin,a);tMax=Math.min(tMax,b);return tMin<=tMax;
-  };
-  if(slab(p.x,dx,minX,maxX)&&slab(p.z,dz,minZ,maxZ)&&tMax>=0&&tMin<nearestT){
-   nearest=o;nearestT=Math.max(0,tMin);
-  }
- }
+ // Map survey: each NPC incrementally catalogs the entire facility's obstacle
+ // list. Work is spread across frames so a large map never causes one-frame spikes.
+ const source=scp3DObstacles;
  if(!Array.isArray(ud.spinRayMemory))ud.spinRayMemory=[];
  const memory=ud.spinRayMemory;
- for(let i=memory.length-1;i>=0;i--)if(now-memory[i].at>SCP_SPIN_MEMORY_MS)memory.splice(i,1);
- if(nearest){
-  const hitX=p.x+dx*nearestT,hitZ=p.z+dz*nearestT;
-  let sample=memory.find(q=>q.obstacle===nearest);
-  if(sample){sample.x=hitX;sample.z=hitZ;sample.at=now;sample.angle=angle}
-  else{memory.push({obstacle:nearest,x:hitX,z:hitZ,at:now,angle});if(memory.length>SCP_SPIN_MEMORY_LIMIT)memory.splice(0,memory.length-SCP_SPIN_MEMORY_LIMIT)}
+ if(ud.spinMapSurveySourceCount!==source.length){
+  ud.spinMapSurveySourceCount=source.length;
+  ud.spinMapSurveyCursor=0;
  }
- let line=ud.spinRayLine;
- if(scpRayGizmosVisible){
-  if(!line){const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(new Array(30).fill(0),3));line=new T.LineSegments(geo,new T.LineBasicMaterial({color:0xffc247,transparent:true,opacity:.9,depthTest:false}));line.frustumCulled=false;line.name='360-degree spinning memory ray';ud.spinRayLine=line;scpSpinRayObjects.add(line);scene.add(line)}
-  const end=nearest?nearestT:SCP_SPIN_SCAN_RANGE;
-  line.geometry.attributes.position.setXYZ(0,p.x,p.y+.72,p.z);
-  line.geometry.attributes.position.setXYZ(1,p.x+dx*end,p.y+.72,p.z+dz*end);
-  line.geometry.attributes.position.needsUpdate=true;line.geometry.computeBoundingSphere();line.visible=true;
- }else if(line)line.visible=false;
- return {angle,obstacle:nearest,distance:nearestT,memory};
+ const batch=18,end=Math.min(source.length,(ud.spinMapSurveyCursor||0)+batch);
+ for(let i=ud.spinMapSurveyCursor||0;i<end;i++){
+  const obstacle=source[i];
+  let sample=memory.find(q=>q.obstacle===obstacle);
+  if(sample){sample.x=obstacle.x;sample.z=obstacle.z;sample.at=now}
+  else memory.push({obstacle,x:obstacle.x,z:obstacle.z,at:now});
+ }
+ ud.spinMapSurveyCursor=end>=source.length?0:end;
+ ud.spinMapSurveyComplete=source.length===0||ud.spinMapSurveyCursor===0;
+ // Keep the memory synchronized with map changes and discard removed objects.
+ if(memory.length>source.length)for(let i=memory.length-1;i>=0;i--)if(!source.includes(memory[i].obstacle))memory.splice(i,1);
+ ud.spinRayAngle=((ud.spinRayAngle??0)+SCP_SPIN_SCAN_TURN_RATE*Math.max(0,Math.min(dt,.05)))%(Math.PI*2);
+ // No perimeter orbit: the survey remembers every map obstacle; the existing
+ // candidate planner checks the nearby remembered blockers when choosing routes.
+ const line=ud.spinRayLine;if(line)line.visible=false;
+ return {angle:ud.spinRayAngle,obstacle:null,distance:SCP_SPIN_SCAN_RANGE,memory,surveyCursor:ud.spinMapSurveyCursor,surveyComplete:ud.spinMapSurveyComplete};
 }
 function scpRememberedPathBlocker(obj,target,obstacles){
  const p=obj.position,goal={x:target.position.x,y:p.y,z:target.position.z},ud=obj.userData||{},memory=ud.spinRayMemory||[];
@@ -654,39 +645,10 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   ud.navObstacleCache=obstacles;ud.navObstacleCacheAt=now;ud.navObstacleCacheX=p.x;ud.navObstacleCacheZ=p.z;
  }
  const goal={x:target.position.x,y:p.y,z:target.position.z};
- const scan= scpSpinRayDetect(obj,obstacles,fd);
+ const scan=scpSpinRayDetect(obj,obstacles,fd);
  const rememberedBlocker=Math.abs(target.position.y-p.y)<=1.1?scpRememberedPathBlocker(obj,target,obstacles):null;
- const rayObject=!ud.spinRayDetour&&scan.obstacle&&scan.distance<14&&scan.obstacle!==ud.spinInspectedObstacle?scan.obstacle:null;
- const objectToInspect=ud.spinObjectScan?.obstacle||rayObject||(!ud.spinInspectedObstacle?rememberedBlocker:null);
- if(objectToInspect&&Math.abs(target.position.y-p.y)<=1.1){
-  const inspection=scpScanAroundObstacle(obj,target,objectToInspect,obstacles,fd);
-  if(!inspection.complete){
-   v.multiplyScalar(Math.exp(-12*fd));ud.navigationMode='scanning-obstacle-perimeter';ud.candidateMovePhase='inspect-object';
-   return false;
-  }
-  if(inspection.detour){ud.navigationMode='object-perimeter-detour';}
- }
- let inspectedDetour=ud.spinRayDetour;
- if(inspectedDetour&&!scpCandidateSegmentClear(p,inspectedDetour,obstacles,.58)){ud.spinRayDetour=null;inspectedDetour=null;}
- if(inspectedDetour){
-  const ex=inspectedDetour.x-p.x,ez=inspectedDetour.z-p.z,len=Math.hypot(ex,ez),step=Math.min(speed*fd,len);
-  if(len>.18){const mx=ex/len,mz=ez/len,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
-   if(scpCandidateSegmentClear(p,next,obstacles,.58)){p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);ud.navigationMode='object-perimeter-detour';ud.candidatePlan=null;return true;}
-  }else{ud.spinRayDetour=null;}
- }
- if(Math.abs(target.position.y-p.y)<=1.1&&!rememberedBlocker&&scpCandidateSegmentClear(p,goal,obstacles,.58)){
-  if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
-  ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.spinRayDetour=null;
-  const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
-  p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
-  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);ud.navigationMode='direct-ground-map';return true;
- }
- // If a remembered obstacle blocks the target corridor but the rotating ray
- // has not selected it yet, queue a perimeter inspection rather than guessing.
- if(rememberedBlocker&&!ud.spinInspectedObstacle){
-  ud.spinObjectScan={obstacle:rememberedBlocker,started:performance.now(),angle:0,best:null,bestScore:Infinity,samples:0};
-  v.multiplyScalar(Math.exp(-12*fd));ud.navigationMode='scanning-obstacle-perimeter';return false;
- }
+ // A remembered obstacle in the target corridor disables direct pursuit and
+ // hands movement to the candidate network, which routes around its bounds.
  let plan=ud.candidatePlan;
  const targetShift=plan?Math.hypot(target.position.x-plan.targetX,target.position.z-plan.targetZ):Infinity;
  const originShift=plan?Math.hypot(p.x-plan.originX,p.z-plan.originZ):Infinity;
