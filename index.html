@@ -436,7 +436,32 @@ function moveSCP3DBeamAI(obj,target,speed,dt){
   scpQueueBeamPlan(obj,goal,now);route=ud.scp3DRoute;
  }
  if(!route||route.length<2){
-  v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='visible-beam-no-route';return false;
+  // Recovery steering: a failed/queued beam plan must not freeze an NPC.
+  // Probe a short fan of collision-checked directions and choose the one
+  // that makes the most progress toward the target without entering solids.
+  const goalAngle=Math.atan2(goal.x-p.x,goal.z-p.z);
+  const probeDistance=2.1;
+  let bestAngle=null,bestScore=-Infinity;
+  for(let n=0;n<24;n++){
+   const angle=goalAngle+n*Math.PI*2/24;
+   const test={x:p.x+Math.sin(angle)*probeDistance,y:start.y,z:p.z+Math.cos(angle)*probeDistance};
+   if(!scp3DSegmentClear(start,test))continue;
+   const score=Math.cos(angle-goalAngle)*3-Math.abs(n===0?0:Math.min(n,24-n))*0.035;
+   if(score>bestScore){bestScore=score;bestAngle=angle}
+  }
+  if(bestAngle!==null){
+   const step=Math.min(speed*fd,probeDistance),nx=p.x+Math.sin(bestAngle)*step,nz=p.z+Math.cos(bestAngle)*step;
+   const stair=scp3DStairHeightAt(nx,nz,p.y);
+   const next={x:nx,y:stair?stair.y:p.y,z:nz};
+   if(scp3DSegmentClear(p,next)){
+    p.set(next.x,next.y,next.z);
+    v.set(Math.sin(bestAngle)*speed,stair?(next.y-start.y)/Math.max(fd,.001):0,Math.cos(bestAngle)*speed);
+    turnSCPTowardMove(obj,Math.sin(bestAngle),Math.cos(bestAngle),dt,ud);
+    ud.navigationMode='visible-beam-recovery-steer';
+    return true;
+   }
+  }
+  v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='visible-beam-no-route-blocked';return false;
  }
  let i=ud.scp3DRouteIndex||1;
  while(i<route.length-1&&Math.hypot(route[i].x-p.x,route[i].z-p.z)<.62&&Math.abs(route[i].y-p.y)<1.05)i++;
