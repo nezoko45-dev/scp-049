@@ -370,11 +370,17 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  const nearbyObstacles=scp3DNearbyObstacles(p.x,p.z,18);
  const corridorRadius=Math.min(96,Math.max(18,targetDistance+3));
  const corridorObstacles=scp3DNearbyObstacles(p.x,p.z,corridorRadius);
- const records=[],candidates=[],direct={x:tx,y:p.y,z:tz,kind:'target'};
- const directClear=scpCandidateRayClear(p,direct,corridorObstacles,radius);
- records.push({...direct,clear:directClear});
- // Each obstacle contributes points around its expanded perimeter. These are
- // the primary steering candidates: rays aim at clear space beside the object.
+ const records=[],candidates=[],direct={x:tx,y:p.y,z:tz,kind:'target-los'};
+ // LOS is diagnostic only. It never decides whether the NPC moves or which
+ // steering ray it follows.
+ records.push({...direct,clear:scpCandidateRayClear(p,direct,corridorObstacles,radius)});
+ // Always create a full 360-degree fan of steering rays, even with clear LOS.
+ const fanLength=Math.min(7,Math.max(3.2,Math.min(targetDistance,6.5)));
+ for(let i=0;i<48;i++){
+  const angle=i*Math.PI*2/48;
+  candidates.push({x:p.x+Math.sin(angle)*fanLength,y:p.y,z:p.z+Math.cos(angle)*fanLength,kind:'free-ray'});
+ }
+ // Add explicit object-edge candidates so rays can route around nearby geometry.
  for(const o of nearbyObstacles){
   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
   const pad=radius+.42,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad;
@@ -388,31 +394,22 @@ function scpBuildRayCandidates(obj,target,radius=.58){
    candidates.push({x,y:p.y,z,kind:'object-candidate'});
   }
  }
- // If the nearest object candidates are occluded from the actor's current
- // position, fan out around the actor and keep every ray that is actually clear.
- // This prevents a blocked ray from becoming a movement stop condition.
- if(!directClear){
-  const fanLength=Math.min(7,Math.max(3.2,Math.min(targetDistance,6.5)));
-  for(let i=0;i<48;i++){
-   const angle=i*Math.PI*2/48;
-   candidates.push({x:p.x+Math.sin(angle)*fanLength,y:p.y,z:p.z+Math.cos(angle)*fanLength,kind:'clearance-fan'});
-  }
- }
- let best=directClear?direct:null,bestScore=directClear?targetDistance*.84:-Infinity;
- const before=targetDistance,clearCandidates=[];
+ let best=null,bestScore=-Infinity;
+ const clearCandidates=[];
  for(const q of candidates){
   const clear=scpCandidatePointClear(q.x,q.z,p.y,nearbyObstacles,radius)&&
    scpCandidateRayClear(p,q,corridorObstacles,radius);
   records.push({...q,clear});
   if(!clear)continue;
   clearCandidates.push(q);
-  const after=Math.hypot(tx-q.x,tz-q.z),travel=Math.hypot(q.x-p.x,q.z-p.z);
-  const progress=before-after,alignment=targetDistance>.001?((tx-p.x)*(q.x-p.x)+(tz-p.z)*(q.z-p.z))/(targetDistance*Math.max(.001,travel)):0;
-  const score=progress-travel*.12+alignment*.45;
+  const vx=q.x-p.x,vz=q.z-p.z,travel=Math.hypot(vx,vz);
+  const alignment=targetDistance>.001?((tx-p.x)*vx+(tz-p.z)*vz)/(targetDistance*Math.max(.001,travel)):0;
+  const after=Math.hypot(tx-q.x,tz-q.z),progress=targetDistance-after;
+  // Prefer clear rays that advance toward the target, but retain lateral rays
+  // when those are the only safe way around an obstacle.
+  const score=alignment*2.4+progress*.22-travel*.025;
   if(score>bestScore){bestScore=score;best=q}
  }
- // Direct target is preferred only when its ray is clear. Otherwise always
- // select the best clear object/fan candidate; never select a blocked ray.
  return {best,records,obstacles:corridorObstacles,clearCandidates};
 }
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
@@ -423,21 +420,21 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const plan=scpBuildRayCandidates(obj,target,.58);
  if(performance.now()-(ud.candidateRayDrawAt||0)>100){ud.candidateRayDrawAt=performance.now();updateSCPCandidateRayGizmos(obj,plan.records)}
  const chosen=plan.best;
- if(!chosen){v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='no-clear-candidate-ray';return false}
+ if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-steering-ray';return false}
  const cx=chosen.x-p.x,cz=chosen.z-p.z,len=Math.hypot(cx,cz);
- if(len<.04){v.multiplyScalar(Math.exp(-6*fd));return false}
+ if(len<.04){v.multiplyScalar(Math.exp(-3*fd));return false}
  const dirX=cx/len,dirZ=cz/len;
- // Move only a short segment along the already-validated clear ray. If the
- // frame step reaches a newly streamed obstacle, shorten it instead of freezing.
- let step=Math.min(speed*fd,len,Math.max(.12,distance-stopDistance));
+ // Follow the selected unblocked ray for this frame. Re-test and shorten only
+ // if streamed geometry appears between planning and movement.
+ let step=Math.min(speed*fd,len);
  let end={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
- while(step>.035&&!scpCandidateRayClear(p,end,plan.obstacles,.58)){
+ while(step>.025&&!scpCandidateRayClear(p,end,plan.obstacles,.58)){
   step*=.5;end={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
  }
- if(step<=.035){v.multiplyScalar(Math.exp(-4*fd));ud.navigationMode='candidate-ray-reselect';return false}
+ if(step<=.025){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='rechecking-clear-steering-rays';return false}
  p.x=end.x;p.z=end.z;v.set(dirX*speed,0,dirZ*speed);
  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
- ud.navigationMode=chosen.kind==='target'?'candidate-ray-direct':'candidate-ray-object-candidate';
+ ud.navigationMode=chosen.kind==='object-candidate'?'following-clear-object-ray':'following-clear-free-ray';
  return true;
 }
 
