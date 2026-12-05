@@ -565,12 +565,6 @@ function scpSpinRayDetect(obj,obstacles,dt){
   line.geometry.attributes.position.setXYZ(1,p.x+dx*end,p.y+.72,p.z+dz*end);
   line.geometry.attributes.position.needsUpdate=true;line.geometry.computeBoundingSphere();line.visible=true;
  }else if(line)line.visible=false;
- let blocker=null,best=Infinity;
- for(const sample of memory){
-  const o=sample.obstacle;
-  if(!obstacles.includes(o))continue;
-  if(!scpCandidateSegmentClear(p,{x:0,y:p.y,z:0},[o],.58)){} // keep the scanner memory independent of target selection
- }
  return {angle,obstacle:nearest,distance:nearestT,memory};
 }
 function scpRememberedPathBlocker(obj,target,obstacles){
@@ -584,7 +578,7 @@ function scpRememberedPathBlocker(obj,target,obstacles){
  }
  return best;
 }
-function scpChooseFOVEdgePoint(obj,target,obstacle,obstacles,radius=.58){
+function scpChooseRememberedEdgePoint(obj,target,obstacle,obstacles,radius=.58){
  const p=obj.position,pad=radius+.5,x0=obstacle.x-obstacle.w*.5-pad,x1=obstacle.x+obstacle.w*.5+pad,z0=obstacle.z-obstacle.d*.5-pad,z1=obstacle.z+obstacle.d*.5+pad;
  const points=[{x:x0,z:z0},{x:x0,z:z1},{x:x1,z:z0},{x:x1,z:z1},{x:(x0+x1)*.5,z:z0},{x:(x0+x1)*.5,z:z1},{x:x0,z:(z0+z1)*.5},{x:x1,z:(z0+z1)*.5}];
  let best=null,bestScore=Infinity;
@@ -609,7 +603,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   ud.navObstacleCache=obstacles;ud.navObstacleCacheAt=now;ud.navObstacleCacheX=p.x;ud.navObstacleCacheZ=p.z;
  }
  const goal={x:target.position.x,y:p.y,z:target.position.z};
- const scan=scpSpinRayDetect(obj,obstacles,fd);
+ scpSpinRayDetect(obj,obstacles,fd);
  const rememberedBlocker=Math.abs(target.position.y-p.y)<=1.1?scpRememberedPathBlocker(obj,target,obstacles):null;
  if(Math.abs(target.position.y-p.y)<=1.1&&!rememberedBlocker&&scpCandidateSegmentClear(p,goal,obstacles,.58)){
   if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
@@ -623,7 +617,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  if(rememberedBlocker){
   let detour=ud.spinRayDetour;
   if(!detour||Math.hypot(detour.x-p.x,detour.z-p.z)<.3||!scpCandidateSegmentClear(p,detour,obstacles,.58)){
-   detour=scpChooseFOVEdgePoint(obj,target,rememberedBlocker,obstacles,.58);ud.spinRayDetour=detour;
+   detour=scpChooseRememberedEdgePoint(obj,target,rememberedBlocker,obstacles,.58);ud.spinRayDetour=detour;
   }
   if(detour){
    const ex=detour.x-p.x,ez=detour.z-p.z,len=Math.hypot(ex,ez),step=Math.min(speed*fd,len);
@@ -969,7 +963,7 @@ function drawSCPBreadcrumbs(obj){
   const target=route[Math.min(idx,route.length-1)];
   if(target){const tg=new T.BufferGeometry();tg.setAttribute('position',new T.Float32BufferAttribute([target.x,1.42,target.z],3));scpChainViz.add(new T.Points(tg,new T.PointsMaterial({color:0x39ff75,size:.34,sizeAttenuation:true,depthTest:false})));}
  }
- const v=ud.velocity;// Removed the cyan velocity trail; the single rotating scan ray is the only scanner visual.
+ // Removed the cyan velocity trail; the single rotating scan ray is the only scanner visual.
  scpChainViz.visible=scpRayGizmos;rayHUD.textContent='SCP NAVIGATION MEMORY';
 }
 // Compatibility for older steering code/cached call sites: both names resolve to the same ray-chain renderer.
