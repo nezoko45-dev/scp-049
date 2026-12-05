@@ -389,11 +389,9 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  const records=[],candidates=[],direct={x:tx,y:p.y,z:tz,kind:'target-los'};
  // Target LOS is diagnostic only; target direction never chooses the ray.
  records.push({...direct,clear:scpCandidateRayClear(p,direct,corridorObstacles,radius)});
- const fanLength=Math.min(7,Math.max(3.2,Math.min(targetDistance,6.5)));
- for(let i=0;i<48;i++){
-  const angle=i*Math.PI*2/48;
-  candidates.push({x:p.x+Math.sin(angle)*fanLength,y:p.y,z:p.z+Math.cos(angle)*fanLength,kind:'free-ray'});
- }
+ // Candidate rays are generated ONLY from points around nearby obstacle bounds.
+ // No generic 360-degree fan: each visible ray now aims at a concrete
+ // corner or side point around an object that may be blocking the target.
  for(const o of nearbyObstacles){
   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
   const pad=radius+.42,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad;
@@ -445,11 +443,11 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const targetObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(18,distance+3)));
  const targetRay={x:target.position.x,y:p.y,z:target.position.z,kind:'target-los'};
  const targetClear=scpCandidateRayClear(p,targetRay,targetObstacles,.58);
- if(now-(ud.candidateRayDrawAt||0)>100){
-  ud.candidateRayDrawAt=now;
-  updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:targetClear}]);
- }
  if(targetClear){
+  if(now-(ud.candidateRayDrawAt||0)>100){
+   ud.candidateRayDrawAt=now;
+   updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:true}]);
+  }
   ud.candidateMovePhase='target';
   ud.candidateRayEnd=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
@@ -474,7 +472,13 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   ud.candidateMovePhase='ray';ud.candidateRayEnd=null;
  }
  const plan=scpBuildRayCandidates(obj,target,.58);
- draw(plan.records);
+ // Draw the target ray plus every obstacle-corner/side candidate ray together.
+ // This update happens after candidate generation so the gizmo visibly shows
+ // the actual candidate endpoints rather than only the target LOS ray.
+ if(now-(ud.candidateRayDrawAt||0)>100){
+  ud.candidateRayDrawAt=now;
+  updateSCPCandidateRayGizmos(obj,plan.records);
+ }
  const chosen=plan.best;
  if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-candidate-ray';return false}
  const rayX=chosen.x-p.x,rayZ=chosen.z-p.z,rayLength=Math.hypot(rayX,rayZ);
