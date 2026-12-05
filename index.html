@@ -607,7 +607,6 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
    }
   }
  }else if(!fov.obstacle){ud.fovDetour=null;}
- const now=performance.now();
  let plan=ud.candidatePlan;
  const targetShift=plan?Math.hypot(target.position.x-plan.targetX,target.position.z-plan.targetZ):Infinity;
  const originShift=plan?Math.hypot(p.x-plan.originX,p.z-plan.originZ):Infinity;
