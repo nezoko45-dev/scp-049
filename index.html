@@ -395,7 +395,7 @@ function scpWallBoundaryDirection(obj,target,obstacle,radius=.58){
  if(best)obj.userData.wallFollowSide=best.side||obj.userData.wallFollowSide||1;
  return best;
 }
-function moveSCPRayTangentAI(obj,target,speed,dt,stopDistance=.25){
+function moveSCPWallLineAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  updateSCPWallGuideGeometry(obj,.58);
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
@@ -2456,7 +2456,7 @@ function frame(now){
     chaseTarget={position:{x:bad.position.x+Math.cos(angle)*radius,y:a.position.y,z:bad.position.z+Math.sin(angle)*radius}};
    }
    // Survivors follow the same continuously rebuilt 3D trail as SCP-049.
-   moveSCPRayTangentAI(a,chaseTarget,a.userData.speed||1.8,dt,.45);
+   moveSCPWallLineAI(a,chaseTarget,a.userData.speed||1.8,dt,.45);
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
     bossDamage(8);
@@ -2499,7 +2499,7 @@ function frame(now){
    const target=ud.targetObj||null;
    const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
-   if(target&&d>1.05)zombieMoved=moveSCPRayTangentAI(z,target,2.35,dt,1.05);
+   if(target&&d>1.05)zombieMoved=moveSCPWallLineAI(z,target,2.35,dt,1.05);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else{z.userData.velocity||(z.userData.velocity=new T.Vector3());z.userData.velocity.multiplyScalar(Math.exp(-5.5*dt));}
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
@@ -2565,7 +2565,7 @@ function frame(now){
   const targetObj=scpTarget?.obj||null;
   const targetValid=!!(targetObj&&(targetObj===playerObj||(targetObj.userData.hp>0&&!targetObj.userData.dead)));
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPRayTangentAI(bad,targetObj,3.2,dt,1.8);
+  if(targetValid)scpMoved=moveSCPWallLineAI(bad,targetObj,3.2,dt,1.8);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
