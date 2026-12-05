@@ -235,9 +235,14 @@ function scpClippedNavInside(x,z){
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
- const scp3DGroundSurfaces=[];function addSCPGroundSurface(x,z,w,d,y){scp3DGroundSurfaces.push({minX:x-w*.5,maxX:x+w*.5,minZ:z-d*.5,maxZ:z+d*.5,y});}function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});navMeshes.push(a)}}
-function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);scp3DObstacles.push({x,z,w,d,y,h});return a}
-function B3DWall(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);solid.push({x,z,w,d,y,h});scp3DObstacles.push({x,z,w,d,y,h});return a}
+ const scp3DGroundSurfaces=[],scp3DGroundCells=new Map(),scp3DObstacleCells=new Map(),SCP_SPATIAL_CELL=40;
+function scp3DIndexBounds(map,item,minX,maxX,minZ,maxZ){const x0=Math.floor(minX/SCP_SPATIAL_CELL),x1=Math.floor(maxX/SCP_SPATIAL_CELL),z0=Math.floor(minZ/SCP_SPATIAL_CELL),z1=Math.floor(maxZ/SCP_SPATIAL_CELL);for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x+','+z;let bucket=map.get(k);if(!bucket)map.set(k,bucket=[]);bucket.push(item)}}
+function addSCPGroundSurface(x,z,w,d,y){const q={minX:x-w*.5,maxX:x+w*.5,minZ:z-d*.5,maxZ:z+d*.5,y};scp3DGroundSurfaces.push(q);scp3DIndexBounds(scp3DGroundCells,q,q.minX,q.maxX,q.minZ,q.maxZ)}
+function addSCPObstacle(x,z,w,d,y,h){const q={x,z,w,d,y,h};scp3DObstacles.push(q);scp3DIndexBounds(scp3DObstacleCells,q,x-w*.5,x+w*.5,z-d*.5,z+d*.5)}
+function scp3DNearbyObstacles(x,z,radius=12){const out=[],seen=new Set(),x0=Math.floor((x-radius)/SCP_SPATIAL_CELL),x1=Math.floor((x+radius)/SCP_SPATIAL_CELL),z0=Math.floor((z-radius)/SCP_SPATIAL_CELL),z1=Math.floor((z+radius)/SCP_SPATIAL_CELL);for(let cx=x0;cx<=x1;cx++)for(let cz=z0;cz<=z1;cz++)for(const o of scp3DObstacleCells.get(cx+','+cz)||[])if(!seen.has(o)){seen.add(o);out.push(o)}return out}
+function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});addSCPObstacle(x,z,w,d,y,h);navMeshes.push(a)}}
+function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);addSCPObstacle(x,z,w,d,y,h);return a}
+function B3DWall(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);solid.push({x,z,w,d,y,h});addSCPObstacle(x,z,w,d,y,h);return a}
 /* SCP-049's navigation source is the JSON ground map, not rendered geometry.
    Each streamed floor chunk adds walkable bounds; every generated wall writes
    its rectangular cutout directly into that chunk's JSON-backed nav record. */
@@ -261,7 +266,7 @@ function scpGroundSegmentClear(ax,az,bx,bz,extraRadius=0){
  for(let i=0;i<=n;i++){const t=i/n;if(!scpGroundPointWalkable(ax+(bx-ax)*t,az+(bz-az)*t,extraRadius))return false}
  return true;
 }
-const SCP_STORY_HEIGHT=6,SCP_BEAM_DEPTH=7,SCP_BEAM_WIDTH=19,SCP_BEAM_DIRECTIONS=19,SCP_BEAM_CANDIDATE_LIMIT=76,SCP_BEAM_STEP=2.6;
+const SCP_STORY_HEIGHT=6,SCP_BEAM_DEPTH=5,SCP_BEAM_WIDTH=10,SCP_BEAM_DIRECTIONS=12,SCP_BEAM_CANDIDATE_LIMIT=40,SCP_BEAM_STEP=2.8;
 function scp3DLevel(y){return Math.round(y/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT}
 function scp3DStairAt(x,y,z){for(const q of scp3DStairs)if(x>=q.minX&&x<=q.maxX&&z>=q.minZ&&z<=q.maxZ&&y>=q.minY&&y<=q.maxY)return q;return null}
 function scp3DStairHeightAt(x,z,referenceY){
@@ -299,11 +304,11 @@ function updateSCPGravity(obj,dt,isPlayer=false){
   else{ud.grounded=false;if(nextFoot< -24){nextFoot=-24;v.y=0}}
   p.y=nextFoot+footOffset;
  }
- function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/40)*40,cz=Math.floor(z/40)*40;if(!facilityChunks.has(cx+','+cz))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundSurfaces)if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacles)if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
-function scp3DSegmentClear(a,b,r=.58){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.32));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
+ function scp3DPointClear(x,y,z,r=.58){if(scp3DStairAt(x,y,z))return true;const cx=Math.floor(x/SCP_SPATIAL_CELL),cz=Math.floor(z/SCP_SPATIAL_CELL),key=cx+','+cz;if(!facilityChunks.has((cx*SCP_SPATIAL_CELL)+','+(cz*SCP_SPATIAL_CELL)))return false;const level=scp3DLevel(y);if(Math.abs(y-level)>.9)return false;let supported=false;for(const q of scp3DGroundCells.get(key)||[])if(Math.abs(q.y-level)<.9&&x>=q.minX+r*.35&&x<=q.maxX-r*.35&&z>=q.minZ+r*.35&&z<=q.maxZ-r*.35){supported=true;break}if(!supported)return false;for(const q of scp3DStairs)if(x>q.minX-.6&&x<q.maxX+.6&&z>q.minZ-.6&&z<q.maxZ+.6&&Math.abs(y-q.fromY)<.8)return false;for(const o of scp3DObstacleCells.get(key)||[])if(Math.abs(x-o.x)<o.w*.5+r&&Math.abs(z-o.z)<o.d*.5+r&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;return true}
+function scp3DSegmentClear(a,b,r=.58){const d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z),n=Math.max(1,Math.ceil(d/.48));for(let i=0;i<=n;i++){const t=i/n,x=T.MathUtils.lerp(a.x,b.x,t),y=T.MathUtils.lerp(a.y,b.y,t),z=T.MathUtils.lerp(a.z,b.z,t);if(scp3DStairAt(x,y,z))continue;if(!scp3DPointClear(x,y,z,r))return false}return true}
 /* Fresh NPC navigation core: multi-step visible beam search.
-   Each branch tests a bounded fan of visible points, retains the best 19,
-   and repeats for seven steps. No A*, BFS, Dijkstra, navmesh, or breadcrumbs. */
+   Each branch tests a bounded fan of visible points, retains the best 10,
+   and repeats for five steps. No A*, BFS, Dijkstra, navmesh, or breadcrumbs. */
 function scpVisibleBeamCandidates(state,goal){
  const out=[],seen=new Set(),step=SCP_BEAM_STEP;
  const add=(q,kind='direction')=>{
@@ -311,10 +316,10 @@ function scpVisibleBeamCandidates(state,goal){
   const k=Math.round(q.x*2)+','+Math.round(q.y*2)+','+Math.round(q.z*2);
   if(seen.has(k))return;seen.add(k);out.push({...q,kind});
  };
- // Sixteen evenly spaced horizontal directions, each sampled at four depths.
- for(let i=0;i<16;i++){
-  const angle=i*Math.PI*2/16,dx=Math.sin(angle),dz=Math.cos(angle);
-  for(let ring=1;ring<=4;ring++){
+ // Twelve evenly spaced horizontal directions, each sampled at three depths.
+ for(let i=0;i<SCP_BEAM_DIRECTIONS;i++){
+  const angle=i*Math.PI*2/SCP_BEAM_DIRECTIONS,dx=Math.sin(angle),dz=Math.cos(angle);
+  for(let ring=1;ring<=3;ring++){
    const distance=step*ring;
    add({x:state.p.x+dx*distance,y:state.p.y,z:state.p.z+dz*distance});
   }
@@ -328,7 +333,8 @@ function scpVisibleBeamCandidates(state,goal){
  // Add nearby obstacle corners so narrow doorways and tight turns remain
  // discoverable even when they fall between the 22.5-degree direction rays.
  const pad=.78,level=state.p.y;
- for(const o of scp3DObstacles){
+ const localObstacles=scp3DNearbyObstacles(state.p.x,state.p.z,12).sort((a,b)=>Math.hypot(a.x-state.p.x,a.z-state.p.z)-Math.hypot(b.x-state.p.x,b.z-state.p.z)).slice(0,12);
+ for(const o of localObstacles){
   if(level+1.25<=o.y-o.h*.5||level+.05>=o.y+o.h*.5)continue;
   const nearX=T.MathUtils.clamp(state.p.x,o.x-o.w*.5,o.x+o.w*.5);
   const nearZ=T.MathUtils.clamp(state.p.z,o.z-o.d*.5,o.z+o.d*.5);
@@ -346,7 +352,7 @@ function scpVisibleBeamCandidates(state,goal){
   if(d>.25&&d<=10.5)nearbyStairs.push({q,d});
  }
  nearbyStairs.sort((a,b)=>a.d-b.d);
- for(const item of nearbyStairs.slice(0,16))add(item.q,'stair');
+ for(const item of nearbyStairs.slice(0,8))add(item.q,'stair');
  // Keep the most promising visible candidates, not simply the first generated.
  out.sort((a,b)=>{
   const score=q=>Math.hypot(q.x-state.p.x,q.y-state.p.y,q.z-state.p.z)+Math.hypot(goal.x-q.x,goal.y-q.y,goal.z-q.z)*1.12;
@@ -413,7 +419,7 @@ function moveSCP3DBeamAI(obj,target,speed,dt){
  const start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z};
  const now=performance.now();let route=ud.scp3DRoute;
  const moved=Math.hypot(goal.x-(ud.scp3DGoalX??Infinity),goal.y-(ud.scp3DGoalY??Infinity),goal.z-(ud.scp3DGoalZ??Infinity))>3.2;
- const routeExpired=now-(ud.scp3DRouteAt||0)>650;
+ const routeExpired=now-(ud.scp3DRouteAt||0)>1400;
  if(!route||moved||routeExpired||((ud.scp3DRouteIndex||1)>=route.length-1&&Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z)>1.2)){
   route=scpPlan3DBeamRoute(start,goal,obj);
   ud.scp3DRoute=route;ud.scp3DRouteAt=now;
@@ -1283,7 +1289,7 @@ let backendGridSyncAt=0,backendGridOnline=false;async function syncGridBackend(n
 function streamFacility(now){
  // New chunks add solids; refresh score JSON once the facility geometry changes.
  if(navReady&&facilityScoreSolidCount!==solid.length)rebuildFacilityScoreMap();
- if(!navReady)return;
+ /* 3D facility chunks are independent of the optional JSON grid. */
  const p=ctl.getObject().position,chunkX=Math.floor(p.x/40)*40,chunkZ=Math.floor(p.z/40)*40;makeFacilityChunk(chunkX,chunkZ);
  // Keep the player neighborhood loaded, and ensure the hunter's current
  // neighborhood exists even before it has a target.
