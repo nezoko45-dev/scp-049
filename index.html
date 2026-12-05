@@ -1955,7 +1955,10 @@ function updateSCPFOVScores(obj){
    if(walkable){clearTotal++;if(distance>bestClearance){bestClearance=distance;bestAngle=angle}}
   }
  }
- scpScoreViz.visible=true;obj.userData.fovBestAngle=bestAngle;obj.userData.fovClearRatio=clearTotal/(SCP_SCORE_ROWS*SCP_SCORE_COLS);
+ // Keep the legacy score sampler for steering data, but never render its
+ // cyan-outlined debug tiles. The amber spinning ray is the only scan visual.
+ scpScoreViz.visible=false;for(const sprite of scpScoreSprites)sprite.visible=false;
+ obj.userData.fovBestAngle=bestAngle;obj.userData.fovClearRatio=clearTotal/(SCP_SCORE_ROWS*SCP_SCORE_COLS);
 }
 function followSCPFOVScores(obj,target,speed,dt){
  const p=obj.position,ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3());
