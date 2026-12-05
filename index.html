@@ -526,11 +526,11 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
 // One broad forward sector, represented by a single translucent blue mesh.
-const SCP_FOV_ANGLE=Math.PI*.72,SCP_FOV_RANGE=7,SCP_FOV_HALF=SCP_FOV_ANGLE*.5;
+const SCP_FOV_ANGLE=Math.PI*.72,SCP_FOV_RANGE=7,SCP_FOV_SECTOR_HALF=SCP_FOV_ANGLE*.5;
 const scpFOVObjects=new Set();
 function scpFOVDetect(obj,obstacles){
  const p=obj.position,ud=obj.userData,forward=ud.velocity&&ud.velocity.lengthSq()>.01?Math.atan2(ud.velocity.x,ud.velocity.z):(obj.rotation.y||0);
- const fx=Math.sin(forward),fz=Math.cos(forward),tanHalf=Math.tan(SCP_FOV_HALF);
+ const fx=Math.sin(forward),fz=Math.cos(forward),tanHalf=Math.tan(SCP_FOV_SECTOR_HALF);
  let nearest=null,nearestDistance=SCP_FOV_RANGE;
  for(const o of obstacles){
   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
@@ -551,7 +551,7 @@ function updateSCPFOVGizmo(obj,fov){
  let mesh=ud.fovMesh;
  if(!mesh){
   const segments=32,positions=[0,0,0],indices=[];
-  for(let i=0;i<=segments;i++){const a=-SCP_FOV_HALF+SCP_FOV_ANGLE*i/segments;positions.push(Math.sin(a)*SCP_FOV_RANGE,0,Math.cos(a)*SCP_FOV_RANGE)}
+  for(let i=0;i<=segments;i++){const a=-SCP_FOV_SECTOR_HALF+SCP_FOV_ANGLE*i/segments;positions.push(Math.sin(a)*SCP_FOV_RANGE,0,Math.cos(a)*SCP_FOV_RANGE)}
   for(let i=1;i<=segments;i++)indices.push(0,i,i+1);
   const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();
   mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({color:0x168cff,transparent:true,opacity:.24,side:T.DoubleSide,depthWrite:false}));
