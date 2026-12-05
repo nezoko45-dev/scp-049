@@ -702,7 +702,7 @@ function moveSCPContinuousTrailAI(obj,target,speed,dt){
   if(tangent){
    const tangentStep=Math.min(speed*fd,.14),tx=p.x+tangent.x*tangentStep,tz=p.z+tangent.z*tangentStep;
    const probe={x:tx,y:p.y,z:tz};
-   if(scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},probe)){p.x=tx;p.z=tz;v.set(tangent.x*speed,0,0);turnSCPTowardMove(obj,tangent.x,tangent.z,dt,ud);ud.navigationMode='target-ray+tangent-wall-ray';return true}
+   if(scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},probe)){p.x=tx;p.z=tz;v.set(tangent.x*speed,0,tangent.z*speed);turnSCPTowardMove(obj,tangent.x,tangent.z,dt,ud);ud.navigationMode='target-ray+tangent-wall-ray';return true}
   }
   v.multiplyScalar(Math.exp(-5*fd));return false
  }
