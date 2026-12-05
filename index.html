@@ -519,6 +519,19 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   return (Math.hypot(tx-qa.x,tz-qa.z)+Math.abs(ty-qa.y)*1.4)-(Math.hypot(tx-qb.x,tz-qb.z)+Math.abs(ty-qb.y)*1.4);
  });
  for(const i of starts){if(expanded>=maxExpanded)break;const q=candidates[i];walk(i,[i],new Set([i]),Math.hypot(q.x-p.x,q.z-p.z)+Math.abs(q.y-p.y))}
+ // If the bounded graph search cannot connect all the way to the target,
+ // never freeze the NPC. Advance to the best reachable object candidate;
+ // the plan will be rebuilt after that short step, allowing it to work
+ // progressively around cluttered or overlapping obstacles.
+ if(!bestPath.length&&starts.length){
+  const fallback=starts.slice().sort((a,b)=>{
+   const qa=candidates[a],qb=candidates[b];
+   const ca=Math.hypot(tx-qa.x,tz-qa.z)+Math.hypot(qa.x-p.x,qa.z-p.z)*.35+Math.abs(ty-qa.y)*1.4;
+   const cb=Math.hypot(tx-qb.x,tz-qb.z)+Math.hypot(qb.x-p.x,qb.z-p.z)*.35+Math.abs(ty-qb.y)*1.4;
+   return ca-cb;
+  })[0];
+  bestPath=[fallback];
+ }
  const chain=bestPath.map(i=>candidates[i]),selected=new Set(bestPath);
  for(let i=0;i<candidates.length;i++)for(const j of candidates[i].links)if(j>i){
   const a=candidates[i],b=candidates[j];
@@ -678,7 +691,26 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   }
  }
  const chosen=plan.best;
- if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='no-connected-candidate-route';return false}
+ if(!chosen){
+  // Last-resort recovery: if the planner has no reachable candidate, probe
+  // short cardinal/diagonal moves and take the clear one that best reduces
+  // distance to the target. This prevents a failed route graph from parking
+  // every NPC permanently.
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[.707,-.707],[-.707,.707],[-.707,-.707]];
+  let best=null,bestScore=Infinity;
+  for(const [sx,sz] of dirs){
+   const q={x:p.x+sx*1.35,y:p.y,z:p.z+sz*1.35};
+   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)||!scpCandidateSegmentClear(p,q,obstacles,.58))continue;
+   const score=Math.hypot(target.position.x-q.x,target.position.z-q.z);
+   if(score<bestScore){bestScore=score;best=q}
+  }
+  if(best){
+   const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz),step=Math.min(speed*fd,len),nx=dx/len,nz=dz/len;
+   p.x+=nx*step;p.z+=nz*step;v.set(nx*speed,0,nz*speed);turnSCPTowardMove(obj,nx,nz,dt,ud);
+   ud.navigationMode='candidate-recovery-step';ud.candidatePlan=null;return true;
+  }
+  v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='no-clear-recovery-step';return false;
+ }
  const vx=chosen.x-p.x,vz=chosen.z-p.z,len=Math.hypot(vx,vz);
  if(len<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidatePlan=null;return false}
  const dirX=vx/len,dirZ=vz/len,step=Math.min(speed*fd,len),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
