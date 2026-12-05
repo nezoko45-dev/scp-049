@@ -440,7 +440,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
    const clear=corridorObstacles.every(o=>{
     // Ignore the authored stair treads themselves, but still reject unrelated
     // walls/props intersecting the climbing corridor.
-    const onThisFlight=o.z>=stair.minZ-.8&&o.z<=stair.maxZ+.8&&o.x>=stair.minX-.8&&o.x<=stair.maxX+.8&&o.y>=stair.fromY-.8&&o.y<=stair.toY+.8;
+    const onThisFlight=o.w<=4.1&&o.d<=1.1&&o.h<=.55&&Math.abs(o.x-(stair.minX+stair.maxX)*.5)<.35&&o.z>=stair.minZ-.8&&o.z<=stair.maxZ+.8&&o.y>=stair.fromY-.6&&o.y<=stair.toY+.6;
     if(onThisFlight)return true;
     if(midY+1.25<=o.y-o.h*.5||midY+.05>=o.y+o.h*.5)return true;
     const hx=o.w*.5+radius-.025,hz=o.d*.5+radius-.025;
@@ -488,7 +488,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  }
  // Search paths with a real 3D exit test at the target's elevation.
  let bestPath=[],bestCost=Infinity,expanded=0;
- const maxDepth=22,maxExpanded=560;
+ const maxDepth=32,maxExpanded=720;
  const walk=(index,path,visited,length)=>{
   if(expanded++>=maxExpanded)return;
   const here=candidates[index],goal={x:tx,y:ty,z:tz};
