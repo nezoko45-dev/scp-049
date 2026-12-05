@@ -420,9 +420,15 @@ function scpBuildRayCandidates(obj,target,radius=.58){
     minClearance=Math.min(minClearance,Math.hypot(x-ox,z-oz));
    }
   }
+  const remaining=Math.hypot(tx-q.x,tz-q.z);
+  const progress=targetDistance-remaining;
+  const alignment=(vx*(tx-p.x)+vz*(tz-p.z))/(travel*(targetDistance||1));
   const angle=Math.atan2(vx,vz),previous=obj.userData?.candidateRayHeading;
   const turnPenalty=Number.isFinite(previous)?Math.abs(Math.atan2(Math.sin(angle-previous),Math.cos(angle-previous))):0;
-  const score=Math.min(8,minClearance)*2+Math.min(8,travel)*.025-turnPenalty*.035;
+  // Progress toward the actual target dominates clearance. Clearance only
+  // breaks close calls; lateral candidates are still allowed when they are
+  // necessary to get around a blocking corner.
+  const score=progress*5+alignment*1.4+Math.min(8,minClearance)*.12-turnPenalty*.22;
   if(score>bestScore){bestScore=score;best=q}
  }
  return {best,records,obstacles:corridorObstacles,clearCandidates};
