@@ -316,17 +316,22 @@ function setSCPCandidateRayGizmosVisible(visible){
  for(const line of scpCandidateRayObjects)line.visible=scpRayGizmosVisible;
 }
 function scpCandidateSegmentClear(a,b,obstacles,radius=.58){
- const dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(d/.2));
+ const dx=b.x-a.x,dz=b.z-a.z;
  for(const o of obstacles){
   if(a.y+1.25<=o.y-o.h*.5||a.y+.05>=o.y+o.h*.5)continue;
   const hx=o.w*.5+radius-.025,hz=o.d*.5+radius-.025;
-  const insideStart=Math.abs(a.x-o.x)<hx&&Math.abs(a.z-o.z)<hz;
-  let exited=!insideStart;
-  for(let i=0;i<=steps;i++){
-   const t=i/steps,x=a.x+dx*t,z=a.z+dz*t,inside=Math.abs(x-o.x)<hx&&Math.abs(z-o.z)<hz;
-   if(insideStart&&!exited){if(!inside)exited=true;continue}
-   if(inside)return false;
-  }
+  const minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
+  // A segment starting inside a solid must be allowed to escape it.
+  if(a.x>minX&&a.x<maxX&&a.z>minZ&&a.z<maxZ)continue;
+  let t0=0,t1=1;
+  const clip=(p,q)=>{
+   if(Math.abs(p)<1e-9)return q>=0;
+   const t=q/p;
+   if(p<0){if(t>t1)return false;if(t>t0)t0=t}
+   else{if(t<t0)return false;if(t<t1)t1=t}
+   return true;
+  };
+  if(clip(-dx,a.x-minX)&&clip(dx,maxX-a.x)&&clip(-dz,a.z-minZ)&&clip(dz,maxZ-a.z)&&t0<=t1)return false;
  }
  return true;
 }
@@ -341,10 +346,15 @@ function scpCandidatePointClear(x,z,y,obstacles,radius=.58){
  return true;
 }
 function updateSCPCandidateRayGizmos(obj,records){
- const ud=obj.userData||(obj.userData={});let line=ud.candidateRayLine;
+ if(!scpRayGizmosVisible)return;
+ const ud=obj.userData||(obj.userData={});
+ const now=performance.now();
+ if(now-(ud.lastCandidateGizmoUpdate||0)<100)return;
+ ud.lastCandidateGizmoUpdate=now;
+ let line=ud.candidateRayLine;
  if(!line){
   line=new T.LineSegments(new T.BufferGeometry(),scpCandidateRayMaterial);
-  line.frustumCulled=false;line.visible=scpRayGizmosVisible;ud.candidateRayLine=line;
+  line.frustumCulled=false;line.visible=true;ud.candidateRayLine=line;
   scpCandidateRayObjects.add(line);scene.add(line);
  }
  const positions=[],colors=[];
@@ -357,7 +367,7 @@ function updateSCPCandidateRayGizmos(obj,records){
  const geometry=new T.BufferGeometry();
  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
- line.geometry.dispose();line.geometry=geometry;line.visible=scpRayGizmosVisible;
+ line.geometry.dispose();line.geometry=geometry;
 }
 function scpCandidateRayTargets(obj,fallback){
  const pool=[];
@@ -446,38 +456,46 @@ function scpBuildRayCandidates(obj,target,radius=.58){
 }
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
- if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='candidate';ud.candidateRayEnd=null;return false}
+ if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='endpoint';ud.candidateRayEnd=null;ud.candidatePlan=null;return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.navigationMode='target-reached';return false}
+ if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.navigationMode='target-reached';return false}
  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4))),goal={x:target.position.x,y:p.y,z:target.position.z};
  if(scpCandidateSegmentClear(p,goal,obstacles,.58)){
-  updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
-  ud.candidateMovePhase='target';ud.candidateRayEnd=null;
+  if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
+  ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
   p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
   turnSCPTowardMove(obj,dirX,dirZ,dt,ud);ud.navigationMode='direct-ground-map';return true;
  }
- const plan=scpBuildRayCandidates(obj,target,.58);
- updateSCPCandidateRayGizmos(obj,plan.records);
+ const now=performance.now();
+ let plan=ud.candidatePlan;
+ const targetShift=plan?Math.hypot(target.position.x-plan.targetX,target.position.z-plan.targetZ):Infinity;
+ const originShift=plan?Math.hypot(p.x-plan.originX,p.z-plan.originZ):Infinity;
+ if(!plan||now-plan.time>450||targetShift>1.8||originShift>2.4||plan.level!==scp3DLevel(p.y)){
+  plan=scpBuildRayCandidates(obj,target,.58);
+  ud.candidatePlan={...plan,time:now,targetX:target.position.x,targetZ:target.position.z,originX:p.x,originZ:p.z,level:scp3DLevel(p.y)};
+  ud.candidatePlanDirty=true;
+ }
+ if(scpRayGizmosVisible&&ud.candidatePlanDirty){updateSCPCandidateRayGizmos(obj,plan.records);ud.candidatePlanDirty=false}
  let endpoint=ud.candidateRayEnd;
  if(endpoint){
   const ex=endpoint.x-p.x,ez=endpoint.z-p.z,left=Math.hypot(ex,ez);
-  if(left<=.22){p.x=endpoint.x;p.z=endpoint.z;ud.candidateRayEnd=null;endpoint=null;ud.candidateMovePhase='candidate-reached'}
+  if(left<=.22){p.x=endpoint.x;p.z=endpoint.z;ud.candidateRayEnd=null;endpoint=null;ud.candidateMovePhase='candidate-reached';ud.candidatePlan=null}
   else{
    const dirX=ex/left,dirZ=ez/left,step=Math.min(speed*fd,left),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
    if(scpCandidateSegmentClear(p,next,obstacles,.58)){
     p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
     ud.navigationMode='walking-candidate-network';ud.candidateMovePhase='candidate';return true;
    }
-   ud.candidateRayEnd=null;endpoint=null;ud.candidateMovePhase='map-replan';
+   ud.candidateRayEnd=null;ud.candidatePlan=null;ud.candidateMovePhase='map-replan';
   }
  }
  const chosen=plan.best;
  if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='no-connected-candidate-route';return false}
  const vx=chosen.x-p.x,vz=chosen.z-p.z,len=Math.hypot(vx,vz);
- if(len<.04){v.multiplyScalar(Math.exp(-3*fd));return false}
+ if(len<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidatePlan=null;return false}
  const dirX=vx/len,dirZ=vz/len,step=Math.min(speed*fd,len),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
- if(!scpCandidateSegmentClear(p,next,obstacles,.58)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';return false}
+ if(!scpCandidateSegmentClear(p,next,obstacles,.58)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';ud.candidatePlan=null;return false}
  ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};ud.candidateMovePhase='candidate';
  p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
  ud.navigationMode='walking-candidate-network';return true;
