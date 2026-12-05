@@ -372,6 +372,7 @@ function scpPlan3DBeamRoute(start,goal,owner){
  const stairs=[];for(const stair of scp3DStairs)for(const p of stair.points)stairs.push(p);
  let beam=[{p:{...start},path:[],cost:0,heading:null,visited:new Set()}],best=null,bestScore=Infinity,partial=null,partialScore=Infinity;
  const wrapCandidates=scp3DObjectWrapCandidates(start,goal),exploredBranches=[],exploredKeys=new Set();
+ const key=p=>Math.round(p.x*2)+','+Math.round(p.y*2)+','+Math.round(p.z*2);
  const candidateMap=new Map();
  for(const q of wrapCandidates)candidateMap.set(key(q),{...q,wrap:true});
  for(const q of stairs)candidateMap.set(key(q),{...q,stair:true});
@@ -381,7 +382,6 @@ function scpPlan3DBeamRoute(start,goal,owner){
   const score=q=>{const ds=Math.hypot(q.x-start.x,q.y-start.y,q.z-start.z),dg=Math.hypot(q.x-goal.x,q.y-goal.y,q.z-goal.z);return Math.min(ds+dg*.18,dg+ds*.18)};
   return score(a)-score(b);
  }).slice(0,SCP_BEAM_CANDIDATE_LIMIT);
- const key=p=>Math.round(p.x*2)+','+Math.round(p.y*2)+','+Math.round(p.z*2);
  for(let depth=0;depth<SCP_BEAM_DEPTH&&beam.length;depth++){
   const next=[];
   for(const state of beam){
