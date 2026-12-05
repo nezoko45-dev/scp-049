@@ -495,6 +495,76 @@ function moveSCP3DBeamAI(obj,target,speed,dt){
  ud.navigationMode=stair?'visible-beam-stairs':'visible-multistep-beam';
  return step>.0001;
 }
+
+/* SCP-049 continuous 3D trail pursuit. A single greedy trail is regenerated
+   toward the live target; the boss follows its actual line points. */
+let scpFollowTrailVisible=false;
+const scpFollowTrailGeometry=new T.BufferGeometry();
+const scpFollowTrailMaterial=new T.LineBasicMaterial({color:0x35eaff,transparent:true,opacity:.92,depthTest:false});
+const scpFollowTrailLine=new T.Line(scpFollowTrailGeometry,scpFollowTrailMaterial);
+scpFollowTrailLine.visible=false;scene.add(scpFollowTrailLine);
+function scpTrailPointClear(x,y,z,radius=.58){
+ for(const o of scp3DNearbyObstacles(x,z,1.4)){
+  if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius&&y+1.25>o.y-o.h*.5&&y+.05<o.y+o.h*.5)return false;
+ }
+ return true;
+}
+function buildSCPContinuousTrail(start,goal){
+ const points=[{x:start.x,y:start.y,z:start.z}],p={...start};
+ let heading=null;
+ for(let i=0;i<150;i++){
+  const gx=goal.x-p.x,gy=goal.y-p.y,gz=goal.z-p.z;
+  if(Math.hypot(gx,gy,gz)<.85){points.push({...goal});break}
+  const desired=Math.atan2(gx,gz);let best=null,bestScore=-Infinity;
+  // Greedy steering: choose one clear direction at each short trail segment.
+  for(let n=0;n<25;n++){
+   const offset=n===0?0:(n%2?1:-1)*Math.ceil(n/2)*Math.PI/24;
+   const angle=desired+offset,step=.72,nx=p.x+Math.sin(angle)*step,nz=p.z+Math.cos(angle)*step;
+   const stair=scp3DStairHeightAt(nx,nz,p.y+(goal.y-p.y)*.18);
+   const ny=stair?stair.y:p.y;
+   if(!scpTrailPointClear(nx,ny,nz))continue;
+   const remaining=Math.hypot(goal.x-nx,goal.y-ny,goal.z-nz);
+   const turn=heading===null?0:Math.abs(Math.atan2(Math.sin(angle-heading),Math.cos(angle-heading)));
+   const score=(Math.hypot(gx,gy,gz)-remaining)*2.4-Math.abs(offset)*.035-turn*.12;
+   if(score>bestScore){bestScore=score;best={x:nx,y:ny,z:nz,angle}}
+  }
+  if(!best)break;
+  p.x=best.x;p.y=best.y;p.z=best.z;heading=best.angle;points.push({x:p.x,y:p.y,z:p.z});
+ }
+ return points;
+}
+function drawSCPContinuousTrail(points){
+ if(!scpFollowTrailVisible){scpFollowTrailLine.visible=false;return}
+ const vertices=points.map(q=>new T.Vector3(q.x,q.y+.32,q.z));
+ scpFollowTrailGeometry.setFromPoints(vertices);
+ scpFollowTrailGeometry.computeBoundingSphere();
+ scpFollowTrailLine.visible=vertices.length>1;
+}
+function moveSCPContinuousTrailAI(obj,target,speed,dt){
+ const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
+ if(!target||fd<=0||speed<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
+ const p=obj.position,ty=target===ctl.getObject()?target.position.y-1.7:target.position.y;
+ const goal={x:target.position.x,y:scp3DLevel(ty),z:target.position.z},now=performance.now();
+ if(!ud.followTrail||now-(ud.followTrailAt||0)>120||Math.hypot(goal.x-(ud.followTrailGoalX??Infinity),goal.y-(ud.followTrailGoalY??Infinity),goal.z-(ud.followTrailGoalZ??Infinity))>.45){
+  const start={x:p.x,y:scp3DLevel(ud.grounded&&Number.isFinite(ud.groundHeight)?ud.groundHeight:p.y),z:p.z};
+  ud.followTrail=buildSCPContinuousTrail(start,goal);ud.followTrailAt=now;
+  ud.followTrailGoalX=goal.x;ud.followTrailGoalY=goal.y;ud.followTrailGoalZ=goal.z;ud.followTrailIndex=1;
+ }
+ const trail=ud.followTrail||[];
+ if(trail.length<2){v.multiplyScalar(Math.exp(-4*fd));return false}
+ let index=ud.followTrailIndex||1;
+ while(index<trail.length-1&&Math.hypot(trail[index].x-p.x,trail[index].z-p.z)<.55&&Math.abs(trail[index].y-p.y)<1.0)index++;
+ ud.followTrailIndex=index;
+ const q=trail[index],dx=q.x-p.x,dz=q.z-p.z,horizontal=Math.hypot(dx,dz);
+ if(horizontal<.035){v.multiplyScalar(Math.exp(-4*fd));return false}
+ const step=Math.min(speed*fd,horizontal),nx=p.x+dx/horizontal*step,nz=p.z+dz/horizontal*step;
+ const stair=scp3DStairHeightAt(nx,nz,p.y+(q.y-p.y)*Math.min(1,step/horizontal));
+ const ny=stair?stair.y:p.y;
+ if(!scpTrailPointClear(nx,ny,nz)){ud.followTrailAt=0;v.multiplyScalar(Math.exp(-5*fd));return false}
+ p.set(nx,ny,nz);v.set(dx/horizontal*speed,(ny-p.y)/Math.max(fd,.001),dz/horizontal*speed);
+ turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='continuous-3d-trail-following';
+ drawSCPContinuousTrail(trail);return true;
+}
 function drawSCPBeamSearchGizmo(obj){
  const ud=obj.userData||{},debug=ud.jsonGroundBeamDebug;
  if(!scpRayGizmos||!debug){if(ud.beamGizmoGroup)ud.beamGizmoGroup.visible=false;return}
@@ -1445,7 +1515,7 @@ function bossDamage(amount){if(bossHP<=0)return;bossHP=Math.max(0,bossHP-amount)
  if(bossHP===0){clearSCPTrailLine(bad);dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>SCP-049 DEFEATED</h1><p>Bossfight restarting…</p><button onclick="location.reload()">RESTART BOSSFIGHT</button>';document.querySelector('#menu').style.display='grid';setTimeout(()=>location.reload(),2500)}}
 
 let mixer,acts={},idle,walk,loaded=false;new GLTFLoader().load('./enhanced_scp-049_v1.glb',g=>{let m=g.scene;m.scale.setScalar(3/Math.max(new T.Box3().setFromObject(m).getSize(new T.Vector3()).y,.01));m.updateMatrixWorld(true);let bb=new T.Box3().setFromObject(m);m.position.y-=bb.min.y;/* Preserve the model's original authored forward orientation. */m.rotation.y=0;bad.add(m);mixer=new T.AnimationMixer(m);g.animations.forEach(a=>acts[a.name.toLowerCase()]=mixer.clipAction(a));idle=acts[Object.keys(acts).find(n=>/idle|stand/i.test(n))||Object.keys(acts)[0]];walk=acts[Object.keys(acts).find(n=>/walk|run/i.test(n))||''];idle?.play();loaded=true});
-let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpRayGizmos=!scpRayGizmos;scpSteeringViz.visible=false;rayHUD.style.display=scpRayGizmos?'block':'none';rayHUD.textContent='BEAM SEARCH: BLUE = EXPLORED BRANCHES · CYAN = CANDIDATES · ORANGE = SELECTED ROUTE (G)';if(!scpRayGizmos){bad.userData.beamGizmoGroup&&(bad.userData.beamGizmoGroup.visible=false);zombies.forEach(z=>{if(z.userData.beamGizmoGroup)z.userData.beamGizmoGroup.visible=false});allies.forEach(a=>{if(a.userData.beamGizmoGroup)a.userData.beamGizmoGroup.visible=false})}}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Preparing facility…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
+let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performance.now(),fOn=true,heatNumbersVisible=false;onkeydown=e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){toggleSCPClippedNavGizmos();}if(e.code==='KeyG'&&!e.repeat){scpFollowTrailVisible=!scpFollowTrailVisible;scpRayGizmos=scpFollowTrailVisible;scpFollowTrailLine.visible=scpFollowTrailVisible;scpSteeringViz.visible=false;rayHUD.style.display=scpRayGizmos?'block':'none';rayHUD.textContent='BEAM SEARCH: BLUE = EXPLORED BRANCHES · CYAN = CANDIDATES · ORANGE = SELECTED ROUTE (G)';if(!scpRayGizmos){bad.userData.beamGizmoGroup&&(bad.userData.beamGizmoGroup.visible=false);zombies.forEach(z=>{if(z.userData.beamGizmoGroup)z.userData.beamGizmoGroup.visible=false});allies.forEach(a=>{if(a.userData.beamGizmoGroup)a.userData.beamGizmoGroup.visible=false})}}if(e.code==='KeyF'){fOn=!fOn;flash.intensity=fOn?90:0}};let lastPlayerAttack=0;onmousedown=e=>{if(!active||dead||e.button!==0||performance.now()-lastPlayerAttack<550)return;lastPlayerAttack=performance.now();let p=ctl.getObject().position;if(Math.hypot(p.x-bad.position.x,p.z-bad.position.z)<3.4)bossDamage(45);zombies.forEach(z=>{if(z.userData.hp>0&&Math.hypot(p.x-z.position.x,p.z-z.position.z)<3.2)z.userData.hp=Math.max(0,z.userData.hp-1)});noise=1.2;};onkeyup=e=>keys[e.code]=false;window.beginShift=()=>{if(!navReady){document.querySelector('#msg').textContent='Preparing facility…';return}active=true;document.querySelector('#menu').style.display='none';try{ctl.lock()}catch(e){console.warn('Pointer lock unavailable; game started anyway',e)}};document.querySelector('#start').addEventListener('click',()=>window.beginShift());ctl.addEventListener('unlock',()=>{if(active&&!dead)document.querySelector('#menu').style.display='grid'});
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
@@ -2733,13 +2803,13 @@ function frame(now){
   // Facility JSON occupancy-map routing owns all blocked-corridor navigation.
   scpParticleTrail.visible=false;scpParticleGeometry.setDrawRange(0,0);
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCP3DBeamAI(bad,targetObj,3.2,dt);
+  if(targetValid)scpMoved=moveSCPContinuousTrailAI(bad,targetObj,3.2,dt);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
    bad.userData.velocity.multiplyScalar(Math.exp(-2.8*dt));
   }
-  drawSCPBeamSearchGizmo(bad);
+  if(bad.userData.followTrail)drawSCPContinuousTrail(bad.userData.followTrail);else scpFollowTrailLine.visible=false;
   if(mixer){mixer.update(dt);let action=scpMoved&&walk?walk:idle;if(action&&action!==bad.userData.a){action.reset().fadeIn(.2).play();bad.userData.a?.fadeOut(.2);bad.userData.a=action}}
   if(dist<1.8&&now-(window.playerLastSCPHit||0)>=3000){window.playerLastSCPHit=now;playerHP=Math.max(0,playerHP-25);if(playerHP<=0)respawnPlayer(now);}allies.forEach(a=>{if(a.userData.hp>0&&Math.hypot(a.position.x-bad.position.x,a.position.z-bad.position.z)<1.8&&now-a.userData.lastSCPHit>=3000){a.userData.lastSCPHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;a.userData.respawnAt=now+6000;if(scpTarget?.kind==='survivor'&&scpTarget.index===allies.indexOf(a)){scpTarget=null;scpTargetUntil=0;navPath=[]}}}});
   // Shared gravity and collidable ground support for the player and all NPCs.
