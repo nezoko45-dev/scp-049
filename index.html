@@ -233,7 +233,7 @@ function scpClippedNavInside(x,z){
  return false;
 }
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
-const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
+const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
  const scp3DGroundSurfaces=[],scp3DGroundCells=new Map(),scp3DObstacleCells=new Map(),SCP_SPATIAL_CELL=40;
 function scp3DIndexBounds(map,item,minX,maxX,minZ,maxZ){const x0=Math.floor(minX/SCP_SPATIAL_CELL),x1=Math.floor(maxX/SCP_SPATIAL_CELL),z0=Math.floor(minZ/SCP_SPATIAL_CELL),z1=Math.floor(maxZ/SCP_SPATIAL_CELL);for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x+','+z;let bucket=map.get(k);if(!bucket)map.set(k,bucket=[]);bucket.push(item)}}
@@ -488,7 +488,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  }
  // Search paths with a real 3D exit test at the target's elevation.
  let bestPath=[],bestCost=Infinity,expanded=0;
- const maxDepth=32,maxExpanded=720;
+ const maxDepth=24,maxExpanded=360;
  const walk=(index,path,visited,length)=>{
   if(expanded++>=maxExpanded)return;
   const here=candidates[index],goal={x:tx,y:ty,z:tz};
@@ -525,42 +525,39 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  }
  return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
-// Lightweight forward FOV: a small fan of rays checks only the NPC's travel corridor.
-const SCP_FOV_RAYS=9,SCP_FOV_ANGLE=Math.PI*.72,SCP_FOV_RANGE=7;
+// One broad forward sector, represented by a single translucent blue mesh.
+const SCP_FOV_ANGLE=Math.PI*.72,SCP_FOV_RANGE=7,SCP_FOV_HALF=SCP_FOV_ANGLE*.5;
 const scpFOVObjects=new Set();
 function scpFOVDetect(obj,obstacles){
  const p=obj.position,ud=obj.userData,forward=ud.velocity&&ud.velocity.lengthSq()>.01?Math.atan2(ud.velocity.x,ud.velocity.z):(obj.rotation.y||0);
- const hits=[];let nearest=null,nearestDistance=SCP_FOV_RANGE;
- for(let i=0;i<SCP_FOV_RAYS;i++){
-  const angle=forward-SCP_FOV_ANGLE*.5+SCP_FOV_ANGLE*i/(SCP_FOV_RAYS-1),dx=Math.sin(angle),dz=Math.cos(angle);let distance=SCP_FOV_RANGE,hit=null;
-  for(const o of obstacles){
-   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-   const t= Math.max(0,(o.x-p.x)*dx+(o.z-p.z)*dz);
-   if(t>SCP_FOV_RANGE)continue;
-   const cx=p.x+dx*t,cz=p.z+dz*t;
-   const side=Math.abs((o.x-cx)*(-dz)+(o.z-cz)*dx);
-   const along=Math.abs((o.x-p.x)*dx+(o.z-p.z)*dz);
-   const halfAlong=Math.abs(dx)*o.w*.5+Math.abs(dz)*o.d*.5;
-   const halfSide=Math.abs(dz)*o.w*.5+Math.abs(dx)*o.d*.5;
-   if(along<=halfAlong+.35&&side<=halfSide+.58&&along<distance){distance=Math.max(.05,along-halfAlong);hit=o}
-  }
-  hits.push({angle,distance,hit:!!hit});
-  if(hit&&distance<nearestDistance){nearest=hit;nearestDistance=distance}
+ const fx=Math.sin(forward),fz=Math.cos(forward),tanHalf=Math.tan(SCP_FOV_HALF);
+ let nearest=null,nearestDistance=SCP_FOV_RANGE;
+ for(const o of obstacles){
+  if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
+  const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz;
+  if(along<-.2||along>SCP_FOV_RANGE)continue;
+  const side=Math.abs(ox*fz-oz*fx);
+  const projectedRadius=Math.abs(fz)*o.w*.5+Math.abs(fx)*o.d*.5;
+  if(side>Math.max(0,along)*tanHalf+projectedRadius+.35)continue;
+  const extent=Math.abs(fx)*o.w*.5+Math.abs(fz)*o.d*.5;
+  const distance=Math.max(.05,along-extent);
+  if(distance<nearestDistance){nearest=o;nearestDistance=distance}
  }
- return {forward,hits,obstacle:nearest,distance:nearestDistance};
+ return {forward,obstacle:nearest,distance:nearestDistance};
 }
 function updateSCPFOVGizmo(obj,fov){
  if(!scpRayGizmosVisible||!fov)return;
- const ud=obj.userData;let line=ud.fovLine;
- if(!line){line=new T.LineSegments(new T.BufferGeometry(),scpCandidateRayMaterial);line.frustumCulled=false;ud.fovLine=line;scpFOVObjects.add(line);scene.add(line)}
- const p=obj.position,positions=[],colors=[];
- for(const ray of fov.hits){
-  const end=ray.hit?ray.distance:SCP_FOV_RANGE;
-  positions.push(p.x,p.y+.85,p.z,p.x+Math.sin(ray.angle)*end,p.y+.85,p.z+Math.cos(ray.angle)*end);
-  const c=ray.hit?0xff765c:0x38cfff;
-  for(let k=0;k<2;k++)colors.push(((c>>16)&255)/255,((c>>8)&255)/255,(c&255)/255);
+ const ud=obj.userData,p=obj.position;
+ let mesh=ud.fovMesh;
+ if(!mesh){
+  const segments=32,positions=[0,0,0],indices=[];
+  for(let i=0;i<=segments;i++){const a=-SCP_FOV_HALF+SCP_FOV_ANGLE*i/segments;positions.push(Math.sin(a)*SCP_FOV_RANGE,0,Math.cos(a)*SCP_FOV_RANGE)}
+  for(let i=1;i<=segments;i++)indices.push(0,i,i+1);
+  const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();
+  mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({color:0x168cff,transparent:true,opacity:.24,side:T.DoubleSide,depthWrite:false}));
+  mesh.name='Blue forward FOV sector';mesh.frustumCulled=false;mesh.renderOrder=12;ud.fovMesh=mesh;scpFOVObjects.add(mesh);scene.add(mesh);
  }
- const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));line.geometry.dispose();line.geometry=g;
+ mesh.position.set(p.x,p.y+.12,p.z);mesh.rotation.y=fov.forward;mesh.visible=true;
 }
 function scpChooseFOVEdgePoint(obj,target,obstacle,obstacles,radius=.58){
  const p=obj.position,pad=radius+.5,x0=obstacle.x-obstacle.w*.5-pad,x1=obstacle.x+obstacle.w*.5+pad,z0=obstacle.z-obstacle.d*.5-pad,z1=obstacle.z+obstacle.d*.5+pad;
@@ -580,8 +577,16 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='endpoint';ud.candidateRayEnd=null;ud.candidatePlan=null;return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.navigationMode='target-reached';return false}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4))),goal={x:target.position.x,y:p.y,z:target.position.z};
- const fov=scpFOVDetect(obj,obstacles);if(scpRayGizmosVisible)updateSCPFOVGizmo(obj,fov);
+ const now=performance.now();
+ let obstacles=ud.navObstacleCache;
+ if(!obstacles||now-(ud.navObstacleCacheAt||0)>180||Math.hypot(p.x-(ud.navObstacleCacheX??Infinity),p.z-(ud.navObstacleCacheZ??Infinity))>1.6){
+  obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4)));
+  ud.navObstacleCache=obstacles;ud.navObstacleCacheAt=now;ud.navObstacleCacheX=p.x;ud.navObstacleCacheZ=p.z;
+ }
+ const goal={x:target.position.x,y:p.y,z:target.position.z};
+ let fov=ud.navFOVCache;
+ if(!fov||now-(ud.navFOVCacheAt||0)>120){fov=scpFOVDetect(obj,obstacles);ud.navFOVCache=fov;ud.navFOVCacheAt=now;}
+ if(scpRayGizmosVisible)updateSCPFOVGizmo(obj,fov);
  if(Math.abs(target.position.y-p.y)<=1.1&&!fov.obstacle&&scpCandidateSegmentClear(p,goal,obstacles,.58)){
   if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
   ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;
@@ -602,11 +607,10 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
    }
   }
  }else if(!fov.obstacle){ud.fovDetour=null;}
- const now=performance.now();
  let plan=ud.candidatePlan;
  const targetShift=plan?Math.hypot(target.position.x-plan.targetX,target.position.z-plan.targetZ):Infinity;
  const originShift=plan?Math.hypot(p.x-plan.originX,p.z-plan.originZ):Infinity;
- if(!plan||now-plan.time>850||targetShift>2.4||originShift>3.2||plan.level!==scp3DLevel(p.y)){
+ if(!plan||now-plan.time>1600||targetShift>3.5||originShift>4.5||plan.level!==scp3DLevel(p.y)){
   plan=scpBuildRayCandidates(obj,target,.58);
   ud.candidatePlan={...plan,time:now,targetX:target.position.x,targetZ:target.position.z,originX:p.x,originZ:p.z,level:scp3DLevel(p.y)};
   ud.candidatePlanDirty=true;
