@@ -316,28 +316,8 @@ function setSCPCandidateRayGizmosVisible(visible){
  for(const line of scpCandidateRayObjects)line.visible=scpRayGizmosVisible;
 }
 function scpCandidateRayClear(a,b,obstacles,radius=.58){
- const dx=b.x-a.x,dz=b.z-a.z,distance=Math.hypot(dx,dz);
- if(distance<.04)return true;
- const origin=new T.Vector3(a.x,a.y+.68,a.z),direction=new T.Vector3(dx/distance,0,dz/distance);
- const ray=new T.Ray(origin,direction),hitPoint=new T.Vector3();
- for(const o of obstacles){
-  if(a.y+1.25<=o.y-o.h*.5||a.y+.05>=o.y+o.h*.5)continue;
-  const minX=o.x-o.w*.5-radius,maxX=o.x+o.w*.5+radius;
-  const minZ=o.z-o.d*.5-radius,maxZ=o.z+o.d*.5+radius;
-  if(origin.x<minX||origin.x>maxX||origin.z<minZ||origin.z>maxZ){
-   const box=new T.Box3(
-    new T.Vector3(minX,origin.y-.02,minZ),
-    new T.Vector3(maxX,origin.y+.02,maxZ)
-   );
-   const hit=ray.intersectBox(box,hitPoint);
-   if(hit&&origin.distanceTo(hitPoint)<distance-.12)return false;
-  }else{
-   /* If an NPC has already clipped into a wall, allow only a ray that exits
-      that wall; the endpoint itself must be outside its expanded bounds. */
-   if(b.x>minX&&b.x<maxX&&b.z>minZ&&b.z<maxZ)return false;
-  }
- }
- return true;
+ // Compatibility name; this is now a sampled obstacle-map test, not a raycast.
+ return scpCandidateSegmentClear(a,b,obstacles,radius);
 }
 function scpCandidatePointClear(x,z,y,obstacles,radius=.58){
  for(const o of obstacles){
@@ -384,52 +364,59 @@ function scpCandidateRayTargets(obj,fallback){
 function scpBuildRayCandidates(obj,target,radius=.58){
  const p=obj.position,tx=target.position.x,tz=target.position.z;
  const targetDistance=Math.hypot(tx-p.x,tz-p.z);
- const nearbyObstacles=scp3DNearbyObstacles(p.x,p.z,18);
- const corridorRadius=Math.min(96,Math.max(18,targetDistance+3));
- const corridorObstacles=scp3DNearbyObstacles(p.x,p.z,corridorRadius);
- const candidates=[];
- // Create candidate endpoints around nearby obstacle bounds. These are graph
- // nodes, not independent rays from the NPC.
- for(const o of nearbyObstacles){
+ const nearbyObstacles=scp3DNearbyObstacles(p.x,p.z,24);
+ const corridorObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,targetDistance+4)));
+ const candidates=[],records=[],rings=[];
+ // Each obstacle contributes an ordered perimeter ring. The ring itself is
+ // the navigation surface: adjacent candidates are connected by index, not
+ // by raycasts or visibility scans.
+ for(let oi=0;oi<nearbyObstacles.length;oi++){
+  const o=nearbyObstacles[oi];
   if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-  const pad=radius+.42,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad;
-  const around=[[x0,z0],[x0,(z0+z1)*.5],[x0,z1],[(x0+x1)*.5,z0],[(x0+x1)*.5,z1],[x1,z0],[x1,(z0+z1)*.5],[x1,z1]];
-  for(const [x,z] of around){
-   if(Math.hypot(x-p.x,z-p.z)>18||!scpCandidatePointClear(x,z,p.y,nearbyObstacles,radius))continue;
-   if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.16))continue;
-   candidates.push({x,y:p.y,z,kind:'object-candidate',links:[]});
+  const pad=radius+.48,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad,mx=(x0+x1)*.5,mz=(z0+z1)*.5;
+  const points=[[x0,z0],[mx,z0],[x1,z0],[x1,mz],[x1,z1],[mx,z1],[x0,z1],[x0,mz]];
+  const ring=[];
+  for(let ri=0;ri<points.length;ri++){
+   const [x,z]=points[ri];
+   if(!scpCandidatePointClear(x,z,p.y,nearbyObstacles,radius))continue;
+   if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.12))continue;
+   const node={x,y:p.y,z,kind:'object-candidate',obstacleIndex:oi,ringIndex:ri,links:[]};
+   ring.push(candidates.length);candidates.push(node);
   }
+  if(ring.length>1)rings.push(ring);
  }
- // The first link must be visible from the NPC. Later links connect candidate
- // endpoints to one another, forming a continuous chain around obstacles.
+ const connect=(a,b,kind)=>{
+  if(a===b||a.links.some(i=>i===b))return;
+  a.links.push(b);b.links.push(a);
+  records.push({x:b.x,y:b.y,z:b.z,from:{x:a.x,y:a.y,z:a.z},clear:true,kind});
+ };
+ // Walk around each object's perimeter in order. This is the core map topology.
+ for(const ring of rings)for(let i=0;i<ring.length;i++){
+  const a=candidates[ring[i]],b=candidates[ring[(i+1)%ring.length]];
+  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(a,b,'perimeter-link');
+ }
+ // Bridge nearby object rings where the open ground corridor is walkable.
+ // Segment checks sample the obstacle map; no Three.js raycaster is used.
+ for(let i=0;i<candidates.length;i++)for(let j=i+1;j<candidates.length;j++){
+  const a=candidates[i],b=candidates[j],d=Math.hypot(a.x-b.x,a.z-b.z);
+  if(a.obstacleIndex===b.obstacleIndex||d>10||d<.12)continue;
+  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(a,b,'map-bridge');
+ }
  const starts=[];
  for(let i=0;i<candidates.length;i++){
-  const q=candidates[i];
-  if(scpCandidateRayClear(p,q,corridorObstacles,radius))starts.push(i);
-  for(let j=i+1;j<candidates.length;j++){
-   const n=candidates[j],d=Math.hypot(n.x-q.x,n.z-q.z);
-   if(d<.16||d>18)continue;
-   if(scpCandidateRayClear(q,n,corridorObstacles,radius)){
-    q.links.push(j);n.links.push(i);
-   }
-  }
+  if(scpCandidateSegmentClear(p,candidates[i],corridorObstacles,radius))starts.push(i);
  }
- let bestPath=[],bestScore=-Infinity,bestCanSeeTarget=false,expanded=0;
- const maxDepth=7,maxExpanded=700;
- const evaluate=(path,length)=>{
-  const last=candidates[path[path.length-1]],toTarget=Math.hypot(tx-last.x,tz-last.z);
-  const visible=scpCandidateRayClear(last,{x:tx,y:p.y,z:tz},corridorObstacles,radius);
-  const progress=targetDistance-toTarget;
-  const score=progress*5-path.length*.35-length*.08+(visible?500:0);
-  if(score>bestScore){bestScore=score;bestPath=path.slice();bestCanSeeTarget=visible}
- };
+ let bestPath=[],bestCost=Infinity,expanded=0;
+ const maxDepth=20,maxExpanded=1400;
  const walk=(index,path,visited,length)=>{
   if(expanded++>=maxExpanded)return;
-  evaluate(path,length);
+  const here=candidates[index],toTarget=Math.hypot(tx-here.x,tz-here.z);
+  if(scpCandidateSegmentClear(here,{x:tx,y:p.y,z:tz},corridorObstacles,radius)){
+   const cost=length+toTarget;
+   if(cost<bestCost){bestCost=cost;bestPath=path.slice()}
+   return;
+  }
   if(path.length>=maxDepth)return;
-  const here=candidates[index];
-  // Visit the most target-progressing connected endpoints first, but retain
-  // alternatives so a chain can wrap around either side of an object.
   const next=here.links.filter(i=>!visited.has(i)).sort((a,b)=>{
    const da=Math.hypot(tx-candidates[a].x,tz-candidates[a].z);
    const db=Math.hypot(tx-candidates[b].x,tz-candidates[b].z);
@@ -441,88 +428,61 @@ function scpBuildRayCandidates(obj,target,radius=.58){
    visited.add(ni);path.push(ni);walk(ni,path,visited,length+d);path.pop();visited.delete(ni);
   }
  };
- for(const i of starts){
-  if(expanded>=maxExpanded)break;
-  walk(i,[i],new Set([i]),Math.hypot(candidates[i].x-p.x,candidates[i].z-p.z));
- }
+ starts.sort((a,b)=>Math.hypot(tx-candidates[a].x,tz-candidates[a].z)-Math.hypot(tx-candidates[b].x,tz-candidates[b].z));
+ for(const i of starts){if(expanded>=maxExpanded)break;walk(i,[i],new Set([i]),Math.hypot(candidates[i].x-p.x,candidates[i].z-p.z))}
  const chain=bestPath.map(i=>candidates[i]);
- const records=[];
+ // Draw the complete candidate navigation map, with the selected route brighter.
+ const selected=new Set(bestPath);
+ for(let i=0;i<candidates.length;i++)for(const j of candidates[i].links)if(j>i){
+  const a=candidates[i],b=candidates[j];
+  records.push({x:b.x,y:b.y,z:b.z,from:{x:a.x,y:a.y,z:a.z},clear:true,kind:selected.has(i)&&selected.has(j)?'active-route':'map-link'});
+ }
  let from={x:p.x,y:p.y,z:p.z};
- for(const q of chain){
-  records.push({...q,from:{...from},clear:true,kind:'chain-link'});
-  from={x:q.x,y:q.y,z:q.z};
- }
- // Once the final candidate can see the target, connect the last chain link
- // to the target. Otherwise the NPC continues from this endpoint next frame.
- if(chain.length&&bestCanSeeTarget){
-  records.push({x:tx,y:p.y,z:tz,from:{...from},clear:true,kind:'chain-target'});
- }
+ if(chain.length){records.push({...chain[0],from:{...from},clear:true,kind:'map-entry'});from={x:chain[chain.length-1].x,y:p.y,z:chain[chain.length-1].z};}
+ if(chain.length&&scpCandidateSegmentClear(from,{x:tx,y:p.y,z:tz},corridorObstacles,radius))
+  records.push({x:tx,y:p.y,z:tz,from:{...from},clear:true,kind:'map-exit'});
  return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='endpoint';ud.candidateRayEnd=null;return false}
- const p=obj.position;
- const dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.navigationMode='target-reached';return false}
- // The direct target ray always wins. A clear line cancels the current
- // waypoint immediately and returns the NPC to direct target pursuit.
- const targetObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(18,distance+3)));
- const targetRay={x:target.position.x,y:p.y,z:target.position.z,kind:'target-los'};
- if(scpCandidateRayClear(p,targetRay,targetObstacles,.58)){
-  updateSCPCandidateRayGizmos(obj,[{...targetRay,clear:true}]);
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4)));
+ const goal={x:target.position.x,y:p.y,z:target.position.z};
+ // Clear ground is traversed directly. The map is only needed around cutouts.
+ if(scpCandidateSegmentClear(p,goal,obstacles,.58)){
+  updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
   ud.candidateMovePhase='target';ud.candidateRayEnd=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
   p.x+=dirX*step;p.z+=dirZ*step;v.set(dirX*speed,0,dirZ*speed);
-  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);ud.navigationMode='following-clear-target-ray';return true;
+  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);ud.navigationMode='direct-ground-map';return true;
  }
- // With target LOS blocked, display the freshly checked object candidates.
  const plan=scpBuildRayCandidates(obj,target,.58);
  updateSCPCandidateRayGizmos(obj,plan.records);
- // A candidate ray is now used only to choose a destination. Movement is
- // point-to-point toward its endpoint; the NPC does not trace or steer along
- // the ray itself. Keep the chosen endpoint locked until reached.
  let endpoint=ud.candidateRayEnd;
  if(endpoint){
   const ex=endpoint.x-p.x,ez=endpoint.z-p.z,left=Math.hypot(ex,ez);
-  if(left<=.22){
-   p.x=endpoint.x;p.z=endpoint.z;
-   ud.candidateRayEnd=null;ud.candidateMovePhase='endpoint-reached';
-   endpoint=null;
-  }else{
-   const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(18,left+2)));
+  if(left<=.22){p.x=endpoint.x;p.z=endpoint.z;ud.candidateRayEnd=null;ud.candidateMovePhase='candidate-reached';endpoint=null}
+  else{
    const dirX=ex/left,dirZ=ez/left,step=Math.min(speed*fd,left);
    const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
-   // Validate the direct segment to the endpoint before advancing. If it
-   // becomes obstructed, discard that destination and choose a fresh one.
-   if(scpCandidateRayClear(p,endpoint,obstacles,.58)&&scpCandidateRayClear(p,next,obstacles,.58)){
-    p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);
-    turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
-    ud.navigationMode='moving-to-candidate-endpoint';ud.candidateMovePhase='endpoint';
-    return true;
+   if(scpCandidateSegmentClear(p,next,obstacles,.58)){
+    p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+    ud.navigationMode='walking-candidate-network';ud.candidateMovePhase='candidate';return true;
    }
-   ud.candidateRayEnd=null;ud.candidateMovePhase='endpoint-replan';
-   endpoint=null;
+   ud.candidateRayEnd=null;ud.candidateMovePhase='map-replan';endpoint=null;
   }
  }
- // Pick the next visible endpoint only after the previous endpoint has been
- // reached (or invalidated). Then move directly toward that point.
  const chosen=plan.best;
- if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='waiting-for-clear-candidate-endpoint';return false}
- const rayX=chosen.x-p.x,rayZ=chosen.z-p.z,rayLength=Math.hypot(rayX,rayZ);
- if(rayLength<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidateMovePhase='endpoint-replan';return false}
- ud.candidateRayHeading=Math.atan2(rayX,rayZ);
- ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};
- ud.candidateMovePhase='endpoint';
- const dirX=rayX/rayLength,dirZ=rayZ/rayLength,step=Math.min(speed*fd,rayLength);
- const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
- if(!scpCandidateRayClear(p,ud.candidateRayEnd,plan.obstacles,.58)||!scpCandidateRayClear(p,next,plan.obstacles,.58)){
-  ud.candidateRayEnd=null;ud.candidateMovePhase='endpoint-replan';
-  v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='rechecking-candidate-endpoint';return false;
- }
- p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);
- turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
- ud.navigationMode='moving-to-candidate-endpoint';return true;
+ if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='no-connected-candidate-route';return false}
+ const rayX=chosen.x-p.x,rayZ=chosen.z-p.z,len=Math.hypot(rayX,rayZ);
+ if(len<.04){v.multiplyScalar(Math.exp(-3*fd));return false}
+ const dirX=rayX/len,dirZ=rayZ/len,step=Math.min(speed*fd,len),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
+ if(!scpCandidateSegmentClear(p,next,obstacles,.58)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';return false}
+ ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};ud.candidateMovePhase='candidate';
+ p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+ ud.navigationMode='walking-candidate-network';return true;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
