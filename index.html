@@ -386,23 +386,28 @@ function scpCandidateRayTargets(obj,fallback){
  return pool.filter(t=>t===fallback||t===bad||t===ctl?.getObject()||(t.userData?.hp>0&&!t.userData.dead));
 }
 function scpBuildRayCandidates(obj,target,radius=.58){
- const p=obj.position,tx=target.position.x,tz=target.position.z;
+ const p=obj.position,tx=target.position.x,tz=target.position.z,ty=target.position.y;
  const targetDistance=Math.hypot(tx-p.x,tz-p.z);
- const nearbyObstacles=scp3DNearbyObstacles(p.x,p.z,24);
- const corridorObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,targetDistance+4)));
+ const corridorObstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,targetDistance+18)));
  const candidates=[],records=[],rings=[];
- for(let oi=0;oi<nearbyObstacles.length;oi++){
-  const o=nearbyObstacles[oi];
-  if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-  const pad=radius+.48,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad,mx=(x0+x1)*.5,mz=(z0+z1)*.5;
-  const points=[[x0,z0],[mx,z0],[x1,z0],[x1,mz],[x1,z1],[mx,z1],[x0,z1],[x0,mz]],ring=[];
-  for(let ri=0;ri<points.length;ri++){
-   const [x,z]=points[ri];
-   if(!scpCandidatePointClear(x,z,p.y,nearbyObstacles,radius))continue;
-   if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.12))continue;
-   ring.push(candidates.length);candidates.push({x,y:p.y,z,kind:'object-candidate',obstacleIndex:oi,ringIndex:ri,links:[]});
+ const floorYs=[p.y];
+ if(Math.abs(ty-p.y)>1.1)floorYs.push(ty);
+ const addCandidate=(q)=>{const i=candidates.length;candidates.push({...q,links:[]});return i};
+ // Ordinary obstacle-edge candidates are generated on both the actor's and
+ // target's floors, so the graph can join the correct stair landing.
+ for(const floorY of floorYs){
+  for(let oi=0;oi<corridorObstacles.length;oi++){
+   const o=corridorObstacles[oi];
+   if(floorY+1.25<=o.y-o.h*.5||floorY+.05>=o.y+o.h*.5)continue;
+   const pad=radius+.48,x0=o.x-o.w*.5-pad,x1=o.x+o.w*.5+pad,z0=o.z-o.d*.5-pad,z1=o.z+o.d*.5+pad,mx=(x0+x1)*.5,mz=(z0+z1)*.5,points=[[x0,z0],[mx,z0],[x1,z0],[x1,mz],[x1,z1],[mx,z1],[x0,z1],[x0,mz]],ring=[];
+   for(let ri=0;ri<points.length;ri++){
+    const [x,z]=points[ri];
+    if(!scpCandidatePointClear(x,z,floorY,corridorObstacles,radius))continue;
+    if(candidates.some(q=>Math.abs(q.y-floorY)<.1&&Math.hypot(q.x-x,q.z-z)<.12))continue;
+    ring.push(addCandidate({x,y:floorY,z,kind:'object-candidate',obstacleIndex:oi,ringIndex:ri}));
+   }
+   if(ring.length>1)rings.push(ring);
   }
-  if(ring.length>1)rings.push(ring);
  }
  const connect=(ai,bi,kind)=>{
   if(ai===bi)return;
@@ -415,33 +420,99 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   const ai=ring[i],bi=ring[(i+1)%ring.length];
   if(scpCandidateSegmentClear(candidates[ai],candidates[bi],corridorObstacles,radius))connect(ai,bi,'perimeter-link');
  }
+ // Stair flights are explicit 3D candidate chains. Their y coordinate follows
+ // the authored ramp, while the gravity/support system keeps NPC feet on treads.
+ const stairNodeIndices=[];
+ for(let si=0;si<scp3DStairs.length;si++){
+  const stair=scp3DStairs[si];
+  if(stair.maxX<p.x-30||stair.minX>p.x+targetDistance+30||stair.maxZ<p.z-30||stair.minZ>p.z+targetDistance+30)continue;
+  const flight=[];
+  for(let step=0;step<=12;step++){
+   const t=step/12;
+   const x=stair.points?.[step]?.x??(stair.minX+stair.maxX)*.5;
+   const z=stair.points?.[step]?.z??(stair.minZ+.6+12*t);
+   const y=T.MathUtils.lerp(stair.fromY,stair.toY,t);
+   flight.push(addCandidate({x,y,z,kind:'stair-candidate',stairIndex:si,stairStep:step,stairT:t}));
+  }
+  for(let i=0;i<flight.length-1;i++){
+   const ai=flight[i],bi=flight[i+1],a=candidates[ai],b=candidates[bi];
+   const midY=(a.y+b.y)*.5;
+   const clear=corridorObstacles.every(o=>{
+    // Ignore the authored stair treads themselves, but still reject unrelated
+    // walls/props intersecting the climbing corridor.
+    const onThisFlight=o.z>=stair.minZ-.8&&o.z<=stair.maxZ+.8&&o.x>=stair.minX-.8&&o.x<=stair.maxX+.8&&o.y>=stair.fromY-.8&&o.y<=stair.toY+.8;
+    if(onThisFlight)return true;
+    if(midY+1.25<=o.y-o.h*.5||midY+.05>=o.y+o.h*.5)return true;
+    const hx=o.w*.5+radius-.025,hz=o.d*.5+radius-.025;
+    return !(Math.max(a.x,b.x)>=o.x-hx&&Math.min(a.x,b.x)<=o.x+hx&&Math.max(a.z,b.z)>=o.z-hz&&Math.min(a.z,b.z)<=o.z+hz);
+   });
+   if(clear)connect(ai,bi,'stair-step');
+  }
+  stairNodeIndices.push(...flight);
+  // Join the lower and upper landings to ordinary floor candidates.
+  for(const endpointIndex of [flight[0],flight[flight.length-1]]){
+   const e=candidates[endpointIndex];
+   for(let i=0;i<candidates.length;i++){
+    const q=candidates[i];
+    if(q.kind==='stair-candidate'||Math.abs(q.y-e.y)>.85)continue;
+    if(Math.hypot(q.x-e.x,q.z-e.z)>3.4)continue;
+    if(scpCandidateSegmentClear(e,q,corridorObstacles,radius))connect(endpointIndex,i,'stair-landing-link');
+   }
+  }
+ }
+ // Connect nearby candidates on the same floor, including floor-to-landing links.
  for(let i=0;i<candidates.length;i++)for(let j=i+1;j<candidates.length;j++){
   const a=candidates[i],b=candidates[j],d=Math.hypot(a.x-b.x,a.z-b.z);
-  if(a.obstacleIndex===b.obstacleIndex||d>10||d<.12)continue;
+  if(d>10||d<.12||Math.abs(a.y-b.y)>.85)continue;
+  if(a.kind==='stair-candidate'&&b.kind==='stair-candidate'&&a.stairIndex===b.stairIndex)continue;
+  if(a.links.includes(j))continue;
   if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(i,j,'map-bridge');
  }
+ // Actor entry can attach to a nearby point on its current floor. For a stair
+ // flight, only the matching end/height is eligible.
  const starts=[];
- for(let i=0;i<candidates.length;i++)if(scpCandidateSegmentClear(p,candidates[i],corridorObstacles,radius))starts.push(i);
+ for(let i=0;i<candidates.length;i++){
+  const q=candidates[i];
+  if(Math.abs(q.y-p.y)>.9)continue;
+  const d=Math.hypot(q.x-p.x,q.z-p.z);
+  if(d> (q.kind==='stair-candidate'?2.2:Infinity))continue;
+  if(q.kind==='stair-candidate'){
+   const stair=scp3DStairs[q.stairIndex];
+   const t=T.MathUtils.clamp((p.z-(stair.minZ+.6))/12,0,1);
+   if(Math.abs(T.MathUtils.lerp(stair.fromY,stair.toY,t)-p.y)>1.15)continue;
+   const inFootprint=p.x>=stair.minX-.7&&p.x<=stair.maxX+.7&&p.z>=stair.minZ-.8&&p.z<=stair.maxZ+.8;
+   if(!inFootprint&&d>1.25)continue;
+   starts.push(i);continue;
+  }
+  if(scpCandidateSegmentClear(p,q,corridorObstacles,radius))starts.push(i);
+ }
+ // Search paths with a real 3D exit test at the target's elevation.
  let bestPath=[],bestCost=Infinity,expanded=0;
- const maxDepth=16,maxExpanded=420;
+ const maxDepth=22,maxExpanded=560;
  const walk=(index,path,visited,length)=>{
   if(expanded++>=maxExpanded)return;
-  const here=candidates[index],goal={x:tx,y:p.y,z:tz};
-  if(scpCandidateSegmentClear(here,goal,corridorObstacles,radius)){
+  const here=candidates[index],goal={x:tx,y:ty,z:tz};
+  if(Math.abs(here.y-ty)<=.9&&scpCandidateSegmentClear(here,goal,corridorObstacles,radius)){
    const cost=length+Math.hypot(tx-here.x,tz-here.z);
    if(cost<bestCost){bestCost=cost;bestPath=path.slice()}
    return;
   }
   if(path.length>=maxDepth)return;
-  const next=here.links.filter(i=>!visited.has(i)).sort((a,b)=>Math.hypot(tx-candidates[a].x,tz-candidates[a].z)-Math.hypot(tx-candidates[b].x,tz-candidates[b].z));
+  const next=here.links.filter(i=>!visited.has(i)).sort((a,b)=>{
+   const qa=candidates[a],qb=candidates[b];
+   return (Math.hypot(tx-qa.x,tz-qa.z)+Math.abs(ty-qa.y)*1.4)-(Math.hypot(tx-qb.x,tz-qb.z)+Math.abs(ty-qb.y)*1.4);
+  });
   for(const ni of next){
    if(expanded>=maxExpanded)break;
-   const n=candidates[ni],d=Math.hypot(n.x-here.x,n.z-here.z);
+   const n=candidates[ni],d=Math.hypot(n.x-here.x,n.z-here.z)+Math.abs(n.y-here.y);
    visited.add(ni);path.push(ni);walk(ni,path,visited,length+d);path.pop();visited.delete(ni);
   }
  };
- starts.sort((a,b)=>Math.hypot(tx-candidates[a].x,tz-candidates[a].z)-Math.hypot(tx-candidates[b].x,tz-candidates[b].z));
- for(const i of starts){if(expanded>=maxExpanded)break;walk(i,[i],new Set([i]),Math.hypot(candidates[i].x-p.x,candidates[i].z-p.z))}
+ starts.sort((a,b)=>{
+  const qa=candidates[a],qb=candidates[b];
+  return (Math.hypot(tx-qa.x,tz-qa.z)+Math.abs(ty-qa.y)*1.4)-(Math.hypot(tx-qb.x,tz-qb.z)+Math.abs(ty-qb.y)*1.4);
+ });
+ for(const i of starts){if(expanded>=maxExpanded)break;const q=candidates[i];walk(i,[i],new Set([i]),Math.hypot(q.x-p.x,q.z-p.z)+Math.abs(q.y-p.y))}
  const chain=bestPath.map(i=>candidates[i]),selected=new Set(bestPath);
  for(let i=0;i<candidates.length;i++)for(const j of candidates[i].links)if(j>i){
   const a=candidates[i],b=candidates[j];
@@ -449,8 +520,8 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  }
  if(chain.length){
   records.push({...chain[0],from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'map-entry'});
-  const last=chain[chain.length-1],goal={x:tx,y:p.y,z:tz};
-  if(scpCandidateSegmentClear(last,goal,corridorObstacles,radius))records.push({...goal,from:{x:last.x,y:last.y,z:last.z},clear:true,kind:'map-exit'});
+  const last=chain[chain.length-1],goal={x:tx,y:ty,z:tz};
+  if(Math.abs(last.y-ty)<=.9&&scpCandidateSegmentClear(last,goal,corridorObstacles,radius))records.push({...goal,from:{x:last.x,y:last.y,z:last.z},clear:true,kind:'map-exit'});
  }
  return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
@@ -460,7 +531,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance){v.multiplyScalar(Math.exp(-6*fd));ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;ud.navigationMode='target-reached';return false}
  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4))),goal={x:target.position.x,y:p.y,z:target.position.z};
- if(scpCandidateSegmentClear(p,goal,obstacles,.58)){
+ if(Math.abs(target.position.y-p.y)<=1.1&&scpCandidateSegmentClear(p,goal,obstacles,.58)){
   if(scpRayGizmosVisible)updateSCPCandidateRayGizmos(obj,[{...goal,from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'direct-ground'}]);
   ud.candidateMovePhase='target';ud.candidateRayEnd=null;ud.candidatePlan=null;
   const dirX=dx/distance,dirZ=dz/distance,step=Math.min(speed*fd,distance);
