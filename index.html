@@ -423,6 +423,50 @@ function scpQueueBeamPlan(obj,goal,now){
  const route=scpPlan3DBeamRoute(start,request.goal,owner);
  ownerData.scp3DRoute=route;ownerData.scp3DRouteAt=now;ownerData.scp3DGoalX=request.goal.x;ownerData.scp3DGoalY=request.goal.y;ownerData.scp3DGoalZ=request.goal.z;ownerData.scp3DRouteIndex=1;
 }
+/* Independent target ray + tangent wall rays. The target ray finds the first
+   expanded obstacle bound; two rays then skim its tangent in opposite directions.
+   The target remains the steering goal while the tangent rays choose a safe bypass. */
+function scpTangentWallRay(obj,target,radius=.58){
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.05)return null;
+ const tx=dx/dist,tz=dz/dist,rayLength=Math.min(dist,7.5);
+ let first=null,firstT=Infinity,firstNX=0,firstNZ=0;
+ for(const o of scp3DNearbyObstacles(p.x,p.z,Math.min(8,rayLength+2))){
+  const minX=o.x-o.w*.5-radius,maxX=o.x+o.w*.5+radius,minZ=o.z-o.d*.5-radius,maxZ=o.z+o.d*.5+radius;
+  let tMin=0,tMax=rayLength,nx=0,nz=0;
+  if(Math.abs(tx)<1e-7){if(p.x<minX||p.x>maxX)continue}
+  else{let a=(minX-p.x)/tx,b=(maxX-p.x)/tx,sign=-Math.sign(tx);if(a>b){const q=a;a=b;b=q;sign=Math.sign(tx)}if(a>tMin){tMin=a;nx=sign;nz=0}tMax=Math.min(tMax,b)}
+  if(Math.abs(tz)<1e-7){if(p.z<minZ||p.z>maxZ)continue}
+  else{let a=(minZ-p.z)/tz,b=(maxZ-p.z)/tz,sign=-Math.sign(tz);if(a>b){const q=a;a=b;b=q;sign=Math.sign(tz)}if(a>tMin){tMin=a;nx=0;nz=sign}tMax=Math.min(tMax,b)}
+  if(tMax>=Math.max(0,tMin)&&tMin>=0&&tMin<firstT&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5){first=o;firstT=tMin;firstNX=nx;firstNZ=nz}
+ }
+ if(!first)return null;
+ // The wall tangent is perpendicular to the target-ray impact normal.
+ const tangentA={x:-firstNZ,z:firstNX},tangentB={x:firstNZ,z:-firstNX};
+ const probe=Math.min(1.65,Math.max(.8,dist*.22));
+ let best=null,bestScore=-Infinity;
+ for(const tangent of [tangentA,tangentB]){
+  // Keep a small target-facing component so the tangent ray rounds the corner
+  // instead of walking indefinitely parallel to the wall.
+  const vx=tangent.x*.88+tx*.32,vz=tangent.z*.88+tz*.32,len=Math.hypot(vx,vz);
+  if(len<1e-5)continue;
+  const nx=vx/len,nz=vz/len;
+  let clear=true;
+  for(let s=1;s<=8&&clear;s++){
+   const qx=p.x+nx*probe*s/8,qz=p.z+nz*probe*s/8;
+   for(const o of scp3DNearbyObstacles(qx,qz,1.3)){
+    if(Math.abs(qx-o.x)<o.w*.5+radius&&Math.abs(qz-o.z)<o.d*.5+radius&&p.y+1.25>o.y-o.h*.5&&p.y+.05<o.y+o.h*.5){clear=false;break}
+   }
+  }
+  if(!clear)continue;
+  const progress=nx*tx+nz*tz;
+  const side=(obj.userData?.tangentWallSide||0)===0?0:(Math.sign(tangent.x*tx-tangent.z*tz)===(obj.userData.tangentWallSide)?0.08:0);
+  const score=progress+side;
+  if(score>bestScore){bestScore=score;best={x:nx,z:nz}}
+ }
+ if(best){obj.userData.tangentWallSide=Math.sign(best.x*tz-best.z*tx)||obj.userData.tangentWallSide||1;obj.userData.tangentWallUntil=performance.now()+420}
+ return best;
+}
 function moveSCP3DBeamAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-7*fd));return false}
@@ -486,7 +530,14 @@ function moveSCP3DBeamAI(obj,target,speed,dt){
  const stair=scp3DStairHeightAt(nx,nz,stairReferenceY);
  const nextY=stair?stair.y:p.y,next={x:nx,y:nextY,z:nz};
  if(!scp3DSegmentClear(p,next)){
-  ud.scp3DRoute=null;v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='visible-beam-replan';return false;
+  ud.scp3DRoute=null;
+  const tangent=scpTangentWallRay(obj,target,.58);
+  if(tangent){
+   const tangentStep=Math.min(speed*fd,.14),tx=p.x+tangent.x*tangentStep,tz=p.z+tangent.z*tangentStep;
+   const probe={x:tx,y:p.y,z:tz};
+   if(scp3DSegmentClear(p,probe)){p.x=tx;p.z=tz;v.set(tangent.x*speed,0,tangent.z*speed);turnSCPTowardMove(obj,tangent.x,tangent.z,dt,ud);ud.navigationMode='target-ray+tangent-wall-ray';return true}
+  }
+  v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='visible-beam-replan';return false;
  }
  const verticalStep=nextY-p.y;
  p.set(next.x,next.y,next.z);
@@ -646,7 +697,14 @@ function moveSCPContinuousTrailAI(obj,target,speed,dt){
  const step=Math.min(speed*fd,horizontal),nx=p.x+dx/horizontal*step,nz=p.z+dz/horizontal*step;
  const ny=p.y+(look.y-p.y)*Math.min(1,step/horizontal);
  if(!scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},{x:nx,y:ny,z:nz})){
-  ud.followTrailAt=0;ud.followTrailStuckCount=1;ud.followTrailIndex=1;v.multiplyScalar(Math.exp(-5*fd));return false
+  ud.followTrailAt=0;ud.followTrailStuckCount=1;ud.followTrailIndex=1;
+  const tangent=scpTangentWallRay(obj,target,.58);
+  if(tangent){
+   const tangentStep=Math.min(speed*fd,.14),tx=p.x+tangent.x*tangentStep,tz=p.z+tangent.z*tangentStep;
+   const probe={x:tx,y:p.y,z:tz};
+   if(scpTrailSegmentClear({x:p.x,y:p.y,z:p.z},probe)){p.x=tx;p.z=tz;v.set(tangent.x*speed,0,0);turnSCPTowardMove(obj,tangent.x,tangent.z,dt,ud);ud.navigationMode='target-ray+tangent-wall-ray';return true}
+  }
+  v.multiplyScalar(Math.exp(-5*fd));return false
  }
  const verticalStep=ny-p.y;p.set(nx,ny,nz);v.set(dx/horizontal*speed,verticalStep/Math.max(fd,.001),dz/horizontal*speed);
  turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='continuous-3d-trail-following';
