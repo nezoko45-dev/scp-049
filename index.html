@@ -714,15 +714,17 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const goal={x:target.position.x,y:p.y,z:target.position.z};
  const scan=scpSpinRayDetect(obj,obstacles,fd);
  const boxContact=updateSCPAgentBoxSensor(obj,obstacles,now);
- // Keep the selected avoidance heading while the box remains in contact.
- // Contact loss is the only normal release condition.
+ // Keep the selected avoidance heading through brief sensor dropouts. The
+ // oriented box can flicker at corners as the body rotates; a short grace
+ // window prevents release/reacquire oscillation.
  if(ud.boxSteerLock){
-  if(boxContact){
+  if(boxContact||(now-(ud.boxSteerLock.lastContact||now))<320){
    const lock=ud.boxSteerLock,len=Math.hypot(lock.x,lock.z)||1,mx=lock.x/len,mz=lock.z/len;
    const step=speed*fd,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
    if(scpCandidateSegmentClear(p,next,obstacles,.58,obj)){
     p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
-    ud.navigationMode='box-contact-direction-lock';ud.boxSteerLock.lastContact=now;
+    ud.navigationMode='box-contact-direction-lock';
+    if(boxContact)ud.boxSteerLock.lastContact=now;
     ud.candidateRayEnd=null;ud.candidatePlan=null;return true;
    }
    // The locked heading is temporarily blocked: retain the lock, but allow
@@ -775,7 +777,11 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
     const cx=T.MathUtils.clamp(q.x,o.minX-bodyRadius,o.maxX+bodyRadius),cz=T.MathUtils.clamp(q.z,o.minZ-bodyRadius,o.maxZ+bodyRadius);
     clearance=Math.min(clearance,Math.hypot(q.x-cx,q.z-cz));
    }
-   const score=align*1.2+Math.min(clearance,2.5)*1.6;
+   // Once a direction has been chosen, strongly prefer continuing along it.
+   // This stops left/right candidate swapping when several exits score alike.
+   const prior=ud.boxSteerLock;
+   const lockAlignment=prior?(vx*prior.x+vz*prior.z):0;
+   const score=align*1.2+Math.min(clearance,2.5)*1.6+lockAlignment*(prior?5.5:0);
    if(score>escapeScore){escapeScore=score;escape=q}
   }
   if(escape){
@@ -785,7 +791,14 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
     p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
     ud.candidateRayEnd=null;ud.candidatePlan=null;ud.candidatePlanDirty=true;
     ud.navigationMode='bumper-emergency-avoidance';ud.bumpAvoidedAt=now;ud.bumpAvoidDirection={x:mx,z:mz};
-    if(boxContact)ud.boxSteerLock={x:mx,z:mz,startedAt:now,lastContact:now};
+    if(boxContact){
+     const prior=ud.boxSteerLock;
+     // Keep the old heading unless the newly selected escape is meaningfully
+     // different; small angular noise must not rotate the lock every frame.
+     const dot=prior?(mx*prior.x+mz*prior.z):0;
+     if(!prior||dot<.94)ud.boxSteerLock={x:mx,z:mz,startedAt:now,lastContact:now};
+     else prior.lastContact=now;
+    }
     return true;
    }
   }
