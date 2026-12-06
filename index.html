@@ -318,7 +318,7 @@ function setSCPCandidateRayGizmosVisible(visible){
  for(const line of scpSpinRayObjects)line.visible=false;
  if(scpChainViz)scpChainViz.visible=false;
 }
-function scpCandidateSegmentClear(a,b,obstacles,radius=.58){
+function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
  const dx=b.x-a.x,dz=b.z-a.z;
  for(const o of obstacles){
   if(a.y+1.25<=o.y-o.h*.5||a.y+.05>=o.y+o.h*.5)continue;
@@ -335,6 +335,10 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58){
    return true;
   };
   if(clip(-dx,a.x-minX)&&clip(dx,maxX-a.x)&&clip(-dz,a.z-minZ)&&clip(dz,maxZ-a.z)&&t0<=t1)return false;
+ }
+ if(obj){
+  const length=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(length/.45));
+  for(let i=1;i<=steps;i++){const t=i/steps;if(scpVisionWalkableAt(obj,a.x+dx*t,a.z+dz*t)===false)return false;}
  }
  return true;
 }
@@ -396,7 +400,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
     const points=[[x0,z0],[mx,z0],[x1,z0],[x1,mz],[x1,z1],[mx,z1],[x0,z1],[x0,mz]],ring=[];
     for(let ri=0;ri<points.length;ri++){
      const [x,z]=points[ri];
-     if(!scpCandidatePointClear(x,z,floorY,corridorObstacles,radius))continue;
+     if(!scpCandidatePointClear(x,z,floorY,corridorObstacles,radius,obj))continue;
      if(candidates.length>=520)break;
      if(candidates.some(q=>Math.abs(q.y-floorY)<.1&&Math.hypot(q.x-x,q.z-z)<.12))continue;
      ring.push(addCandidate({x,y:floorY,z,kind:'object-candidate',obstacleIndex:oi,ringLayer:layer,ringIndex:ri}));
@@ -415,7 +419,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  };
  for(const ring of rings)for(let i=0;i<ring.length;i++){
   const ai=ring[i],bi=ring[(i+1)%ring.length];
-  if(scpCandidateSegmentClear(candidates[ai],candidates[bi],corridorObstacles,radius))connect(ai,bi,'perimeter-step');
+  if(scpCandidateSegmentClear(candidates[ai],candidates[bi],corridorObstacles,radius,obj))connect(ai,bi,'perimeter-step');
  }
  // Expand outward in matching steps, but only where the connecting corridor
  // is clear. This lets the selected route widen around the object's corners.
@@ -424,7 +428,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   for(const a of inner){
    const ringIndex=candidates[a].ringIndex;
    const b=outer.find(index=>candidates[index].ringIndex===ringIndex);
-   if(b!==undefined&&scpCandidateSegmentClear(candidates[a],candidates[b],corridorObstacles,radius))connect(a,b,'expanded-step');
+   if(b!==undefined&&scpCandidateSegmentClear(candidates[a],candidates[b],corridorObstacles,radius,obj))connect(a,b,'expanded-step');
   }
  }
  // Stair flights are explicit 3D candidate chains. Their y coordinate follows
@@ -463,7 +467,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
     const q=candidates[i];
     if(q.kind==='stair-candidate'||Math.abs(q.y-e.y)>.85)continue;
     if(Math.hypot(q.x-e.x,q.z-e.z)>3.4)continue;
-    if(scpCandidateSegmentClear(e,q,corridorObstacles,radius))connect(endpointIndex,i,'stair-landing-link');
+    if(scpCandidateSegmentClear(e,q,corridorObstacles,radius,obj))connect(endpointIndex,i,'stair-landing-link');
    }
   }
  }
@@ -473,7 +477,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   if(d>10||d<.12||Math.abs(a.y-b.y)>.85)continue;
   if(a.kind==='stair-candidate'&&b.kind==='stair-candidate'&&a.stairIndex===b.stairIndex)continue;
   if(a.links.includes(j))continue;
-  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius))connect(i,j,'map-bridge');
+  if(scpCandidateSegmentClear(a,b,corridorObstacles,radius,obj))connect(i,j,'map-bridge');
  }
  // Actor entry can attach to a nearby point on its current floor. For a stair
  // flight, only the matching end/height is eligible.
@@ -491,7 +495,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
    if(!inFootprint&&d>1.25)continue;
    starts.push(i);continue;
   }
-  if(scpCandidateSegmentClear(p,q,corridorObstacles,radius))starts.push(i);
+  if(scpCandidateSegmentClear(p,q,corridorObstacles,radius,obj))starts.push(i);
  }
  // Multistep beam search over the obstacle-clear 3D candidate graph.
  // This planner deliberately does NOT query JSON ground data, floor meshes,
@@ -518,7 +522,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
   for(const state of beam){
    if(expanded>=maxExpanded)break;
    const here=candidates[state.index];
-   if(Math.abs(here.y-ty)<=.9&&scpCandidateSegmentClear(here,goal,corridorObstacles,radius)){
+   if(Math.abs(here.y-ty)<=.9&&scpCandidateSegmentClear(here,goal,corridorObstacles,radius,obj)){
     const total=state.length+Math.hypot(tx-here.x,tz-here.z);
     if(total<bestCost){bestCost=total;bestPath=state.path.slice()}
     continue;
@@ -584,7 +588,7 @@ function scpBuildRayCandidates(obj,target,radius=.58){
  if(chain.length){
   records.push({...chain[0],from:{x:p.x,y:p.y,z:p.z},clear:true,kind:'map-entry'});
   const last=chain[chain.length-1],goal={x:tx,y:ty,z:tz};
-  if(Math.abs(last.y-ty)<=.9&&scpCandidateSegmentClear(last,goal,corridorObstacles,radius))records.push({...goal,from:{x:last.x,y:last.y,z:last.z},clear:true,kind:'map-exit'});
+  if(Math.abs(last.y-ty)<=.9&&scpCandidateSegmentClear(last,goal,corridorObstacles,radius,obj))records.push({...goal,from:{x:last.x,y:last.y,z:last.z},clear:true,kind:'map-exit'});
  }
  return {best:chain[0]||null,chain,records,obstacles:corridorObstacles,clearCandidates:chain};
 }
@@ -743,7 +747,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   for(const offset of [0,-25,25,-48,48,-72,72,-100,100,145,-145,180]){
    const angle=escapeBase+offset*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
    const reach=1.25,q={x:p.x+vx*reach,y:p.y,z:p.z+vz*reach};
-   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,bodyRadius,obj)||!scpCandidateSegmentClear(p,q,obstacles,bodyRadius))continue;
+   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,bodyRadius,obj)||!scpCandidateSegmentClear(p,q,obstacles,bodyRadius,obj))continue;
    const align=vx*Math.sin(base)+vz*Math.cos(base);
    let clearance=4;
    for(const o of obstacles){
@@ -756,7 +760,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   if(escape){
    const ex=escape.x-p.x,ez=escape.z-p.z,len=Math.hypot(ex,ez),step=Math.min(speed*fd,len),mx=ex/len,mz=ez/len;
    const next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
-   if(scpCandidateSegmentClear(p,next,obstacles,bodyRadius)){
+   if(scpCandidateSegmentClear(p,next,obstacles,bodyRadius,obj)){
     p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
     ud.candidateRayEnd=null;ud.candidatePlan=null;ud.candidatePlanDirty=true;
     ud.navigationMode='bumper-emergency-avoidance';ud.bumpAvoidedAt=now;ud.bumpAvoidDirection={x:mx,z:mz};
@@ -781,7 +785,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   if(left<=.22){p.x=endpoint.x;p.z=endpoint.z;ud.candidateRayEnd=null;endpoint=null;ud.candidateMovePhase='candidate-reached';ud.candidatePlan=null}
   else{
    const dirX=ex/left,dirZ=ez/left,step=Math.min(speed*fd,left),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
-   if(scpCandidateSegmentClear(p,next,obstacles,.58)){
+   if(scpCandidateSegmentClear(p,next,obstacles,.58,obj)){
     p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
     ud.navigationMode='walking-candidate-network';ud.candidateMovePhase='candidate';return true;
    }
@@ -816,7 +820,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
     const angle=base+offset*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
     const reach=Math.min(2.6,Math.max(1.35,blocker.forward*.62));
     const q={x:p.x+vx*reach,y:p.y,z:p.z+vz*reach};
-    if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)||!scpCandidateSegmentClear(p,q,obstacles,.58))continue;
+    if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58,obj)||!scpCandidateSegmentClear(p,q,obstacles,.58,obj))continue;
     const progress=((target.position.x-q.x)*(target.position.x-p.x)+(target.position.z-q.z)*(target.position.z-p.z));
     const alignment=vx*Math.sin(base)+vz*Math.cos(base);
     const side=lateral=>Math.sign(lateral||1);
@@ -845,7 +849,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   let best=null,bestScore=Infinity;
   for(const [sx,sz] of dirs){
    const q={x:p.x+sx*1.35,y:p.y,z:p.z+sz*1.35};
-   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)||!scpCandidateSegmentClear(p,q,obstacles,.58))continue;
+   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58,obj)||!scpCandidateSegmentClear(p,q,obstacles,.58,obj))continue;
    const score=Math.hypot(target.position.x-q.x,target.position.z-q.z);
    if(score<bestScore){bestScore=score;best=q}
   }
@@ -859,7 +863,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const vx=chosen.x-p.x,vz=chosen.z-p.z,len=Math.hypot(vx,vz);
  if(len<.04){v.multiplyScalar(Math.exp(-3*fd));ud.candidatePlan=null;return false}
  const dirX=vx/len,dirZ=vz/len,step=Math.min(speed*fd,len),next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
- if(!scpCandidateSegmentClear(p,next,obstacles,.58)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';ud.candidatePlan=null;return false}
+ if(!scpCandidateSegmentClear(p,next,obstacles,.58,obj)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='candidate-map-entry-blocked';ud.candidatePlan=null;return false}
  ud.candidateRayEnd={x:chosen.x,y:p.y,z:chosen.z};ud.candidateMovePhase='candidate';
  p.x=next.x;p.z=next.z;v.set(dirX*speed,0,dirZ*speed);turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
  ud.navigationMode='walking-candidate-network';return true;
