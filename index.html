@@ -1834,13 +1834,15 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   let best=null,bestPen=Infinity;
   const c=Math.cos(h),sn=Math.sin(h),cx=obj.position.x+sn*SCP_AGENT_BOX_CENTER_Z,cz=obj.position.z+c*SCP_AGENT_BOX_CENTER_Z;
   for(const o of obstacles){
-   const ox=(o.minX+o.maxX)*.5-cx,oz=(o.minZ+o.maxZ)*.5-cz;
+   const minX=o.minX??(o.x-o.w*.5),maxX=o.maxX??(o.x+o.w*.5),minZ=o.minZ??(o.z-o.d*.5),maxZ=o.maxZ??(o.z+o.d*.5);
+   const ox=(minX+maxX)*.5-cx,oz=(minZ+maxZ)*.5-cz;
    const lx=ox*c-oz*sn,lz=ox*sn+oz*c;
-   const ex=(o.maxX-o.minX)*.5,ez=(o.maxZ-o.minZ)*.5;
+   const ex=(maxX-minX)*.5,ez=(maxZ-minZ)*.5;
    const rx=Math.abs(c)*ex+Math.abs(sn)*ez,rz=Math.abs(sn)*ex+Math.abs(c)*ez;
    const px=SCP_AGENT_BOX_HALF.x+rx-Math.abs(lx),pz=SCP_AGENT_BOX_HALF.z+rz-Math.abs(lz);
    if(px<=0||pz<=0)continue;
-   const py=SCP_AGENT_BOX_HALF.y+Math.max(.25,(o.h||1.8)*.5)-Math.abs((o.y||0)+Math.max(.25,(o.h||1.8)*.5)-1.05);
+   const bottom=(o.y||0)-(o.h||1.8)*.5,top=(o.y||0)+(o.h||1.8)*.5;
+   const py=Math.min(2.1,top)-Math.max(0,bottom);
    if(py<=0)continue;
    const penetration=Math.min(px,pz);
    if(penetration<bestPen){
@@ -1848,7 +1850,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
     let nx=0,nz=0;
     if(px<pz){const sign=lx>=0?1:-1;nx=sign*c;nz=-sign*sn}
     else{const sign=lz>=0?1:-1;nx=sign*sn;nz=sign*c}
-    best={obstacle:{minX:o.minX,maxX:o.maxX,minZ:o.minZ,maxZ:o.maxZ},normal:{x:nx,z:nz},penetration,at:now};
+    best={obstacle:{minX,maxX,minZ,maxZ},normal:{x:nx,z:nz},penetration,at:now};
    }
   }
   ud.boxSensorContact=best;
