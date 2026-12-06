@@ -712,80 +712,76 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='target-reached';return false}
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='target-reached';ud.wallBypass=null;return false}
  const now=performance.now();
  let obstacles=ud.navObstacleCache;
- if(!obstacles||now-(ud.navObstacleCacheAt||0)>180||Math.hypot(p.x-(ud.navObstacleCacheX??Infinity),p.z-(ud.navObstacleCacheZ??Infinity))>1.6){
+ if(!obstacles||now-(ud.navObstacleCacheAt||0)>180||Math.hypot(p.x-(ud.navObstacleCacheX??Infinity),p.z-(ud.navObstacleCacheZ??Infinity))>1.0){
   obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4)));
   ud.navObstacleCache=obstacles;ud.navObstacleCacheAt=now;ud.navObstacleCacheX=p.x;ud.navObstacleCacheZ=p.z;
  }
- // Ray 1: always points directly at the target.
- const targetLen=distance||1,targetX=dx/targetLen,targetZ=dz/targetLen;
- const lookAhead=Math.min(5.5,Math.max(2.2,distance));
- const targetRayEnd={x:p.x+targetX*lookAhead,y:p.y,z:p.z+targetZ*lookAhead};
- const targetRayClear=scpCandidateSegmentClear(p,targetRayEnd,obstacles,.58,obj);
- // Ray 2: follows the nearest wall's tangent when the target ray is obstructed.
- // Select the wall actually intersecting the target corridor, not every nearby prop.
- let wall=null,wallGap=Infinity;
+ const len=distance||1,targetX=dx/len,targetZ=dz/len,lookAhead=Math.min(8,Math.max(2.2,distance));
+ const rayEnd={x:p.x+targetX*lookAhead,y:p.y,z:p.z+targetZ*lookAhead};
+ const targetRayClear=scpCandidateSegmentClear(p,rayEnd,obstacles,.58,obj);
+ let touched=null,touchedT=Infinity;
+ // Find the first actual AABB touched by the target ray. Obstacle records are
+ // centered x/z plus width/depth; do not use nonexistent minX/maxX fields.
  for(const o of obstacles){
-  const qx=T.MathUtils.clamp(p.x,o.minX,o.maxX),qz=T.MathUtils.clamp(p.z,o.minZ,o.maxZ);
-  const ox=qx-p.x,oz=qz-p.z,along=ox*targetX+oz*targetZ;
-  const lateral=Math.abs(ox*targetZ-oz*targetX),gap=Math.hypot(ox,oz);
-  if(along>-.35&&along<lookAhead&&lateral<1.15&&gap<wallGap){
-   wall=o;wallGap=gap;
-  }
+  if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
+  const minX=o.x-o.w*.5-.58,maxX=o.x+o.w*.5+.58,minZ=o.z-o.d*.5-.58,maxZ=o.z+o.d*.5+.58;
+  let t0=0,t1=1;
+  const clip=(a,b)=>{if(Math.abs(a)<1e-9)return b>=0;const t=b/a;if(a<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
+  if(clip(-targetX,p.x-minX)&&clip(targetX,maxX-p.x)&&clip(-targetZ,p.z-minZ)&&clip(targetZ,maxZ-p.z)&&t0<=t1&&t0<touchedT){touched=o;touchedT=t0}
  }
- let moveX=targetX,moveZ=targetZ,wallX=0,wallZ=0,usingWall=false;
- if(wall&&!targetRayClear){
-  const qx=T.MathUtils.clamp(p.x,wall.minX,wall.maxX),qz=T.MathUtils.clamp(p.z,wall.minZ,wall.maxZ);
-  let nx=p.x-qx,nz=p.z-qz,nlen=Math.hypot(nx,nz);
-  if(nlen<.001){
-   const faces=[{d:Math.abs(p.x-wall.minX),x:-1,z:0},{d:Math.abs(wall.maxX-p.x),x:1,z:0},{d:Math.abs(p.z-wall.minZ),x:0,z:-1},{d:Math.abs(wall.maxZ-p.z),x:0,z:1}].sort((a,b)=>a.d-b.d);
-   nx=faces[0].x;nz=faces[0].z;nlen=1;
-  }
-  nx/=nlen;nz/=nlen;
-  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
-  const test=(t)=>{
-   const q={x:p.x+t.x*2.0,y:p.y,z:p.z+t.z*2.0};
-   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58,obj)||!scpCandidateSegmentClear(p,q,obstacles,.58,obj))return -Infinity;
-   const align=t.x*targetX+t.z*targetZ;
-   let clearance=3;
-   for(const o of obstacles){
-    const cx=T.MathUtils.clamp(q.x,o.minX-.65,o.maxX+.65),cz=T.MathUtils.clamp(q.z,o.minZ-.65,o.maxZ+.65);
-    clearance=Math.min(clearance,Math.hypot(q.x-cx,q.z-cz));
+ let waypoint=null,usingWall=false;
+ if(!targetRayClear&&touched){
+  const same=ud.wallBypass&&ud.wallBypass.obstacle===touched;
+  if(same&&Math.hypot(p.x-ud.wallBypass.point.x,p.z-ud.wallBypass.point.z)>.42){
+   waypoint=ud.wallBypass.point;
+  }else{
+   // Four corner candidates wrap around the exact object touched by the ray.
+   // Each corner is offset beyond the NPC's collision radius.
+   const hx=touched.w*.5+.78,hz=touched.d*.5+.78;
+   const corners=[
+    {x:touched.x-hx,z:touched.z-hz,side:'near-left'},
+    {x:touched.x+hx,z:touched.z-hz,side:'near-right'},
+    {x:touched.x+hx,z:touched.z+hz,side:'far-right'},
+    {x:touched.x-hx,z:touched.z+hz,side:'far-left'}
+   ];
+   let best=null,bestScore=Infinity;
+   for(const c of corners){
+    if(!scpCandidatePointClear(c.x,c.z,p.y,obstacles,.58,obj))continue;
+    const q={x:c.x,y:p.y,z:c.z};
+    if(!scpCandidateSegmentClear(p,q,obstacles,.58,obj))continue;
+    const toTarget=Math.hypot(target.position.x-c.x,target.position.z-c.z);
+    const targetClear=scpCandidateSegmentClear(q,target.position,obstacles,.58,obj);
+    const travel=Math.hypot(c.x-p.x,c.z-p.z);
+    const score=travel+toTarget*.28+(targetClear?0:4);
+    if(score<bestScore){bestScore=score;best={x:c.x,z:c.z,side:c.side,targetClear}}
    }
-   return align*2+Math.min(clearance,2)*.35;
-  };
-  const scoreA=test(tangentA),scoreB=test(tangentB),chosen=scoreA>=scoreB?tangentA:tangentB;
-  if(Math.max(scoreA,scoreB)>-Infinity){
-   wallX=chosen.x;wallZ=chosen.z;usingWall=true;
-   // Blend the two rays. Wall guidance dominates only while the target ray is blocked.
-   let bx=targetX*.38+wallX*.82,bz=targetZ*.38+wallZ*.82,bl=Math.hypot(bx,bz)||1;
-   moveX=bx/bl;moveZ=bz/bl;
+   if(best){ud.wallBypass={obstacle:touched,point:{x:best.x,z:best.z},side:best.side};waypoint=ud.wallBypass.point}
   }
+  if(waypoint)usingWall=true;
  }
- // Smooth small frame-to-frame changes without letting old steering overpower the rays.
- const prior=ud.twoRaySteer;
- if(prior){
-  let sx=prior.x*.28+moveX*.72,sz=prior.z*.28+moveZ*.72,sl=Math.hypot(sx,sz);
-  if(sl>.001){moveX=sx/sl;moveZ=sz/sl}
- }
- let next={x:p.x+moveX*speed*fd,y:p.y,z:p.z+moveZ*speed*fd};
- // Never allow the blended heading to cut through the wall: if needed, use
- // the wall tangent itself; if that is also blocked, stop and recalculate next frame.
+ // Once the ray no longer touches the bypassed object, release the corner
+ // waypoint and return to straight target pursuit.
+ if(targetRayClear||!touched){ud.wallBypass=null;waypoint=null;usingWall=false}
+ let goal=waypoint||{x:target.position.x,z:target.position.z};
+ let gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz);
+ if(gl<.0001){ud.wallBypass=null;goal={x:target.position.x,z:target.position.z};gx=goal.x-p.x;gz=goal.z-p.z;gl=Math.hypot(gx,gz)||1;usingWall=false}
+ let moveX=gx/gl,moveZ=gz/gl;
+ const step=Math.min(speed*fd,gl),next={x:p.x+moveX*step,y:p.y,z:p.z+moveZ*step};
  if(!scpCandidateSegmentClear(p,next,obstacles,.58,obj)){
-  if(usingWall){
-   moveX=wallX;moveZ=wallZ;next={x:p.x+moveX*speed*fd,y:p.y,z:p.z+moveZ*speed*fd};
-  }
-  if(!scpCandidateSegmentClear(p,next,obstacles,.58,obj)){
-   ud.twoRaySteer=null;v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='two-ray-blocked';return false;
-  }
+  // Replan the corner instead of blending a blocked direction into the wall.
+  ud.wallBypass=null;v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='wall-corner-replan';return false;
  }
- p.x=next.x;p.z=next.z;ud.twoRaySteer={x:moveX,z:moveZ};
+ p.x=next.x;p.z=next.z;
  v.set(moveX*speed,0,moveZ*speed);turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
- ud.navigationMode=usingWall?'two-ray-blended-wall-guidance':'two-ray-target-pursuit';
- ud.targetRay={x:targetX,z:targetZ};ud.wallGuidanceRay=usingWall?{x:wallX,z:wallZ}:null;
- return true;
+ ud.navigationMode=usingWall?'wall-ray-corner-follow':'target-ray-pursuit';
+ ud.targetRay={x:targetX,z:targetZ};
+ ud.wallGuidanceRay=usingWall?{x:moveX,z:moveZ}:null;
+ ud.wallTouchedObject=usingWall?{x:touched.x,z:touched.z,w:touched.w,d:touched.d}:null;
+ if(usingWall&&Math.hypot(p.x-waypoint.x,p.z-waypoint.z)<.42)ud.wallBypass=null;
+ return step>.0001;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
