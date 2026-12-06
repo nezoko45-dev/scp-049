@@ -740,7 +740,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  // geometry so avoidance does not depend on guessing depth from RGB pixels.
  const vision=ud.visualVision,visionCamera=ud.visionCamera;
  if(vision&&visionCamera&&now-vision.capturedAt<900){
-  visionCamera.updateMatrixWorld(true);
+  obj.updateMatrixWorld(true);visionCamera.updateMatrixWorld(true);
   const projected=[];
   for(const o of obstacles){
    const cx=(o.minX+o.maxX)*.5,cz=(o.minZ+o.maxZ)*.5;
