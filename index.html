@@ -324,8 +324,16 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
   if(a.y+1.25<=o.y-o.h*.5||a.y+.05>=o.y+o.h*.5)continue;
   const hx=o.w*.5+radius-.025,hz=o.d*.5+radius-.025;
   const minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
-  // A segment starting inside a solid must be allowed to escape it.
-  if(a.x>minX&&a.x<maxX&&a.z>minZ&&a.z<maxZ)continue;
+  // If an agent begins overlapped with an expanded solid, allow ONLY
+  // movement that reduces its penetration. The old unconditional skip let
+  // agents walk deeper into walls whenever their starting point overlapped.
+  const startsInside=a.x>minX&&a.x<maxX&&a.z>minZ&&a.z<maxZ;
+  if(startsInside){
+   const penetration=(x,z)=>Math.min(x-minX,maxX-x,z-minZ,maxZ-z);
+   const endInside=b.x>minX&&b.x<maxX&&b.z>minZ&&b.z<maxZ;
+   if(!endInside||penetration(b.x,b.z)<penetration(a.x,a.z)-1e-4)continue;
+   return false;
+  }
   let t0=0,t1=1;
   const clip=(p,q)=>{
    if(Math.abs(p)<1e-9)return q>=0;
