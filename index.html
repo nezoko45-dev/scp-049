@@ -709,6 +709,60 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const goal={x:target.position.x,y:p.y,z:target.position.z};
  const scan=scpSpinRayDetect(obj,obstacles,fd);
  const rememberedBlocker=Math.abs(target.position.y-p.y)<=1.1?scpRememberedPathBlocker(obj,target,obstacles):null;
+ // Immediate bumper response: don't wait for the long-range candidate plan or
+ // the slow camera-capture rotation. Detect a wall in the agent's swept body
+ // corridor, then pick a genuinely clear escape direction on this same frame.
+ const heading=Number.isFinite(obj.rotation.y)?obj.rotation.y:Math.atan2(dx,dz);
+ const fx=Math.sin(heading),fz=Math.cos(heading),rx=Math.cos(heading),rz=-Math.sin(heading);
+ const bodyRadius=.58,probeLength=2.15;
+ let urgent=null,urgentGap=Infinity;
+ for(const o of obstacles){
+  const nearX=T.MathUtils.clamp(p.x,o.minX-bodyRadius,o.maxX+bodyRadius);
+  const nearZ=T.MathUtils.clamp(p.z,o.minZ-bodyRadius,o.maxZ+bodyRadius);
+  const gap=Math.hypot(p.x-nearX,p.z-nearZ);
+  const ahead=(o.minX+o.maxX)*.5-p.x,depth=(o.minZ+o.maxZ)*.5-p.z;
+  const forward=ahead*fx+depth*fz,lateral=Math.abs(ahead*rx+depth*rz);
+  const halfWidth=Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5;
+  if((gap<.22|| (forward>-.25&&forward<probeLength+halfWidth&&lateral<halfWidth+bodyRadius+.28))&&gap<urgentGap){
+   urgent=o;urgentGap=gap;
+  }
+ }
+ const bumper=ud.bumperContact;
+ const bumperFresh=bumper&&now-(bumper.at||0)<260;
+ if(urgent||bumperFresh){
+  const obstacle=urgent||bumper.obstacle;
+  const ox=(obstacle.minX+obstacle.maxX)*.5,oz=(obstacle.minZ+obstacle.maxZ)*.5;
+  let awayX=p.x-ox,awayZ=p.z-oz,awayLen=Math.hypot(awayX,awayZ);
+  if(awayLen<.001&&bumper?.normal){awayX=bumper.normal.x;awayZ=bumper.normal.z;awayLen=Math.hypot(awayX,awayZ)}
+  if(awayLen<.001){awayX=-fx;awayZ=-fz;awayLen=1}
+  awayX/=awayLen;awayZ/=awayLen;
+  const base=Math.atan2(target.position.x-p.x,target.position.z-p.z);
+  const escapeBase=Math.atan2(awayX,awayZ);
+  let escape=null,escapeScore=-Infinity;
+  for(const offset of [0,-25,25,-48,48,-72,72,-100,100,145,-145,180]){
+   const angle=escapeBase+offset*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
+   const reach=1.25,q={x:p.x+vx*reach,y:p.y,z:p.z+vz*reach};
+   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,bodyRadius)||!scpCandidateSegmentClear(p,q,obstacles,bodyRadius))continue;
+   const align=vx*Math.sin(base)+vz*Math.cos(base);
+   let clearance=4;
+   for(const o of obstacles){
+    const cx=T.MathUtils.clamp(q.x,o.minX-bodyRadius,o.maxX+bodyRadius),cz=T.MathUtils.clamp(q.z,o.minZ-bodyRadius,o.maxZ+bodyRadius);
+    clearance=Math.min(clearance,Math.hypot(q.x-cx,q.z-cz));
+   }
+   const score=align*1.2+Math.min(clearance,2.5)*1.6;
+   if(score>escapeScore){escapeScore=score;escape=q}
+  }
+  if(escape){
+   const ex=escape.x-p.x,ez=escape.z-p.z,len=Math.hypot(ex,ez),step=Math.min(speed*fd,len),mx=ex/len,mz=ez/len;
+   const next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
+   if(scpCandidateSegmentClear(p,next,obstacles,bodyRadius)){
+    p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
+    ud.candidateRayEnd=null;ud.candidatePlan=null;ud.candidatePlanDirty=true;
+    ud.navigationMode='bumper-emergency-avoidance';ud.bumpAvoidedAt=now;ud.bumpAvoidDirection={x:mx,z:mz};
+    return true;
+   }
+  }
+ }
  // A remembered obstacle in the target corridor disables direct pursuit and
  // hands movement to the candidate network, which routes around its bounds.
  let plan=ud.candidatePlan;
@@ -1830,11 +1884,11 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   const ud=obj.userData||(obj.userData={});
   if(!ud.visionCamera){
    const c=new T.PerspectiveCamera(88,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
-   c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,Math.PI,0);
+   c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,0,0);
    obj.add(c);ud.visionCamera=c;
   }
   const camera=ud.visionCamera;
-  camera.position.set(0,1.18,0);camera.rotation.set(0,Math.PI,0);
+  camera.position.set(0,1.18,0);camera.rotation.set(0,0,0);
   camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
   const previousTarget=renderer.getRenderTarget(),previousViewport=renderer.getViewport(new T.Vector4());
   const previousScissor=renderer.getScissor(new T.Vector4()),previousScissorTest=renderer.getScissorTest();
@@ -2991,8 +3045,8 @@ function frame(now){
     a.userData.lastBossAttack=now;
     bossDamage(8);
    }
-   const faceX=bad.position.x-a.position.x,faceZ=bad.position.z-a.position.z;
-   if(Math.hypot(faceX,faceZ)>.01)a.rotation.y=Math.atan2(faceX,faceZ);
+   // Keep the body facing its actual steering direction; rotating toward SCP
+   // here used to overwrite obstacle-avoidance turns every single frame.
   });
   zombies.forEach(z=>{
    // Match SCP-049: prioritize moving victims, score movement vs distance,
