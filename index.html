@@ -742,13 +742,14 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
    // Each corner is offset beyond the NPC's collision radius.
    const hx=touched.w*.5+.78,hz=touched.d*.5+.78;
    const corners=[
-    {x:touched.x-hx,z:touched.z-hz,side:'near-left'},
-    {x:touched.x+hx,z:touched.z-hz,side:'near-right'},
-    {x:touched.x+hx,z:touched.z+hz,side:'far-right'},
-    {x:touched.x-hx,z:touched.z+hz,side:'far-left'}
+    {x:touched.x-hx,z:touched.z-hz,side:'near-left',id:0},
+    {x:touched.x+hx,z:touched.z-hz,side:'near-right',id:1},
+    {x:touched.x+hx,z:touched.z+hz,side:'far-right',id:2},
+    {x:touched.x-hx,z:touched.z+hz,side:'far-left',id:3}
    ];
    let best=null,bestScore=Infinity;
    for(const c of corners){
+    if(c.id===ud.wallBypassLastCorner)continue;
     if(!scpCandidatePointClear(c.x,c.z,p.y,obstacles,.58,obj))continue;
     const q={x:c.x,y:p.y,z:c.z};
     if(!scpCandidateSegmentClear(p,q,obstacles,.58,obj))continue;
@@ -758,13 +759,13 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
     const score=travel+toTarget*.28+(targetClear?0:4);
     if(score<bestScore){bestScore=score;best={x:c.x,z:c.z,side:c.side,targetClear}}
    }
-   if(best){ud.wallBypass={obstacle:touched,point:{x:best.x,z:best.z},side:best.side};waypoint=ud.wallBypass.point}
+   if(best){ud.wallBypass={obstacle:touched,point:{x:best.x,z:best.z},side:best.side,cornerId:best.id};waypoint=ud.wallBypass.point}
   }
   if(waypoint)usingWall=true;
  }
  // Once the ray no longer touches the bypassed object, release the corner
  // waypoint and return to straight target pursuit.
- if(targetRayClear||!touched){ud.wallBypass=null;waypoint=null;usingWall=false}
+ if(targetRayClear||!touched){ud.wallBypass=null;ud.wallBypassLastCorner=null;waypoint=null;usingWall=false}
  let goal=waypoint||{x:target.position.x,z:target.position.z};
  let gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz);
  if(gl<.0001){ud.wallBypass=null;goal={x:target.position.x,z:target.position.z};gx=goal.x-p.x;gz=goal.z-p.z;gl=Math.hypot(gx,gz)||1;usingWall=false}
@@ -780,7 +781,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  ud.targetRay={x:targetX,z:targetZ};
  ud.wallGuidanceRay=usingWall?{x:moveX,z:moveZ}:null;
  ud.wallTouchedObject=usingWall?{x:touched.x,z:touched.z,w:touched.w,d:touched.d}:null;
- if(usingWall&&Math.hypot(p.x-waypoint.x,p.z-waypoint.z)<.42)ud.wallBypass=null;
+ if(usingWall&&Math.hypot(p.x-waypoint.x,p.z-waypoint.z)<.42){ud.wallBypassLastCorner=ud.wallBypass?.cornerId??null;ud.wallBypass=null;}
  return step>.0001;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
