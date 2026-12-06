@@ -341,11 +341,12 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58){
 function scpCandidateRayClear(a,b,obstacles,radius=.58){
  return scpCandidateSegmentClear(a,b,obstacles,radius);
 }
-function scpCandidatePointClear(x,z,y,obstacles,radius=.58){
+function scpCandidatePointClear(x,z,y,obstacles,radius=.58,obj=null){
  for(const o of obstacles){
   if(y+1.25<=o.y-o.h*.5||y+.05>=o.y+o.h*.5)continue;
   if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius)return false;
  }
+ if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
  return true;
 }
 function updateSCPCandidateRayGizmos(obj,records){
@@ -672,7 +673,7 @@ function scpScanAroundObstacle(obj,target,obstacle,obstacles,dt){
  // retained with each perimeter sample so the planner can distinguish low,
  // mid-height and overhead obstruction coverage instead of treating the
  // obstacle as a flat point.
- if(scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)&&
+ if(scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58,obj)&&
     scpCandidateSegmentClear(p,q,obstacles,.58)){
   const targetDistance=Math.hypot(target.position.x-q.x,target.position.z-q.z);
   const verticalPenalty=vertical.reduce((sum,s)=>sum+(s.intersects?0.035:0),0);
@@ -742,7 +743,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   for(const offset of [0,-25,25,-48,48,-72,72,-100,100,145,-145,180]){
    const angle=escapeBase+offset*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
    const reach=1.25,q={x:p.x+vx*reach,y:p.y,z:p.z+vz*reach};
-   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,bodyRadius)||!scpCandidateSegmentClear(p,q,obstacles,bodyRadius))continue;
+   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,bodyRadius,obj)||!scpCandidateSegmentClear(p,q,obstacles,bodyRadius))continue;
    const align=vx*Math.sin(base)+vz*Math.cos(base);
    let clearance=4;
    for(const o of obstacles){
@@ -1875,51 +1876,73 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
  let scpVisionLastCapture=0,scpVisionCursor=0;
  function captureSCPAgentVision(agents,now){
   if(now-scpVisionLastCapture<SCP_VISION_INTERVAL||!agents.length)return;
-  let obj=null;
-  for(let tries=0;tries<agents.length;tries++){
-   const candidate=agents[scpVisionCursor++%agents.length];
-   if(candidate?.position&&candidate.visible!==false&&candidate.userData?.dead!==true){obj=candidate;break}
-  }
-  if(!obj)return;
-  const ud=obj.userData||(obj.userData={});
-  if(!ud.visionCamera){
-   const c=new T.PerspectiveCamera(88,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
-   c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,0,0);
-   obj.add(c);ud.visionCamera=c;
-  }
-  const camera=ud.visionCamera;
-  camera.position.set(0,1.18,0);camera.rotation.set(0,0,0);
-  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+  const active=agents.filter(a=>a?.position&&a.visible!==false&&a.userData?.dead!==true);
+  if(!active.length)return;
   const previousTarget=renderer.getRenderTarget(),previousViewport=renderer.getViewport(new T.Vector4());
   const previousScissor=renderer.getScissor(new T.Vector4()),previousScissorTest=renderer.getScissorTest();
   const previousAutoClear=renderer.autoClear,previousClearColor=renderer.getClearColor(new T.Color()),previousClearAlpha=renderer.getClearAlpha();
   try{
    renderer.autoClear=true;renderer.setRenderTarget(scpVisionTarget);renderer.setViewport(0,0,SCP_VISION_WIDTH,SCP_VISION_HEIGHT);
-   renderer.setScissorTest(false);renderer.clear(true,true,true);renderer.render(scene,camera);
-   renderer.readRenderTargetPixels(scpVisionTarget,0,0,SCP_VISION_WIDTH,SCP_VISION_HEIGHT,scpVisionPixels);
-   // Extract inexpensive visual features from the captured RGB image.
-   let luminance=0,bright=0,edge=0,red=0,green=0,blue=0,samples=0,previous=0;
-   for(let y=2;y<SCP_VISION_HEIGHT-2;y+=2)for(let x=2;x<SCP_VISION_WIDTH-2;x+=2){
-    const i=(y*SCP_VISION_WIDTH+x)*4,r=scpVisionPixels[i],g=scpVisionPixels[i+1],b=scpVisionPixels[i+2];
-    const l=(r*.2126+g*.7152+b*.0722)/255;
-    luminance+=l;if(l>.32)bright++;red+=r;green+=g;blue+=b;samples++;
-    const right=(scpVisionPixels[i+4]*.2126+scpVisionPixels[i+5]*.7152+scpVisionPixels[i+6]*.0722)/255;
-    const down=(scpVisionPixels[i+SCP_VISION_WIDTH*4]*.2126+scpVisionPixels[i+SCP_VISION_WIDTH*4+1]*.7152+scpVisionPixels[i+SCP_VISION_WIDTH*4+2]*.0722)/255;
-    edge+=Math.abs(l-right)+Math.abs(l-down);previous=l;
+   renderer.setScissorTest(false);
+   // Every active agent receives a fresh low-resolution video frame on each
+   // vision tick, rather than one agent monopolizing the shared camera slot.
+   for(const obj of active){
+    const ud=obj.userData||(obj.userData={});
+    if(!ud.visionCamera){
+     const c=new T.PerspectiveCamera(88,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
+     c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,Math.PI,0);
+     obj.add(c);ud.visionCamera=c;
+    }
+    const camera=ud.visionCamera;
+    camera.position.set(0,1.18,0);camera.rotation.set(0,Math.PI,0);
+    camera.updateProjectionMatrix();obj.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+    renderer.clear(true,true,true);renderer.render(scene,camera);
+    const pixels=new Uint8Array(SCP_VISION_WIDTH*SCP_VISION_HEIGHT*4);
+    renderer.readRenderTargetPixels(scpVisionTarget,0,0,SCP_VISION_WIDTH,SCP_VISION_HEIGHT,pixels);
+    let luminance=0,bright=0,edge=0,red=0,green=0,blue=0,samples=0;
+    for(let y=2;y<SCP_VISION_HEIGHT-2;y+=2)for(let x=2;x<SCP_VISION_WIDTH-2;x+=2){
+     const i=(y*SCP_VISION_WIDTH+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2],l=(r*.2126+g*.7152+b*.0722)/255;
+     luminance+=l;if(l>.32)bright++;red+=r;green+=g;blue+=b;samples++;
+     const right=(pixels[i+4]*.2126+pixels[i+5]*.7152+pixels[i+6]*.0722)/255;
+     const down=(pixels[i+SCP_VISION_WIDTH*4]*.2126+pixels[i+SCP_VISION_WIDTH*4+1]*.7152+pixels[i+SCP_VISION_WIDTH*4+2]*.0722)/255;
+     edge+=Math.abs(l-right)+Math.abs(l-down);
+    }
+    // Ground probes are projected into the same camera image. This creates a
+    // camera-aligned walkability mask: green = supported floor, red = blocked
+    // or unsupported. The collision/ground model supplies labels, not guesses
+    // based only on RGB color.
+    const walkability=[],heading=Number.isFinite(obj.rotation.y)?obj.rotation.y:0;
+    const fx=Math.sin(heading),fz=Math.cos(heading),rx=Math.cos(heading),rz=-Math.sin(heading);
+    const forwardRows=[.9,1.8,2.9,4.2,5.7,7.4],sideCols=[-2.7,-1.8,-.9,0,.9,1.8,2.7];
+    for(let ri=0;ri<forwardRows.length;ri++)for(let ci=0;ci<sideCols.length;ci++){
+     const forward=forwardRows[ri],side=sideCols[ci],x=obj.position.x+fx*forward+rx*side,z=obj.position.z+fz*forward+rz*side;
+     const projected=new T.Vector3(x,obj.position.y+.03,z).project(camera);
+     if(projected.z< -1||projected.z>1||projected.x< -1||projected.x>1||projected.y< -1||projected.y>1)continue;
+     const walkable=scp3DPointClear(x,obj.position.y,z,.58);
+     walkability.push({x,z,forward,side,screenX:(projected.x+1)*.5,screenY:(1-projected.y)*.5,state:walkable?'walkable':'non-walkable'});
+    }
+    ud.visualVision={capturedAt:now,width:SCP_VISION_WIDTH,height:SCP_VISION_HEIGHT,pixels,
+     meanLuminance:samples?luminance/samples:0,brightPixelRatio:samples?bright/samples:0,
+     edgeStrength:samples?edge/(samples*2):0,
+     averageRGB:samples?{r:red/samples,g:green/samples,b:blue/samples}:{r:0,g:0,b:0}};
+    ud.visionWalkability={capturedAt:now,columns:sideCols.length,rows:forwardRows.length,cells:walkability};
+    ud.visionFrameCount=(ud.visionFrameCount||0)+1;ud.visionStatus='live-video';
    }
-   ud.visualVision={capturedAt:now,width:SCP_VISION_WIDTH,height:SCP_VISION_HEIGHT,
-    pixels:new Uint8Array(scpVisionPixels),meanLuminance:samples?luminance/samples:0,
-    brightPixelRatio:samples?bright/samples:0,edgeStrength:samples?edge/(samples*2):0,
-    averageRGB:samples?{r:red/samples,g:green/samples,b:blue/samples}:{r:0,g:0,b:0}};
-   ud.visionFrameCount=(ud.visionFrameCount||0)+1;
-   ud.visionStatus='captured';
    scpVisionLastCapture=now;
-  }catch(err){ud.visionStatus='capture-error';ud.visionError=String(err?.message||err)}
-  finally{
+  }catch(err){
+   for(const obj of active){const ud=obj.userData||(obj.userData={});ud.visionStatus='capture-error';ud.visionError=String(err?.message||err)}
+  }finally{
    renderer.setRenderTarget(previousTarget);renderer.setViewport(previousViewport);renderer.setScissor(previousScissor);
    renderer.setScissorTest(previousScissorTest);renderer.autoClear=previousAutoClear;
    renderer.setClearColor(previousClearColor,previousClearAlpha);
   }
+ }
+ function scpVisionWalkableAt(obj,x,z){
+  const map=obj?.userData?.visionWalkability;
+  if(!map||performance.now()-map.capturedAt>650||!map.cells?.length)return null;
+  let best=null,bestD=Infinity;
+  for(const c of map.cells){const d=Math.hypot(x-c.x,z-c.z);if(d<bestD){bestD=d;best=c}}
+  return best&&bestD<1.05?best.state==='walkable':null;
  }
 
 function moveColliding(obj,dx,dz,r=.4){let x=obj.position.x,z=obj.position.z,moved=false;if(!hit(x+dx,z,r)){obj.position.x=x+dx;moved=true}if(!hit(obj.position.x,z+dz,r)){obj.position.z=z+dz;moved=true}return moved}
