@@ -714,6 +714,24 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const goal={x:target.position.x,y:p.y,z:target.position.z};
  const scan=scpSpinRayDetect(obj,obstacles,fd);
  const boxContact=updateSCPAgentBoxSensor(obj,obstacles,now);
+ // Keep the selected avoidance heading while the box remains in contact.
+ // Contact loss is the only normal release condition.
+ if(ud.boxSteerLock){
+  if(boxContact){
+   const lock=ud.boxSteerLock,len=Math.hypot(lock.x,lock.z)||1,mx=lock.x/len,mz=lock.z/len;
+   const step=speed*fd,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
+   if(scpCandidateSegmentClear(p,next,obstacles,.58,obj)){
+    p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
+    ud.navigationMode='box-contact-direction-lock';ud.boxSteerLock.lastContact=now;
+    ud.candidateRayEnd=null;ud.candidatePlan=null;return true;
+   }
+   // The locked heading is temporarily blocked: retain the lock, but allow
+   // the contact escape search below to find a clear tangent around the edge.
+  }else{
+   ud.boxSteerLock=null;
+   ud.navigationMode='box-contact-released';
+  }
+ }
  const rememberedBlocker=Math.abs(target.position.y-p.y)<=1.1?scpRememberedPathBlocker(obj,target,obstacles):null;
  // Immediate bumper response: don't wait for the long-range candidate plan or
  // the slow camera-capture rotation. Detect a wall in the agent's swept body
@@ -767,6 +785,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
     p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
     ud.candidateRayEnd=null;ud.candidatePlan=null;ud.candidatePlanDirty=true;
     ud.navigationMode='bumper-emergency-avoidance';ud.bumpAvoidedAt=now;ud.bumpAvoidDirection={x:mx,z:mz};
+    if(boxContact)ud.boxSteerLock={x:mx,z:mz,startedAt:now,lastContact:now};
     return true;
    }
   }
