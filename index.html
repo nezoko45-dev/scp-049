@@ -1689,6 +1689,48 @@ let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performa
 // Full-facility collider scanning: every navigation sample checks every generated solid.
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
+ // Shared physical bumper + slam-camera contact sensing for SCP-049, survivors,
+ // and zombies. Four short-range bumpers surround each body; the forward camera
+ // records obstacle bounds and the contact normal whenever a bumper is struck.
+ const SCP_BUMPER_RADIUS={scp:.48,survivor:.34,zombie:.42,player:.34};
+ function updateSCPBumperSensors(obj,kind,now){
+  if(!obj?.position)return;
+  const ud=obj.userData||(obj.userData={}),radius=SCP_BUMPER_RADIUS[kind]||.42;
+  if(!ud.slamCamera){
+   const camera=new T.PerspectiveCamera(82,1,.04,7);
+   camera.name='SlamContactCamera';camera.position.set(0,1.18,0);
+   obj.add(camera);ud.slamCamera=camera;ud.slamCameraLastCapture=0;
+  }
+  const heading=Number.isFinite(obj.rotation?.y)?obj.rotation.y:0;
+  const fx=Math.sin(heading),fz=Math.cos(heading),rx=Math.cos(heading),rz=-Math.sin(heading);
+  const dirs=[{x:fx,z:fz,name:'front'},{x:-fx,z:-fz,name:'rear'},{x:rx,z:rz,name:'right'},{x:-rx,z:-rz,name:'left'}];
+  const obstacles=nearbySolid(obj.position.x,obj.position.z,1.8);
+  let contact=null;
+  for(const dir of dirs){
+   const sx=obj.position.x+dir.x*radius,sz=obj.position.z+dir.z*radius;
+   for(const o of obstacles){
+    const qx=T.MathUtils.clamp(sx,o.minX,o.maxX),qz=T.MathUtils.clamp(sz,o.minZ,o.maxZ);
+    const dx=sx-qx,dz=sz-qz,gap=Math.hypot(dx,dz);
+    if(gap<=.20&&(!contact||gap<contact.gap)){
+     let nx=dx,nz=dz;
+     if(gap<1e-5){
+      const faces=[{d:Math.abs(sx-o.minX),x:-1,z:0},{d:Math.abs(o.maxX-sx),x:1,z:0},{d:Math.abs(sz-o.minZ),x:0,z:-1},{d:Math.abs(o.maxZ-sz),x:0,z:1}].sort((a,b)=>a.d-b.d);
+      nx=faces[0].x;nz=faces[0].z;
+     }else{nx/=gap;nz/=gap}
+     contact={kind:dir.name,gap,obstacle:o,point:{x:qx,y:obj.position.y+1.05,z:qz},normal:{x:nx,z:nz}};
+    }
+   }
+  }
+  ud.bumperContact=contact?{sensor:contact.kind,obstacle:{minX:contact.obstacle.minX,maxX:contact.obstacle.maxX,minZ:contact.obstacle.minZ,maxZ:contact.obstacle.maxZ},point:contact.point,normal:contact.normal,at:now}:null;
+  if(contact&&now-(ud.slamCameraLastCapture||0)>120){
+   const c=ud.slamCamera;c.position.set(0,1.18,0);
+   c.lookAt(contact.point.x,contact.point.y,contact.point.z);c.updateMatrixWorld(true);
+   ud.slamCameraLastCapture=now;
+   ud.lastSlamCapture={sensor:contact.kind,point:{...contact.point},normal:{...contact.normal},obstacle:{minX:contact.obstacle.minX,maxX:contact.obstacle.maxX,minZ:contact.obstacle.minZ,maxZ:contact.obstacle.maxZ},capturedAt:now};
+   ud.bumpDetectedAt=now;
+  }
+ }
+
 function moveColliding(obj,dx,dz,r=.4){let x=obj.position.x,z=obj.position.z,moved=false;if(!hit(x+dx,z,r)){obj.position.x=x+dx;moved=true}if(!hit(obj.position.x,z+dz,r)){obj.position.z=z+dz;moved=true}return moved}
 /* JSON-grid ray steering: sample the baked/live facility grid along the intended move.
    When a ray hits a blocked cell, fan out alternate angles and pick the clearest route. */
@@ -2926,6 +2968,8 @@ function frame(now){
   if(dist<1.8&&now-(window.playerLastSCPHit||0)>=3000){window.playerLastSCPHit=now;playerHP=Math.max(0,playerHP-25);if(playerHP<=0)respawnPlayer(now);}allies.forEach(a=>{if(a.userData.hp>0&&Math.hypot(a.position.x-bad.position.x,a.position.z-bad.position.z)<1.8&&now-a.userData.lastSCPHit>=3000){a.userData.lastSCPHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;a.userData.respawnAt=now+6000;if(scpTarget?.kind==='survivor'&&scpTarget.index===allies.indexOf(a)){scpTarget=null;scpTargetUntil=0;navPath=[]}}}});
   // Shared gravity and collidable ground support for the player and all NPCs.
    updateSCPGravity(playerObj,dt,true);updateSCPGravity(bad,dt);allies.forEach(a=>{if(a.userData.hp>0&&!a.userData.dead)updateSCPGravity(a,dt)});zombies.forEach(z=>updateSCPGravity(z,dt));
+   // Sample bumper contacts after all agents have moved this frame.
+   updateSCPBumperSensors(playerObj,'player',now);updateSCPBumperSensors(bad,'scp',now);allies.forEach(a=>{if(a.userData.hp>0&&!a.userData.dead)updateSCPBumperSensors(a,'survivor',now)});zombies.forEach(z=>updateSCPBumperSensors(z,'zombie',now));
    document.querySelector('#stats').innerHTML='PLAYER HP '+Math.ceil(playerHP)+'%<br>SURVIVORS '+allies.filter(a=>a.userData.hp>0).map(a=>Math.ceil(a.userData.hp)).join('/')+' HP<br>BOSS '+Math.ceil(bossHP)+' / '+bossMax+' HP ('+Math.ceil(bossHP/bossMax*100)+'%)<br>ALLIES '+allies.length+' · ZOMBIES '+zombies.length+'<br>STAMINA '+Math.floor(stam)+'%';
   document.querySelector('#msg').textContent=dist<12?'Footsteps nearby…':bossHP<=0?'BOSS DEFEATED':'';
  }
