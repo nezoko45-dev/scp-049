@@ -1731,6 +1731,63 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   }
  }
 
+
+ // Low-resolution real scene capture for agent vision. One agent is captured
+ // per interval so adding cameras does not multiply full-resolution renders.
+ const SCP_VISION_WIDTH=64,SCP_VISION_HEIGHT=48,SCP_VISION_INTERVAL=180;
+ const scpVisionTarget=new T.WebGLRenderTarget(SCP_VISION_WIDTH,SCP_VISION_HEIGHT,{depthBuffer:true,stencilBuffer:false});
+ scpVisionTarget.texture.colorSpace=T.SRGBColorSpace;
+ const scpVisionPixels=new Uint8Array(SCP_VISION_WIDTH*SCP_VISION_HEIGHT*4);
+ let scpVisionLastCapture=0,scpVisionCursor=0;
+ function captureSCPAgentVision(agents,now){
+  if(now-scpVisionLastCapture<SCP_VISION_INTERVAL||!agents.length)return;
+  let obj=null;
+  for(let tries=0;tries<agents.length;tries++){
+   const candidate=agents[scpVisionCursor++%agents.length];
+   if(candidate?.position&&candidate.visible!==false&&candidate.userData?.dead!==true){obj=candidate;break}
+  }
+  if(!obj)return;
+  const ud=obj.userData||(obj.userData={});
+  if(!ud.visionCamera){
+   const c=new T.PerspectiveCamera(88,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
+   c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,Math.PI,0);
+   obj.add(c);ud.visionCamera=c;
+  }
+  const camera=ud.visionCamera;
+  camera.position.set(0,1.18,0);camera.rotation.set(0,Math.PI,0);
+  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+  const previousTarget=renderer.getRenderTarget(),previousViewport=renderer.getViewport(new T.Vector4());
+  const previousScissor=renderer.getScissor(new T.Vector4()),previousScissorTest=renderer.getScissorTest();
+  const previousAutoClear=renderer.autoClear,previousClearColor=renderer.getClearColor(new T.Color()),previousClearAlpha=renderer.getClearAlpha();
+  try{
+   renderer.autoClear=true;renderer.setRenderTarget(scpVisionTarget);renderer.setViewport(0,0,SCP_VISION_WIDTH,SCP_VISION_HEIGHT);
+   renderer.setScissorTest(false);renderer.clear(true,true,true);renderer.render(scene,camera);
+   renderer.readRenderTargetPixels(scpVisionTarget,0,0,SCP_VISION_WIDTH,SCP_VISION_HEIGHT,scpVisionPixels);
+   // Extract inexpensive visual features from the captured RGB image.
+   let luminance=0,bright=0,edge=0,red=0,green=0,blue=0,samples=0,previous=0;
+   for(let y=2;y<SCP_VISION_HEIGHT-2;y+=2)for(let x=2;x<SCP_VISION_WIDTH-2;x+=2){
+    const i=(y*SCP_VISION_WIDTH+x)*4,r=scpVisionPixels[i],g=scpVisionPixels[i+1],b=scpVisionPixels[i+2];
+    const l=(r*.2126+g*.7152+b*.0722)/255;
+    luminance+=l;if(l>.32)bright++;red+=r;green+=g;blue+=b;samples++;
+    const right=(scpVisionPixels[i+4]*.2126+scpVisionPixels[i+5]*.7152+scpVisionPixels[i+6]*.0722)/255;
+    const down=(scpVisionPixels[i+SCP_VISION_WIDTH*4]*.2126+scpVisionPixels[i+SCP_VISION_WIDTH*4+1]*.7152+scpVisionPixels[i+SCP_VISION_WIDTH*4+2]*.0722)/255;
+    edge+=Math.abs(l-right)+Math.abs(l-down);previous=l;
+   }
+   ud.visualVision={capturedAt:now,width:SCP_VISION_WIDTH,height:SCP_VISION_HEIGHT,
+    pixels:new Uint8Array(scpVisionPixels),meanLuminance:samples?luminance/samples:0,
+    brightPixelRatio:samples?bright/samples:0,edgeStrength:samples?edge/(samples*2):0,
+    averageRGB:samples?{r:red/samples,g:green/samples,b:blue/samples}:{r:0,g:0,b:0}};
+   ud.visionFrameCount=(ud.visionFrameCount||0)+1;
+   ud.visionStatus='captured';
+   scpVisionLastCapture=now;
+  }catch(err){ud.visionStatus='capture-error';ud.visionError=String(err?.message||err)}
+  finally{
+   renderer.setRenderTarget(previousTarget);renderer.setViewport(previousViewport);renderer.setScissor(previousScissor);
+   renderer.setScissorTest(previousScissorTest);renderer.autoClear=previousAutoClear;
+   renderer.setClearColor(previousClearColor,previousClearAlpha);
+  }
+ }
+
 function moveColliding(obj,dx,dz,r=.4){let x=obj.position.x,z=obj.position.z,moved=false;if(!hit(x+dx,z,r)){obj.position.x=x+dx;moved=true}if(!hit(obj.position.x,z+dz,r)){obj.position.z=z+dz;moved=true}return moved}
 /* JSON-grid ray steering: sample the baked/live facility grid along the intended move.
    When a ray hits a blocked cell, fan out alternate angles and pick the clearest route. */
@@ -2970,6 +3027,8 @@ function frame(now){
    updateSCPGravity(playerObj,dt,true);updateSCPGravity(bad,dt);allies.forEach(a=>{if(a.userData.hp>0&&!a.userData.dead)updateSCPGravity(a,dt)});zombies.forEach(z=>updateSCPGravity(z,dt));
    // Sample bumper contacts after all agents have moved this frame.
    updateSCPBumperSensors(playerObj,'player',now);updateSCPBumperSensors(bad,'scp',now);allies.forEach(a=>{if(a.userData.hp>0&&!a.userData.dead)updateSCPBumperSensors(a,'survivor',now)});zombies.forEach(z=>updateSCPBumperSensors(z,'zombie',now));
+   // Capture actual low-resolution rendered vision, rotating through agents.
+   captureSCPAgentVision([playerObj,bad,...allies.filter(a=>a.userData.hp>0&&!a.userData.dead),...zombies],now);
    document.querySelector('#stats').innerHTML='PLAYER HP '+Math.ceil(playerHP)+'%<br>SURVIVORS '+allies.filter(a=>a.userData.hp>0).map(a=>Math.ceil(a.userData.hp)).join('/')+' HP<br>BOSS '+Math.ceil(bossHP)+' / '+bossMax+' HP ('+Math.ceil(bossHP/bossMax*100)+'%)<br>ALLIES '+allies.length+' · ZOMBIES '+zombies.length+'<br>STAMINA '+Math.floor(stam)+'%';
   document.querySelector('#msg').textContent=dist<12?'Footsteps nearby…':bossHP<=0?'BOSS DEFEATED':'';
  }
