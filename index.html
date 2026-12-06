@@ -713,6 +713,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  }
  const goal={x:target.position.x,y:p.y,z:target.position.z};
  const scan=scpSpinRayDetect(obj,obstacles,fd);
+ const boxContact=updateSCPAgentBoxSensor(obj,obstacles,now);
  const rememberedBlocker=Math.abs(target.position.y-p.y)<=1.1?scpRememberedPathBlocker(obj,target,obstacles):null;
  // Immediate bumper response: don't wait for the long-range candidate plan or
  // the slow camera-capture rotation. Detect a wall in the agent's swept body
@@ -734,11 +735,13 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  }
  const bumper=ud.bumperContact;
  const bumperFresh=bumper&&now-(bumper.at||0)<260;
- if(urgent||bumperFresh){
-  const obstacle=urgent||bumper.obstacle;
+ if(urgent||bumperFresh||boxContact){
+  const obstacle=urgent||boxContact?.obstacle||bumper.obstacle;
   const ox=(obstacle.minX+obstacle.maxX)*.5,oz=(obstacle.minZ+obstacle.maxZ)*.5;
   let awayX=p.x-ox,awayZ=p.z-oz,awayLen=Math.hypot(awayX,awayZ);
-  if(awayLen<.001&&bumper?.normal){awayX=bumper.normal.x;awayZ=bumper.normal.z;awayLen=Math.hypot(awayX,awayZ)}
+  const sensorNormal=boxContact?.normal||bumper?.normal;
+  if(awayLen<.001&&sensorNormal){awayX=sensorNormal.x;awayZ=sensorNormal.z;awayLen=Math.hypot(awayX,awayZ)}
+  if(boxContact&&awayLen>.001){awayX=awayX*.35+boxContact.normal.x*.65;awayZ=awayZ*.35+boxContact.normal.z*.65;awayLen=Math.hypot(awayX,awayZ)}
   if(awayLen<.001){awayX=-fx;awayZ=-fz;awayLen=1}
   awayX/=awayLen;awayZ/=awayLen;
   const base=Math.atan2(target.position.x-p.x,target.position.z-p.z);
@@ -1813,6 +1816,43 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
  function setSCPSensorCameraGizmosVisible(visible){
   scpSensorCameraGizmosVisible=!!visible;
   for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;
+ }
+ // Per-agent oriented box sensor. The wireframe is the same volume used by
+ // collision sensing: nearby obstacle AABBs are transformed into agent space
+ // and tested against this forward-facing box.
+ const SCP_AGENT_BOX_HALF={x:1.2,y:1.05,z:1.55};
+ const SCP_AGENT_BOX_CENTER_Z=1.15;
+ function updateSCPAgentBoxSensor(obj,obstacles,now){
+  const ud=obj.userData||(obj.userData={}),h=Number.isFinite(obj.rotation?.y)?obj.rotation.y:0;
+  if(!ud.boxSensorGizmo){
+   const geo=new T.BoxGeometry(SCP_AGENT_BOX_HALF.x*2,SCP_AGENT_BOX_HALF.y*2,SCP_AGENT_BOX_HALF.z*2);
+   const mat=new T.MeshBasicMaterial({color:0x36e6ff,wireframe:true,transparent:true,opacity:.9,depthWrite:false});
+   const mesh=new T.Mesh(geo,mat);mesh.name='AgentBoxSensorGizmo';mesh.position.set(0,1.05,SCP_AGENT_BOX_CENTER_Z);
+   obj.add(mesh);ud.boxSensorGizmo=mesh;mesh.visible=scpSensorCameraGizmosVisible;
+  }
+  const sensor=ud.boxSensorGizmo;sensor.visible=scpSensorCameraGizmosVisible;
+  let best=null,bestPen=Infinity;
+  const c=Math.cos(h),sn=Math.sin(h),cx=obj.position.x+sn*SCP_AGENT_BOX_CENTER_Z,cz=obj.position.z+c*SCP_AGENT_BOX_CENTER_Z;
+  for(const o of obstacles){
+   const ox=(o.minX+o.maxX)*.5-cx,oz=(o.minZ+o.maxZ)*.5-cz;
+   const lx=ox*c-oz*sn,lz=ox*sn+oz*c;
+   const ex=(o.maxX-o.minX)*.5,ez=(o.maxZ-o.minZ)*.5;
+   const rx=Math.abs(c)*ex+Math.abs(sn)*ez,rz=Math.abs(sn)*ex+Math.abs(c)*ez;
+   const px=SCP_AGENT_BOX_HALF.x+rx-Math.abs(lx),pz=SCP_AGENT_BOX_HALF.z+rz-Math.abs(lz);
+   if(px<=0||pz<=0)continue;
+   const py=SCP_AGENT_BOX_HALF.y+Math.max(.25,(o.h||1.8)*.5)-Math.abs((o.y||0)+Math.max(.25,(o.h||1.8)*.5)-1.05);
+   if(py<=0)continue;
+   const penetration=Math.min(px,pz);
+   if(penetration<bestPen){
+    bestPen=penetration;
+    let nx=0,nz=0;
+    if(px<pz){const sign=lx>=0?1:-1;nx=sign*c;nz=-sign*sn}
+    else{const sign=lz>=0?1:-1;nx=sign*sn;nz=sign*c}
+    best={obstacle:{minX:o.minX,maxX:o.maxX,minZ:o.minZ,maxZ:o.maxZ},normal:{x:nx,z:nz},penetration,at:now};
+   }
+  }
+  ud.boxSensorContact=best;
+  return best;
  }
  function updateSCPSensorCameraGizmos(agents){
   for(const obj of agents){
