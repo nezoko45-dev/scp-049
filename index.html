@@ -733,7 +733,54 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
    ud.candidateRayEnd=null;ud.candidatePlan=null;ud.candidateMovePhase='map-replan';
   }
  }
- const chosen=plan.best;
+ let chosen=plan.best;
+ // Use the captured agent-camera frame to identify obstacle bounds that occupy
+ // the forward view, then bias the existing candidate steering around them.
+ // The camera supplies the view/frustum; the real obstacle AABBs supply safe
+ // geometry so avoidance does not depend on guessing depth from RGB pixels.
+ const vision=ud.visualVision,visionCamera=ud.visionCamera;
+ if(vision&&visionCamera&&now-vision.capturedAt<900){
+  visionCamera.updateMatrixWorld(true);
+  const projected=[];
+  for(const o of obstacles){
+   const cx=(o.minX+o.maxX)*.5,cz=(o.minZ+o.maxZ)*.5;
+   const center=new T.Vector3(cx,obj.position.y+1.0,cz).project(visionCamera);
+   if(center.z< -1||center.z>1||center.x< -1.15||center.x>1.15)continue;
+   const dx=cx-p.x,dz=cz-p.z,forward=dx*Math.sin(obj.rotation.y)+dz*Math.cos(obj.rotation.y);
+   const lateral=dx*Math.cos(obj.rotation.y)-dz*Math.sin(obj.rotation.y);
+   const distance=Math.hypot(dx,dz);
+   if(forward>.25&&forward<7.5&&Math.abs(lateral)<forward*.9+1.0){
+    projected.push({o,forward,lateral,distance,screenX:center.x});
+   }
+  }
+  if(projected.length){
+   projected.sort((a,b)=>a.distance-b.distance);
+   const blocker=projected[0],base=Math.atan2(target.position.x-p.x,target.position.z-p.z);
+   let visionBest=null,visionScore=-Infinity;
+   for(const offset of [0, -28, 28, -48, 48, -70, 70, -92, 92, 125, -125]){
+    const angle=base+offset*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
+    const reach=Math.min(2.6,Math.max(1.35,blocker.forward*.62));
+    const q={x:p.x+vx*reach,y:p.y,z:p.z+vz*reach};
+    if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,.58)||!scpCandidateSegmentClear(p,q,obstacles,.58))continue;
+    const progress=((target.position.x-q.x)*(target.position.x-p.x)+(target.position.z-q.z)*(target.position.z-p.z));
+    const alignment=vx*Math.sin(base)+vz*Math.cos(base);
+    const side=lateral=>Math.sign(lateral||1);
+    const desiredSide=blocker.screenX>=0?-1:1;
+    const screenSide=(vx*Math.cos(obj.rotation.y)-vz*Math.sin(obj.rotation.y));
+    const clearance=projected.reduce((sum,item)=>{
+     const ox=item.o,px=T.MathUtils.clamp(q.x,ox.minX-.7,ox.maxX+.7),pz=T.MathUtils.clamp(q.z,ox.minZ-.7,ox.maxZ+.7);
+     return sum+Math.min(2,Math.hypot(q.x-px,q.z-pz));
+    },0);
+    const score=alignment*2.4+clearance*.9+screenSide*desiredSide*.65+progress*.015;
+    if(score>visionScore){visionScore=score;visionBest=q}
+   }
+   if(visionBest){
+    chosen=visionBest;
+    ud.visionAvoidance={at:now,obstacleDistance:blocker.distance,screenX:blocker.screenX,side:visionBest.x-p.x<0?'left':'right'};
+    ud.navigationMode='camera-guided-obstacle-avoidance';
+   }
+  }
+ }
  if(!chosen){
   // Last-resort recovery: if the planner has no reachable candidate, probe
   // short cardinal/diagonal moves and take the clear one that best reduces
