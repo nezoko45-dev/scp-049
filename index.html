@@ -745,14 +745,21 @@ function scpVisionObjectOnScreen(obj,obstacles){
  const locked=obj.userData.visionAvoidance?.obstacle;
  const candidates=obstacles||scp3DNearbyObstacles(obj.position.x,obj.position.z,24);
  const projectObstacle=o=>{
+  const centerWorld=new T.Vector3(o.x,o.y,o.z);
+  // Three.js cameras look down local -Z. Reject objects whose centers are
+  // behind the NPC, even if their projected bounds wrap onto the screen.
+  const centerLocal=camera.worldToLocal(centerWorld.clone());
+  if(centerLocal.z>=-.05)return null;
   const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity,front=false;
   for(const x of [minX,maxX])for(const y of [minY,maxY])for(const z of [minZ,maxZ]){
-   const q=new T.Vector3(x,y,z).project(camera);
+   const point=new T.Vector3(x,y,z),local=camera.worldToLocal(point.clone());
+   if(local.z>=-.05)continue;
+   const q=point.project(camera);
    if(q.z>=-1&&q.z<=1){front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);top=Math.min(top,q.y);bottom=Math.max(bottom,q.y)}
   }
   if(!front||right< -1||left>1||top< -1||bottom>1)return null;
-  const center=new T.Vector3(o.x,o.y,o.z).project(camera);
+  const center=centerWorld.project(camera);
   const screenX=T.MathUtils.clamp((Math.max(-1,left)+Math.min(1,right))*.5,-1,1);
   const area=Math.max(0,Math.min(1,right)-Math.max(-1,left))*Math.max(0,Math.min(1,bottom)-Math.max(-1,top));
   const distance=Math.hypot(o.x-obj.position.x,o.z-obj.position.z);
@@ -1933,7 +1940,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
    for(const obj of active){
     const ud=obj.userData||(obj.userData={});
     if(!ud.visionCamera){
-     const c=new T.PerspectiveCamera(88,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
+     const c=new T.PerspectiveCamera(60,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
      c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,Math.PI,0);
      obj.add(c);ud.visionCamera=c;
     }
