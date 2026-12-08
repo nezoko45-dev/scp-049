@@ -812,14 +812,25 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);
   ud.navigationMode='camera-waiting-for-frame';return false;
  }
+ // Convert the objects actually inside this agent's 60-degree camera view
+ // into screen-visible obstacle bounds. A candidate is usable only when its
+ // entire travel corridor clears those visible objects, not merely when its
+ // destination happens to be on walkable floor.
+ const nearby=scp3DNearbyObstacles(p.x,p.z,24);
+ const visibleObstacles=[];
+ for(const obstacle of nearby){
+  const seen=scpVisionObjectOnScreen(obj,[obstacle]);
+  if(seen)visibleObstacles.push(obstacle);
+ }
  let best=null,bestScore=Infinity;
  for(const c of map.cells){
   if(c.state!=='walkable'||c.forward<.65)continue;
   const travel=Math.hypot(c.x-p.x,c.z-p.z);
   if(travel<.55||travel>8.2)continue;
-  // The destination itself is a camera-classified walkable sample.
-  // Do not demand a continuous chain of nearby samples: the sparse vision
-  // grid naturally has gaps between rows and columns.
+  const candidate={x:c.x,y:p.y,z:c.z};
+  // Screen-visible walls/props veto candidates whose route crosses their
+  // expanded bounds. This is camera-frustum object checking, not target rays.
+  if(!scpCandidateSegmentClear(p,candidate,visibleObstacles,.58,obj))continue;
   const remaining=Math.hypot(target.position.x-c.x,target.position.z-c.z);
   const progress=distance-remaining;
   const headingPenalty=Math.abs(c.side||0)*.12;
@@ -844,8 +855,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }
  const moveX=gx/gl,moveZ=gz/gl,step=Math.min(speed*fd,gl);
  const nextX=p.x+moveX*step,nextZ=p.z+moveZ*step;
- // The next frame will capture a fresh camera mask and choose again.
- // Keep this movement step short so every decision is rapidly re-evaluated.
+ // Recheck the exact movement step against every obstacle currently visible
+ // in the camera. If the view is blocked, stop and let the next frame choose
+ // another screen-visible opening instead of tunnelling through the object.
+ if(!scpCandidateSegmentClear(p,{x:nextX,y:p.y,z:nextZ},visibleObstacles,.58,obj)){
+  v.multiplyScalar(Math.exp(-8*fd));
+  ud.cameraTargetCandidate=null;
+  ud.navigationMode='camera-visible-obstacle-blocked';
+  return false;
+ }
+ // Keep each step short and re-evaluate the camera view on the next frame.
  p.x=nextX;p.z=nextZ;v.set(moveX*speed,0,moveZ*speed);
  turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
  ud.navigationMode='camera-only-vision';
