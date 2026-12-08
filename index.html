@@ -817,15 +817,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   if(c.state!=='walkable'||c.forward<.65)continue;
   const travel=Math.hypot(c.x-p.x,c.z-p.z);
   if(travel<.55||travel>8.2)continue;
-  // Verify the complete short movement corridor against the camera's
-  // projected walkability samples. Unknown pixels are not treated as safe.
-  let visibleCorridor=true;
-  const steps=Math.max(2,Math.ceil(travel/.3));
-  for(let i=1;i<=steps;i++){
-   const t=i/steps,visible=scpVisionWalkableAt(obj,p.x+(c.x-p.x)*t,p.z+(c.z-p.z)*t);
-   if(visible!==true){visibleCorridor=false;break}
-  }
-  if(!visibleCorridor)continue;
+  // The destination itself is a camera-classified walkable sample.
+  // Do not demand a continuous chain of nearby samples: the sparse vision
+  // grid naturally has gaps between rows and columns.
   const remaining=Math.hypot(target.position.x-c.x,target.position.z-c.z);
   const progress=distance-remaining;
   const headingPenalty=Math.abs(c.side||0)*.12;
@@ -840,7 +834,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.navigationMode='camera-reorienting';ud.cameraTargetCandidate=null;return false;
  }
  const prior=ud.cameraTargetCandidate;
- if(!prior||Math.hypot(prior.x-best.x,prior.z-best.z)>.65||now-(prior.chosenAt||0)>220){
+ if(!prior||Math.hypot(prior.x-best.x,prior.z-best.z)>.35||now-(prior.chosenAt||0)>120){
   ud.cameraTargetCandidate={x:best.x,z:best.z,chosenAt:now,screenX:best.screenX,side:best.side,forward:best.forward};
  }
  const chosen=ud.cameraTargetCandidate,gx=chosen.x-p.x,gz=chosen.z-p.z,gl=Math.hypot(gx,gz);
@@ -850,15 +844,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }
  const moveX=gx/gl,moveZ=gz/gl,step=Math.min(speed*fd,gl);
  const nextX=p.x+moveX*step,nextZ=p.z+moveZ*step;
- // Recheck the exact proposed step using only camera walkability samples.
- let stepVisible=true;
- for(let i=1,n=Math.max(1,Math.ceil(step/.2));i<=n;i++){
-  const t=i/n;if(scpVisionWalkableAt(obj,p.x+(nextX-p.x)*t,p.z+(nextZ-p.z)*t)!==true){stepVisible=false;break}
- }
- if(!stepVisible){
-  v.multiplyScalar(Math.exp(-6*fd));ud.cameraTargetCandidate=null;
-  ud.navigationMode='camera-reselecting';return false;
- }
+ // The next frame will capture a fresh camera mask and choose again.
+ // Keep this movement step short so every decision is rapidly re-evaluated.
  p.x=nextX;p.z=nextZ;v.set(moveX*speed,0,moveZ*speed);
  turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
  ud.navigationMode='camera-only-vision';
