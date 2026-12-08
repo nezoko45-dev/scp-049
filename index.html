@@ -801,93 +801,70 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='target-reached';ud.wallBypass=null;return false}
- const now=performance.now();
- let obstacles=ud.navObstacleCache;
- if(!obstacles||now-(ud.navObstacleCacheAt||0)>180||Math.hypot(p.x-(ud.navObstacleCacheX??Infinity),p.z-(ud.navObstacleCacheZ??Infinity))>1.0){
-  obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(96,Math.max(24,distance+4)));
-  ud.navObstacleCache=obstacles;ud.navObstacleCacheAt=now;ud.navObstacleCacheX=p.x;ud.navObstacleCacheZ=p.z;
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
+  v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='camera-target-reached';ud.cameraTargetCandidate=null;return false;
  }
- const len=distance||1,targetX=dx/len,targetZ=dz/len,lookAhead=Math.min(8,Math.max(2.2,distance));
- const rayEnd={x:p.x+targetX*lookAhead,y:p.y,z:p.z+targetZ*lookAhead};
- const targetRayClear=scpCandidateSegmentClear(p,rayEnd,obstacles,.58,obj);
- let touched=null,touchedT=Infinity;
- // Find the first actual AABB touched by the target ray. Obstacle records are
- // centered x/z plus width/depth; do not use nonexistent minX/maxX fields.
- for(const o of obstacles){
-  if(p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-  const minX=o.x-o.w*.5-.58,maxX=o.x+o.w*.5+.58,minZ=o.z-o.d*.5-.58,maxZ=o.z+o.d*.5+.58;
-  let t0=0,t1=1;
-  const clip=(a,b)=>{if(Math.abs(a)<1e-9)return b>=0;const t=b/a;if(a<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
-  if(clip(-targetX,p.x-minX)&&clip(targetX,maxX-p.x)&&clip(-targetZ,p.z-minZ)&&clip(targetZ,maxZ-p.z)&&t0<=t1&&t0<touchedT){touched=o;touchedT=t0}
+ const map=ud.visionWalkability,now=performance.now();
+ // No target rays, wall rays, obstacle scans, or geometric route planner:
+ // movement decisions come exclusively from the agent's latest camera mask.
+ if(!map||now-map.capturedAt>650||!map.cells?.length){
+  v.multiplyScalar(Math.exp(-7*fd));
+  if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);
+  ud.navigationMode='camera-waiting-for-frame';return false;
  }
- let waypoint=null,usingWall=false,usingVision=false;
- if(!targetRayClear&&touched){
-  const same=ud.wallBypass&&ud.wallBypass.obstacle===touched;
-  if(same&&Math.hypot(p.x-ud.wallBypass.point.x,p.z-ud.wallBypass.point.z)>.42){
-   waypoint=ud.wallBypass.point;
-  }else{
-   // Four corner candidates wrap around the exact object touched by the ray.
-   // Each corner is offset beyond the NPC's collision radius.
-   const hx=touched.w*.5+.78,hz=touched.d*.5+.78;
-   const corners=[
-    {x:touched.x-hx,z:touched.z-hz,side:'near-left',id:0},
-    {x:touched.x+hx,z:touched.z-hz,side:'near-right',id:1},
-    {x:touched.x+hx,z:touched.z+hz,side:'far-right',id:2},
-    {x:touched.x-hx,z:touched.z+hz,side:'far-left',id:3}
-   ];
-   let best=null,bestScore=Infinity;
-   for(const c of corners){
-    if(c.id===ud.wallBypassLastCorner)continue;
-    if(!scpCandidatePointClear(c.x,c.z,p.y,obstacles,.58,obj))continue;
-    const q={x:c.x,y:p.y,z:c.z};
-    if(!scpCandidateSegmentClear(p,q,obstacles,.58,obj))continue;
-    const toTarget=Math.hypot(target.position.x-c.x,target.position.z-c.z);
-    const targetClear=scpCandidateSegmentClear(q,target.position,obstacles,.58,obj);
-    const travel=Math.hypot(c.x-p.x,c.z-p.z);
-    const score=travel+toTarget*.28+(targetClear?0:4);
-    if(score<bestScore){bestScore=score;best={x:c.x,z:c.z,side:c.side,targetClear}}
-   }
-   if(best){ud.wallBypass={obstacle:touched,point:{x:best.x,z:best.z},side:best.side,cornerId:best.id};waypoint=ud.wallBypass.point}
+ let best=null,bestScore=Infinity;
+ for(const c of map.cells){
+  if(c.state!=='walkable'||c.forward<.65)continue;
+  const travel=Math.hypot(c.x-p.x,c.z-p.z);
+  if(travel<.55||travel>8.2)continue;
+  // Verify the complete short movement corridor against the camera's
+  // projected walkability samples. Unknown pixels are not treated as safe.
+  let visibleCorridor=true;
+  const steps=Math.max(2,Math.ceil(travel/.3));
+  for(let i=1;i<=steps;i++){
+   const t=i/steps,visible=scpVisionWalkableAt(obj,p.x+(c.x-p.x)*t,p.z+(c.z-p.z)*t);
+   if(visible!==true){visibleCorridor=false;break}
   }
-  if(waypoint)usingWall=true;
-  // Use the live camera's walkability cells as target-directed movement candidates.
-  const cameraCandidate=scpVisionTargetCandidate(obj,target,obstacles);
-  if(cameraCandidate){
-   const prior=ud.cameraTargetCandidate;
-   if(!prior||prior.obstacle!==touched||Math.hypot(prior.x-cameraCandidate.x,prior.z-cameraCandidate.z)>.9||now-(prior.chosenAt||0)>420){
-    ud.cameraTargetCandidate={...cameraCandidate,obstacle:touched,chosenAt:now};
-   }
-   const chosen=ud.cameraTargetCandidate;
-   if(scpCandidateSegmentClear(p,{x:chosen.x,y:p.y,z:chosen.z},obstacles,.58,obj)){
-    waypoint={x:chosen.x,z:chosen.z};usingWall=false;usingVision=true;
-   }
-  }else ud.cameraTargetCandidate=null;
+  if(!visibleCorridor)continue;
+  const remaining=Math.hypot(target.position.x-c.x,target.position.z-c.z);
+  const progress=distance-remaining;
+  const headingPenalty=Math.abs(c.side||0)*.12;
+  const score=travel+remaining*.72-Math.max(-1.5,progress)*1.25+headingPenalty;
+  if(score<bestScore){bestScore=score;best=c}
  }
- // Once the ray no longer touches the bypassed object, release the corner
- // waypoint and return to straight target pursuit.
- if(targetRayClear||!touched){ud.wallBypass=null;ud.wallBypassLastCorner=null;waypoint=null;usingWall=false}
- // Camera vision has priority over the target ray: keep steering laterally
- // until the obstacle's projected bounds are no longer inside this NPC's view.
- const visionGoal=(!targetRayClear&&touched)?scpVisionSteeringGoal(obj,obstacles,fd,speed,touched):null;
- if(visionGoal&&!usingVision){waypoint={x:visionGoal.x,z:visionGoal.z};usingWall=false;usingVision=true}
- let goal=waypoint||{x:target.position.x,z:target.position.z};
- let gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz);
- if(gl<.0001){ud.wallBypass=null;goal={x:target.position.x,z:target.position.z};gx=goal.x-p.x;gz=goal.z-p.z;gl=Math.hypot(gx,gz)||1;usingWall=false}
- let moveX=gx/gl,moveZ=gz/gl;
- const step=Math.min(speed*fd,gl),next={x:p.x+moveX*step,y:p.y,z:p.z+moveZ*step};
- if(!scpCandidateSegmentClear(p,next,obstacles,.58,obj)){
-  // Replan the corner instead of blending a blocked direction into the wall.
-  ud.wallBypass=null;v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='wall-corner-replan';return false;
+ if(!best){
+  // If the target is outside the camera's forward view, turn toward it in
+  // place. The next camera frame then exposes fresh candidates in that direction.
+  v.multiplyScalar(Math.exp(-7*fd));
+  if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);
+  ud.navigationMode='camera-reorienting';ud.cameraTargetCandidate=null;return false;
  }
- p.x=next.x;p.z=next.z;
- v.set(moveX*speed,0,moveZ*speed);turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
- ud.navigationMode=usingVision?'camera-screen-object-avoidance':(usingWall?'wall-ray-corner-follow':'target-ray-pursuit');
- ud.visionSteering=usingVision?{active:true,side:ud.visionAvoidance?.side??0}:null;
- ud.targetRay={x:targetX,z:targetZ};
- ud.wallGuidanceRay=usingWall?{x:moveX,z:moveZ}:null;
- ud.wallTouchedObject=usingWall?{x:touched.x,z:touched.z,w:touched.w,d:touched.d}:null;
- if(usingWall&&Math.hypot(p.x-waypoint.x,p.z-waypoint.z)<.42){ud.wallBypassLastCorner=ud.wallBypass?.cornerId??null;ud.wallBypass=null;}
+ const prior=ud.cameraTargetCandidate;
+ if(!prior||Math.hypot(prior.x-best.x,prior.z-best.z)>.65||now-(prior.chosenAt||0)>220){
+  ud.cameraTargetCandidate={x:best.x,z:best.z,chosenAt:now,screenX:best.screenX,side:best.side,forward:best.forward};
+ }
+ const chosen=ud.cameraTargetCandidate,gx=chosen.x-p.x,gz=chosen.z-p.z,gl=Math.hypot(gx,gz);
+ if(gl<.18){
+  ud.cameraTargetCandidate=null;v.multiplyScalar(Math.exp(-4*fd));
+  ud.navigationMode='camera-refreshing-view';return false;
+ }
+ const moveX=gx/gl,moveZ=gz/gl,step=Math.min(speed*fd,gl);
+ const nextX=p.x+moveX*step,nextZ=p.z+moveZ*step;
+ // Recheck the exact proposed step using only camera walkability samples.
+ let stepVisible=true;
+ for(let i=1,n=Math.max(1,Math.ceil(step/.2));i<=n;i++){
+  const t=i/n;if(scpVisionWalkableAt(obj,p.x+(nextX-p.x)*t,p.z+(nextZ-p.z)*t)!==true){stepVisible=false;break}
+ }
+ if(!stepVisible){
+  v.multiplyScalar(Math.exp(-6*fd));ud.cameraTargetCandidate=null;
+  ud.navigationMode='camera-reselecting';return false;
+ }
+ p.x=nextX;p.z=nextZ;v.set(moveX*speed,0,moveZ*speed);
+ turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
+ ud.navigationMode='camera-only-vision';
+ ud.visionSteering={active:true,side:chosen.side??0,screenX:chosen.screenX??.5};
+ ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;
+ ud.wallBypass=null;ud.wallBypassLastCorner=null;
  return step>.0001;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
