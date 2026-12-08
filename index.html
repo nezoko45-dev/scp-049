@@ -773,9 +773,11 @@ function scpVisionObjectOnScreen(obj,obstacles){
  }
  return best;
 }
-function scpVisionSteeringGoal(obj,obstacles,fd,speed){
+function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
- if(!visible){ud.visionAvoidance=null;return null}
+ // Vision is an avoidance cue, not a roaming command: only steer away when
+ // the object on camera is also the object blocking the route to the target.
+ if(!visible||!blockingObstacle||visible.obstacle!==blockingObstacle){ud.visionAvoidance=null;return null}
  let state=ud.visionAvoidance;
  if(!state||state.obstacle!==visible.obstacle){
   // Choose a world-space escape direction once. Never rotate this direction
@@ -855,7 +857,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  if(targetRayClear||!touched){ud.wallBypass=null;ud.wallBypassLastCorner=null;waypoint=null;usingWall=false}
  // Camera vision has priority over the target ray: keep steering laterally
  // until the obstacle's projected bounds are no longer inside this NPC's view.
- const visionGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed);
+ const visionGoal=(!targetRayClear&&touched)?scpVisionSteeringGoal(obj,obstacles,fd,speed,touched):null;
  if(visionGoal){waypoint={x:visionGoal.x,z:visionGoal.z};usingWall=false;usingVision=true}
  let goal=waypoint||{x:target.position.x,z:target.position.z};
  let gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz);
