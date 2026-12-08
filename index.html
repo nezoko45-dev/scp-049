@@ -851,6 +851,18 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
    if(best){ud.wallBypass={obstacle:touched,point:{x:best.x,z:best.z},side:best.side,cornerId:best.id};waypoint=ud.wallBypass.point}
   }
   if(waypoint)usingWall=true;
+  // Use the live camera's walkability cells as target-directed movement candidates.
+  const cameraCandidate=scpVisionTargetCandidate(obj,target,obstacles);
+  if(cameraCandidate){
+   const prior=ud.cameraTargetCandidate;
+   if(!prior||prior.obstacle!==touched||Math.hypot(prior.x-cameraCandidate.x,prior.z-cameraCandidate.z)>.9||now-(prior.chosenAt||0)>420){
+    ud.cameraTargetCandidate={...cameraCandidate,obstacle:touched,chosenAt:now};
+   }
+   const chosen=ud.cameraTargetCandidate;
+   if(scpCandidateSegmentClear(p,{x:chosen.x,y:p.y,z:chosen.z},obstacles,.58,obj)){
+    waypoint={x:chosen.x,z:chosen.z};usingWall=false;usingVision=true;
+   }
+  }else ud.cameraTargetCandidate=null;
  }
  // Once the ray no longer touches the bypassed object, release the corner
  // waypoint and return to straight target pursuit.
@@ -858,7 +870,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  // Camera vision has priority over the target ray: keep steering laterally
  // until the obstacle's projected bounds are no longer inside this NPC's view.
  const visionGoal=(!targetRayClear&&touched)?scpVisionSteeringGoal(obj,obstacles,fd,speed,touched):null;
- if(visionGoal){waypoint={x:visionGoal.x,z:visionGoal.z};usingWall=false;usingVision=true}
+ if(visionGoal&&!usingVision){waypoint={x:visionGoal.x,z:visionGoal.z};usingWall=false;usingVision=true}
  let goal=waypoint||{x:target.position.x,z:target.position.z};
  let gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz);
  if(gl<.0001){ud.wallBypass=null;goal={x:target.position.x,z:target.position.z};gx=goal.x-p.x;gz=goal.z-p.z;gl=Math.hypot(gx,gz)||1;usingWall=false}
@@ -1998,6 +2010,23 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   return best&&bestD<1.05?best.state==='walkable':null;
  }
 
+function scpVisionTargetCandidate(obj,target,obstacles){
+ const map=obj?.userData?.visionWalkability;
+ if(!map||performance.now()-map.capturedAt>650||!map.cells?.length||!target?.position)return null;
+ const currentDistance=Math.hypot(target.position.x-obj.position.x,target.position.z-obj.position.z);
+ let best=null,bestScore=Infinity;
+ for(const c of map.cells){
+  if(c.state!=='walkable'||c.forward<.7)continue;
+  const travel=Math.hypot(c.x-obj.position.x,c.z-obj.position.z);
+  if(travel<.65||travel>8.2)continue;
+  if(!scpCandidatePointClear(c.x,c.z,obj.position.y,obstacles,.58,obj))continue;
+  if(!scpCandidateSegmentClear(obj.position,{x:c.x,y:obj.position.y,z:c.z},obstacles,.58,obj))continue;
+  const remaining=Math.hypot(target.position.x-c.x,target.position.z-c.z),progress=currentDistance-remaining;
+  const score=travel+remaining*.72-Math.max(-1.5,progress)*1.25+Math.abs(c.side||0)*.12;
+  if(score<bestScore){bestScore=score;best={x:c.x,z:c.z,screenX:c.screenX,forward:c.forward,side:c.side,score}}
+ }
+ return best;
+}
 function moveColliding(obj,dx,dz,r=.4){let x=obj.position.x,z=obj.position.z,moved=false;if(!hit(x+dx,z,r)){obj.position.x=x+dx;moved=true}if(!hit(obj.position.x,z+dz,r)){obj.position.z=z+dz;moved=true}return moved}
 /* JSON-grid ray steering: sample the baked/live facility grid along the intended move.
    When a ray hits a blocked cell, fan out alternate angles and pick the clearest route. */
