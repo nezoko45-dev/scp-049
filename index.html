@@ -233,7 +233,36 @@ function scpClippedNavInside(x,z){
  return false;
 }
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
-const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);const renderer=new T.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
+const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);
+// Create WebGL explicitly with conservative settings. Some Chrome/Windows GPU
+// configurations fail when high-performance is requested; retry WebGL2/WebGL
+// with low-power/default settings before reporting a browser-level failure.
+function createSCPRenderer(){
+ const attempts=[
+  {kind:'webgl2',attrs:{alpha:false,antialias:false,depth:true,stencil:false,powerPreference:'low-power',failIfMajorPerformanceCaveat:false}},
+  {kind:'webgl',attrs:{alpha:false,antialias:false,depth:true,stencil:false,powerPreference:'low-power',failIfMajorPerformanceCaveat:false}},
+  {kind:'experimental-webgl',attrs:{alpha:false,antialias:false,depth:true,stencil:false,failIfMajorPerformanceCaveat:false}}
+ ];
+ const failures=[];
+ for(const attempt of attempts){
+  const canvas=document.createElement('canvas');
+  let context=null;
+  try{context=canvas.getContext(attempt.kind,attempt.attrs)}catch(err){failures.push(attempt.kind+': '+err.message);continue}
+  if(!context){failures.push(attempt.kind+': browser returned null');continue}
+  try{return new T.WebGLRenderer({canvas,context,antialias:false,powerPreference:'low-power',failIfMajorPerformanceCaveat:false})}
+  catch(err){failures.push(attempt.kind+': '+(err.message||err))}
+ }
+ const details=failures.join(' | ')||'No WebGL context could be created';
+ const card=document.querySelector('#card'),menu=document.querySelector('#menu');
+ if(card&&menu){
+  card.innerHTML='<h1>WEBGL IS UNAVAILABLE</h1><p>Chrome is blocking WebGL before the game can start. This is a browser/GPU setting, not an SCP-049 game error.</p><p><b>Fix:</b> Open chrome://settings/system, turn on <b>Use graphics acceleration when available</b>, relaunch Chrome, then open the GitHub Pages game directly in a normal tab (not an embedded preview).</p><p>If it is already enabled, open chrome://gpu and check WebGL status. Also remove any Chrome launch flag that disables GPU or WebGL.</p><small style="color:#aaa">'+details.replace(/</g,'&lt;')+'</small>';
+  menu.style.display='grid';
+ }
+ throw new Error('WebGL unavailable. '+details);
+}
+let renderer;
+try{renderer=createSCPRenderer()}catch(err){console.error(err);throw err}
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.25));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
  const scp3DGroundSurfaces=[],scp3DGroundCells=new Map(),scp3DObstacleCells=new Map(),SCP_SPATIAL_CELL=40;
 function scp3DIndexBounds(map,item,minX,maxX,minZ,maxZ){const x0=Math.floor(minX/SCP_SPATIAL_CELL),x1=Math.floor(maxX/SCP_SPATIAL_CELL),z0=Math.floor(minZ/SCP_SPATIAL_CELL),z1=Math.floor(maxZ/SCP_SPATIAL_CELL);for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x+','+z;let bucket=map.get(k);if(!bucket)map.set(k,bucket=[]);bucket.push(item)}}
