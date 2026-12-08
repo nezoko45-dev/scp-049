@@ -775,17 +775,17 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed){
   // and vice versa. Centered objects choose the clearer lateral corridor.
   const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
   let side=visible.screenX>=0?-1:1;
-  const testSide=sign=>({x:-right.x*sign,z:-right.z*sign});
+  const testSide=sign=>({x:right.x*sign,z:right.z*sign});
   const clear=sign=>{const d=testSide(sign),x=obj.position.x+d.x*2.6,z=obj.position.z+d.z*2.6;
    return scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj)};
   if(Math.abs(visible.screenX)<.13){const left=clear(-1),rightClear=clear(1);side=left&&!rightClear?-1:rightClear&&!left?1:(Math.random()<.5?-1:1)}
   if(!clear(side)&&clear(-side))side=-side;
   state=ud.visionAvoidance={obstacle:visible.obstacle,side,startedAt:performance.now()};
  }
- const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)},dir={x:-right.x*state.side,z:-right.z*state.side};
+ const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)},dir={x:right.x*state.side,z:right.z*state.side};
  const distance=2.6,x=obj.position.x+dir.x*distance,z=obj.position.z+dir.z*distance;
  if(!scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj)){
-  const alternate={x:right.x*state.side,z:right.z*state.side},ax=obj.position.x+alternate.x*distance,az=obj.position.z+alternate.z*distance;
+  const alternate={x:-right.x*state.side,z:-right.z*state.side},ax=obj.position.x+alternate.x*distance,az=obj.position.z+alternate.z*distance;
   if(scpCandidateSegmentClear(obj.position,{x:ax,y:obj.position.y,z:az},obstacles,.58,obj)){
    state.side=-state.side;return {x:ax,z:az,obstacle:visible.obstacle};
   }
