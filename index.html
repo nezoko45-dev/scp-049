@@ -1919,11 +1919,11 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
     const ud=obj.userData||(obj.userData={});
     if(!ud.visionCamera){
      const c=new T.PerspectiveCamera(60,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
-     c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,0,0);
+     c.name='AgentVisionCamera';c.position.set(0,1.18,0);c.rotation.set(0,Math.PI,0);
      obj.add(c);ud.visionCamera=c;
     }
     const camera=ud.visionCamera;
-    camera.position.set(0,1.18,0);camera.rotation.set(0,0,0);
+    camera.position.set(0,1.18,0);camera.rotation.set(0,Math.PI,0);
     camera.updateProjectionMatrix();obj.updateMatrixWorld(true);camera.updateMatrixWorld(true);
     renderer.clear(true,true,true);renderer.render(scene,camera);
     const pixels=new Uint8Array(SCP_VISION_WIDTH*SCP_VISION_HEIGHT*4);
