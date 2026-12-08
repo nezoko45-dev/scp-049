@@ -797,7 +797,7 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  if(!scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj))return null;
  return {x,z,obstacle:visible.obstacle};
 }
-function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
+function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
@@ -1987,23 +1987,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   return best&&bestD<1.05?best.state==='walkable':null;
  }
 
-function scpVisionTargetCandidate(obj,target,obstacles){
- const map=obj?.userData?.visionWalkability;
- if(!map||performance.now()-map.capturedAt>650||!map.cells?.length||!target?.position)return null;
- const currentDistance=Math.hypot(target.position.x-obj.position.x,target.position.z-obj.position.z);
- let best=null,bestScore=Infinity;
- for(const c of map.cells){
-  if(c.state!=='walkable'||c.forward<.7)continue;
-  const travel=Math.hypot(c.x-obj.position.x,c.z-obj.position.z);
-  if(travel<.65||travel>8.2)continue;
-  if(!scpCandidatePointClear(c.x,c.z,obj.position.y,obstacles,.58,obj))continue;
-  if(!scpCandidateSegmentClear(obj.position,{x:c.x,y:obj.position.y,z:c.z},obstacles,.58,obj))continue;
-  const remaining=Math.hypot(target.position.x-c.x,target.position.z-c.z),progress=currentDistance-remaining;
-  const score=travel+remaining*.72-Math.max(-1.5,progress)*1.25+Math.abs(c.side||0)*.12;
-  if(score<bestScore){bestScore=score;best={x:c.x,z:c.z,screenX:c.screenX,forward:c.forward,side:c.side,score}}
- }
- return best;
-}
+
 function moveColliding(obj,dx,dz,r=.4){let x=obj.position.x,z=obj.position.z,moved=false;if(!hit(x+dx,z,r)){obj.position.x=x+dx;moved=true}if(!hit(obj.position.x,z+dz,r)){obj.position.z=z+dz;moved=true}return moved}
 /* JSON-grid ray steering: sample the baked/live facility grid along the intended move.
    When a ray hits a blocked cell, fan out alternate angles and pick the clearest route. */
@@ -3122,7 +3106,7 @@ function frame(now){
     chaseTarget={position:{x:bad.position.x+Math.cos(angle)*radius,y:a.position.y,z:bad.position.z+Math.sin(angle)*radius}};
    }
    // Survivors follow the same continuously rebuilt 3D trail as SCP-049.
-   moveSCPCandidateRayAI(a,chaseTarget,a.userData.speed||1.8,dt,.45);
+   moveSCPWithCameraVision(a,chaseTarget,a.userData.speed||1.8,dt,.45);
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
     bossDamage(8);
@@ -3165,7 +3149,7 @@ function frame(now){
    const target=ud.targetObj||null;
    const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
-   if(target&&d>1.05)zombieMoved=moveSCPCandidateRayAI(z,target,2.35,dt,1.05);
+   if(target&&d>1.05)zombieMoved=moveSCPWithCameraVision(z,target,2.35,dt,1.05);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else{z.userData.velocity||(z.userData.velocity=new T.Vector3());z.userData.velocity.multiplyScalar(Math.exp(-5.5*dt));}
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
@@ -3231,7 +3215,7 @@ function frame(now){
   const targetObj=scpTarget?.obj||null;
   const targetValid=!!(targetObj&&(targetObj===playerObj||(targetObj.userData.hp>0&&!targetObj.userData.dead)));
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPCandidateRayAI(bad,targetObj,3.2,dt,1.8);
+  if(targetValid)scpMoved=moveSCPWithCameraVision(bad,targetObj,3.2,dt,1.8);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
