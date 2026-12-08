@@ -737,6 +737,62 @@ function scpScanAroundObstacle(obj,target,obstacle,obstacles,dt){
  }
  return {complete:false,detour:null,samples:scan.samples,verticalSamples:scan.verticalSamples};
 }
+// Camera-frustum object detection for NPC vision steering. The camera's
+// projected collider bounds represent objects actually inside its screen.
+function scpVisionObjectOnScreen(obj,obstacles){
+ const camera=obj?.userData?.visionCamera;if(!camera||!obj?.position)return null;
+ obj.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+ const locked=obj.userData.visionAvoidance?.obstacle;
+ const candidates=obstacles||scp3DNearbyObstacles(obj.position.x,obj.position.z,24);
+ const projectObstacle=o=>{
+  const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
+  let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity,front=false;
+  for(const x of [minX,maxX])for(const y of [minY,maxY])for(const z of [minZ,maxZ]){
+   const q=new T.Vector3(x,y,z).project(camera);
+   if(q.z>=-1&&q.z<=1){front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);top=Math.min(top,q.y);bottom=Math.max(bottom,q.y)}
+  }
+  if(!front||right< -1||left>1||top< -1||bottom>1)return null;
+  const center=new T.Vector3(o.x,o.y,o.z).project(camera);
+  const screenX=T.MathUtils.clamp((Math.max(-1,left)+Math.min(1,right))*.5,-1,1);
+  const area=Math.max(0,Math.min(1,right)-Math.max(-1,left))*Math.max(0,Math.min(1,bottom)-Math.max(-1,top));
+  const distance=Math.hypot(o.x-obj.position.x,o.z-obj.position.z);
+  return {obstacle:o,screenX,area,distance,centerX:center.x};
+ };
+ if(locked){const hit=projectObstacle(locked);if(hit)return hit}
+ let best=null;
+ for(const o of candidates){const hit=projectObstacle(o);if(!hit)continue;
+  const score=hit.distance-Math.min(8,hit.area*24);
+  if(!best||score<best.score)best={...hit,score};
+ }
+ return best;
+}
+function scpVisionSteeringGoal(obj,obstacles,fd,speed){
+ const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
+ if(!visible){ud.visionAvoidance=null;return null}
+ let state=ud.visionAvoidance;
+ if(!state||state.obstacle!==visible.obstacle){
+  // An object on the right side of the image is escaped by moving left,
+  // and vice versa. Centered objects choose the clearer lateral corridor.
+  const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
+  let side=visible.screenX>=0?-1:1;
+  const testSide=sign=>({x:-right.x*sign,z:-right.z*sign});
+  const clear=sign=>{const d=testSide(sign),x=obj.position.x+d.x*2.6,z=obj.position.z+d.z*2.6;
+   return scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj)};
+  if(Math.abs(visible.screenX)<.13){const left=clear(-1),rightClear=clear(1);side=left&&!rightClear?-1:rightClear&&!left?1:(Math.random()<.5?-1:1)}
+  if(!clear(side)&&clear(-side))side=-side;
+  state=ud.visionAvoidance={obstacle:visible.obstacle,side,startedAt:performance.now()};
+ }
+ const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)},dir={x:-right.x*state.side,z:-right.z*state.side};
+ const distance=2.6,x=obj.position.x+dir.x*distance,z=obj.position.z+dir.z*distance;
+ if(!scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj)){
+  const alternate={x:right.x*state.side,z:right.z*state.side},ax=obj.position.x+alternate.x*distance,az=obj.position.z+alternate.z*distance;
+  if(scpCandidateSegmentClear(obj.position,{x:ax,y:obj.position.y,z:az},obstacles,.58,obj)){
+   state.side=-state.side;return {x:ax,z:az,obstacle:visible.obstacle};
+  }
+  return null;
+ }
+ return {x,z,obstacle:visible.obstacle};
+}
 function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
@@ -761,7 +817,7 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
   const clip=(a,b)=>{if(Math.abs(a)<1e-9)return b>=0;const t=b/a;if(a<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
   if(clip(-targetX,p.x-minX)&&clip(targetX,maxX-p.x)&&clip(-targetZ,p.z-minZ)&&clip(targetZ,maxZ-p.z)&&t0<=t1&&t0<touchedT){touched=o;touchedT=t0}
  }
- let waypoint=null,usingWall=false;
+ let waypoint=null,usingWall=false,usingVision=false;
  if(!targetRayClear&&touched){
   const same=ud.wallBypass&&ud.wallBypass.obstacle===touched;
   if(same&&Math.hypot(p.x-ud.wallBypass.point.x,p.z-ud.wallBypass.point.z)>.42){
@@ -795,6 +851,10 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  // Once the ray no longer touches the bypassed object, release the corner
  // waypoint and return to straight target pursuit.
  if(targetRayClear||!touched){ud.wallBypass=null;ud.wallBypassLastCorner=null;waypoint=null;usingWall=false}
+ // Camera vision has priority over the target ray: keep steering laterally
+ // until the obstacle's projected bounds are no longer inside this NPC's view.
+ const visionGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed);
+ if(visionGoal){waypoint={x:visionGoal.x,z:visionGoal.z};usingWall=false;usingVision=true}
  let goal=waypoint||{x:target.position.x,z:target.position.z};
  let gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz);
  if(gl<.0001){ud.wallBypass=null;goal={x:target.position.x,z:target.position.z};gx=goal.x-p.x;gz=goal.z-p.z;gl=Math.hypot(gx,gz)||1;usingWall=false}
@@ -806,7 +866,8 @@ function moveSCPCandidateRayAI(obj,target,speed,dt,stopDistance=.25){
  }
  p.x=next.x;p.z=next.z;
  v.set(moveX*speed,0,moveZ*speed);turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
- ud.navigationMode=usingWall?'wall-ray-corner-follow':'target-ray-pursuit';
+ ud.navigationMode=usingVision?'camera-screen-object-avoidance':(usingWall?'wall-ray-corner-follow':'target-ray-pursuit');
+ ud.visionSteering=usingVision?{active:true,side:ud.visionAvoidance?.side??0}:null;
  ud.targetRay={x:targetX,z:targetZ};
  ud.wallGuidanceRay=usingWall?{x:moveX,z:moveZ}:null;
  ud.wallTouchedObject=usingWall?{x:touched.x,z:touched.z,w:touched.w,d:touched.d}:null;
