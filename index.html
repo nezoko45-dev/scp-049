@@ -262,7 +262,79 @@ function createSCPRenderer(){
 }
 let renderer;
 try{renderer=createSCPRenderer()}catch(err){console.error(err);throw err}
-renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.25));document.body.appendChild(renderer.domElement);const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.25));document.body.appendChild(renderer.domElement);
+const aiDepthTarget=new T.WebGLRenderTarget(48,32,{format:T.RGBAFormat,type:T.UnsignedByteType,depthBuffer:true,stencilBuffer:false});
+const aiDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
+const aiDepthPixels=new Uint8Array(48*32*4);
+function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
+ const ud=actorRoot.userData||(actorRoot.userData={}),now=performance.now();
+ let state=ud.depthNavigation;
+ if(state&&state.sections&&now<state.nextScan)return state.sections;
+ const camera=state?.camera||new T.PerspectiveCamera(100,48/32,.12,32);
+ camera.fov=100;camera.aspect=48/32;camera.near=.12;camera.far=32;camera.updateProjectionMatrix();
+ const yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
+ const p=actorRoot.position;
+ camera.position.set(p.x,p.y+eyeHeight,p.z);
+ camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
+ const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear;
+ let sections=null;
+ try{
+  actorRoot.visible=false;
+  scene.updateMatrixWorld(true);
+  scene.overrideMaterial=aiDepthMaterial;
+  renderer.autoClear=true;
+  renderer.setRenderTarget(aiDepthTarget);
+  renderer.clear(true,true,true);
+  renderer.render(scene,camera);
+  renderer.readRenderTargetPixels(aiDepthTarget,0,0,48,32,aiDepthPixels);
+  const cells=[],cw=16,ch=10,near=.12,far=32;
+  for(let row=0;row<3;row++)for(let col=0;col<3;col++){
+   const values=[];
+   for(let py=0;py<ch;py+=1)for(let px=0;px<cw;px+=1){
+    const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
+    const d=aiDepthPixels[i]/255+aiDepthPixels[i+1]/65025+aiDepthPixels[i+2]/16581375+aiDepthPixels[i+3]/4228250625;
+    if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z))values.push(z)}
+   }
+   values.sort((a,b)=>a-b);
+   const distance=values.length?values[Math.floor((values.length-1)*.38)]:far;
+   const localX=(col-1)*.78,localZ=[1.35,.95,.58][row];
+   cells.push({row,col,localX,localZ,distance,angle:Math.atan2(localX,localZ)});
+  }
+  sections=cells;
+ }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
+ finally{
+  renderer.setRenderTarget(oldTarget);
+  scene.overrideMaterial=oldOverride;
+  renderer.autoClear=oldAutoClear;
+  actorRoot.visible=wasVisible;
+ }
+ ud.depthNavigation={camera,sections,nextScan:now+145};
+ return sections;
+}
+function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOverride=null){
+ const p=actorRoot.position,yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
+ const dx=targetX-p.x,dz=targetZ-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.001)return null;
+ const targetAngle=Math.atan2(dx,dz)-yaw;
+ const wrapped=Math.atan2(Math.sin(targetAngle),Math.cos(targetAngle));
+ if(Math.cos(wrapped)<.12)return {turnOnly:true,dx,dz};
+ const cells=scanNineDepthSections(actorRoot,eyeHeight,yaw);
+ if(!cells)return null;
+ let best=null,bestScore=-Infinity;
+ for(const cell of cells){
+  if(cell.distance<1.35)continue;
+  const alignment=Math.cos(wrapped-cell.angle);
+  const centerBonus=cell.row===1&&cell.col===1?.22:0;
+  const score=Math.min(cell.distance,14)*.24+alignment*2.5-Math.abs(cell.angle)*.22+centerBonus;
+  if(score>bestScore){bestScore=score;best=cell}
+ }
+ if(!best)return null;
+ const wx=Math.sin(yaw)*best.localZ+Math.cos(yaw)*best.localX;
+ const wz=Math.cos(yaw)*best.localZ-Math.sin(yaw)*best.localX;
+ const len=Math.hypot(wx,wz)||1;
+ return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
+}
+const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
  const scp3DGroundSurfaces=[],scp3DGroundCells=new Map(),scp3DObstacleCells=new Map(),SCP_SPATIAL_CELL=40;
 function scp3DIndexBounds(map,item,minX,maxX,minZ,maxZ){const x0=Math.floor(minX/SCP_SPATIAL_CELL),x1=Math.floor(maxX/SCP_SPATIAL_CELL),z0=Math.floor(minZ/SCP_SPATIAL_CELL),z1=Math.floor(maxZ/SCP_SPATIAL_CELL);for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x+','+z;let bucket=map.get(k);if(!bucket)map.set(k,bucket=[]);bucket.push(item)}}
@@ -801,77 +873,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
-  v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='camera-target-reached';ud.cameraTargetCandidate=null;return false;
- }
- const map=ud.visionWalkability,now=performance.now();
- // No target rays, wall rays, obstacle scans, or geometric route planner:
- // movement decisions come exclusively from the agent's latest camera mask.
- if(!map||now-map.capturedAt>650||!map.cells?.length){
-  v.multiplyScalar(Math.exp(-7*fd));
-  if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);
-  ud.navigationMode='camera-waiting-for-frame';return false;
- }
- // Convert the objects actually inside this agent's 60-degree camera view
- // into screen-visible obstacle bounds. A candidate is usable only when its
- // entire travel corridor clears those visible objects, not merely when its
- // destination happens to be on walkable floor.
- const nearby=scp3DNearbyObstacles(p.x,p.z,24);
- const visibleObstacles=[];
- for(const obstacle of nearby){
-  const seen=scpVisionObjectOnScreen(obj,[obstacle]);
-  if(seen)visibleObstacles.push(obstacle);
- }
- let best=null,bestScore=Infinity;
- for(const c of map.cells){
-  if(c.state!=='walkable'||c.forward<.65)continue;
-  const travel=Math.hypot(c.x-p.x,c.z-p.z);
-  if(travel<.55||travel>8.2)continue;
-  const candidate={x:c.x,y:p.y,z:c.z};
-  // Screen-visible walls/props veto candidates whose route crosses their
-  // expanded bounds. This is camera-frustum object checking, not target rays.
-  if(!scpCandidateSegmentClear(p,candidate,visibleObstacles,.58,obj))continue;
-  const remaining=Math.hypot(target.position.x-c.x,target.position.z-c.z);
-  const progress=distance-remaining;
-  const headingPenalty=Math.abs(c.side||0)*.12;
-  const score=travel+remaining*.72-Math.max(-1.5,progress)*1.25+headingPenalty;
-  if(score<bestScore){bestScore=score;best=c}
- }
- if(!best){
-  // If the target is outside the camera's forward view, turn toward it in
-  // place. The next camera frame then exposes fresh candidates in that direction.
-  v.multiplyScalar(Math.exp(-7*fd));
-  if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);
-  ud.navigationMode='camera-reorienting';ud.cameraTargetCandidate=null;return false;
- }
- const prior=ud.cameraTargetCandidate;
- if(!prior||Math.hypot(prior.x-best.x,prior.z-best.z)>.35||now-(prior.chosenAt||0)>120){
-  ud.cameraTargetCandidate={x:best.x,z:best.z,chosenAt:now,screenX:best.screenX,side:best.side,forward:best.forward};
- }
- const chosen=ud.cameraTargetCandidate,gx=chosen.x-p.x,gz=chosen.z-p.z,gl=Math.hypot(gx,gz);
- if(gl<.18){
-  ud.cameraTargetCandidate=null;v.multiplyScalar(Math.exp(-4*fd));
-  ud.navigationMode='camera-refreshing-view';return false;
- }
- const moveX=gx/gl,moveZ=gz/gl,step=Math.min(speed*fd,gl);
- const nextX=p.x+moveX*step,nextZ=p.z+moveZ*step;
- // Recheck the exact movement step against every obstacle currently visible
- // in the camera. If the view is blocked, stop and let the next frame choose
- // another screen-visible opening instead of tunnelling through the object.
- if(!scpCandidateSegmentClear(p,{x:nextX,y:p.y,z:nextZ},visibleObstacles,.58,obj)){
-  v.multiplyScalar(Math.exp(-8*fd));
-  ud.cameraTargetCandidate=null;
-  ud.navigationMode='camera-visible-obstacle-blocked';
-  return false;
- }
- // Keep each step short and re-evaluate the camera view on the next frame.
- p.x=nextX;p.z=nextZ;v.set(moveX*speed,0,moveZ*speed);
- turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
- ud.navigationMode='camera-only-vision';
- ud.visionSteering={active:true,side:chosen.side??0,screenX:chosen.screenX??.5};
- ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;
- ud.wallBypass=null;ud.wallBypassLastCorner=null;
- return step>.0001;
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
+ const choice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
+ if(!choice||choice.turnOnly){v.multiplyScalar(Math.exp(-7*fd));if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='depth-reorienting';return false}
+ const step=Math.min(speed*fd,Math.max(0,choice.clearance-.9));
+ if(step<.001){v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='depth-section-blocked';return false}
+ p.x+=choice.x*step;p.z+=choice.z*step;v.set(choice.x*speed,0,choice.z*speed);
+ turnSCPTowardMove(obj,choice.x,choice.z,dt,ud);
+ ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;
+ ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;ud.wallBypass=null;ud.wallBypassLastCorner=null;
+ return true;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
