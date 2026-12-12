@@ -683,7 +683,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    ud.screenGapChoiceCache=cached;ud.screenGapChoiceAt=performance.now();
    ud.screenGapChoiceOriginX=p.x;ud.screenGapChoiceOriginZ=p.z;
   }
-  if(cached){direction=cached.direction;next=cached.next;ud.navigationMode='screen-space-360-gap'}
+  if(cached){direction=cached.direction;next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};ud.navigationMode='screen-space-360-gap'}
   else if(directClear){ud.navigationMode='screen-space-direct-clearance';ud.screenGapChoiceCache=null}
   else{ud.navigationVector=null;v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='screen-space-360-no-safe-gap';return false}
  }else{ud.screenGapChoiceCache=null;ud.navigationMode='direct-pursuit'}
