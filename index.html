@@ -424,9 +424,20 @@ function setSCPCandidateRayGizmosVisible(visible){
  for(const line of scpSpinRayObjects)line.visible=false;
  if(scpChainViz)scpChainViz.visible=false;
 }
+function scp3DIsStairTreadObstacle(o){
+ // Generated stair treads are low, narrow 4x0.5x1 blocks laid along
+ // the authored stair flight. They are walkable surfaces, not wall blockers.
+ return scp3DStairs.some(stair=>
+  o.w<=4.05&&o.w>=3.9&&o.d<=1.05&&o.d>=.9&&o.h<=.55&&o.h>=.45&&
+  Math.abs(o.x-(stair.minX+stair.maxX)*.5)<.35&&
+  o.z>=stair.minZ-.8&&o.z<=stair.minZ+12.8&&
+  o.y>=stair.fromY-.6&&o.y<=stair.toY+.6
+ );
+}
 function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
  const dx=b.x-a.x,dz=b.z-a.z;
  for(const o of obstacles){
+  if(scp3DIsStairTreadObstacle(o))continue;
   if(a.y+1.25<=o.y-o.h*.5||a.y+.05>=o.y+o.h*.5)continue;
   const hx=o.w*.5+radius-.025,hz=o.d*.5+radius-.025;
   const minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
