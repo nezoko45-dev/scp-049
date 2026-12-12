@@ -976,9 +976,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // If an object occupies the forward screen lane, move to the opposite side
  // of its screen position. Physical AABB checks below still veto blocked steps.
  const relevant=!!(visible&&visible.overlapsForwardLane&&visible.distance<42);
- // Survivors use the Rake's FOV-scaled orbit method: bend tangentially around
- // the currently visible obstacle, then widen the candidate steering arc with
- // the camera FOV. When the view is clear they pursue the target directly.
+ // Survivor orbit steering matches the Rake: bend tangentially around the
+ // nearest obstacle in the target corridor, scale orbit force and the candidate
+ // steering arc with adaptive FOV, then return to direct pursuit when clear.
  if(typeof allies!=='undefined'&&allies.includes(obj)){
   const step=Math.min(speed*fd,distance,1.05);
   const fov=ud.screenHorizontalFov??30;
@@ -993,7 +993,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(tangentX*desiredSideX+tangentZ*desiredSideZ<0){tangentX=-tangentX;tangentZ=-tangentZ;}
    const urgency=T.MathUtils.clamp((42-visible.distance)/38,0,1);
    const fovScale=fov/30;
-   const strength=urgency*(.7+(visible.area||0)*2.8)*fovScale;
+   const strength=urgency*(.65+(visible.area||0)*3.2)*fovScale;
    steerX+=tangentX*strength*.92+awayX*strength*.12;
    steerZ+=tangentZ*strength*.92+awayZ*strength*.12;
   }
