@@ -547,21 +547,37 @@ function scpVisionObjectOnScreen(obj,obstacles,target=null){
   if(screenRight<-.04||screenLeft>.04)return {obstacle:o,screenX:(screenLeft+screenRight)*.5,area:Math.max(0,screenRight-screenLeft)*Math.max(0,Math.min(1,bottom)-Math.max(-1,top)),distance:Math.hypot(o.x-p.x,o.z-p.z),left:screenLeft,right:screenRight,overlapsForwardLane:screenLeft<.78&&screenRight>-.78};
   return {obstacle:o,screenX:(screenLeft+screenRight)*.5,area:Math.max(0,screenRight-screenLeft)*Math.max(0,Math.min(1,bottom)-Math.max(-1,top)),distance:Math.hypot(o.x-p.x,o.z-p.z),left:screenLeft,right:screenRight,overlapsForwardLane:screenLeft<.78&&screenRight>-.78};
  };
- let best=null,leftBlocked=false,rightBlocked=false,leftWall=null,rightWall=null;
- for(const o of candidates){
-  const hit=projectObstacle(o);if(!hit||!hit.overlapsForwardLane)continue;
-  const score=hit.distance-Math.min(3,hit.area*10);
-  if(hit.left<-.04){leftBlocked=true;if(!leftWall||score<leftWall.score)leftWall={...hit,score};}
-  if(hit.right>.04){rightBlocked=true;if(!rightWall||score<rightWall.score)rightWall={...hit,score};}
-  if(o===locked){best={...hit,score:score-1000};continue}
-  if(!best||score<best.score)best={...hit,score};
- }
+ const hits=[];
+ for(const o of candidates){const hit=projectObstacle(o);if(hit)hits.push(hit)}
+ if(!hits.length)return null;
+ const halfFov=T.MathUtils.degToRad((ud.screenHorizontalFov??30)*.5);
+ const blocked=hits.map(hit=>{const pad=T.MathUtils.clamp(.62/Math.max(.8,hit.distance)/Math.max(.08,Math.tan(halfFov)),.025,.9);return {left:Math.max(-1,hit.left-pad),right:Math.min(1,hit.right+pad)}}).filter(q=>q.right>q.left).sort((a,b)=>a.left-b.left);
+ const merged=[];
+ for(const q of blocked){const last=merged[merged.length-1];if(last&&q.left<=last.right+.012)last.right=Math.max(last.right,q.right);else merged.push({...q})}
+ const gaps=[];let edge=-1;
+ for(const q of merged){if(q.left-edge>.025)gaps.push({left:edge,right:q.left,center:(edge+q.left)*.5,width:q.left-edge});edge=Math.max(edge,q.right)}
+ if(1-edge>.025)gaps.push({left:edge,right:1,center:(edge+1)*.5,width:1-edge});
+ const targetPoint=target?.position?new T.Vector3(target.position.x,target.position.y+1,target.position.z).project(camera):null;
+ const targetScreenX=targetPoint&&targetPoint.z>=-1&&targetPoint.z<=1?T.MathUtils.clamp(targetPoint.x,-1,1):0;
+ const usableGaps=gaps.filter(g=>g.width>=.055);
+ const best=hits.filter(h=>h.overlapsForwardLane).sort((a,b)=>a.distance-b.distance)[0]||hits.sort((a,b)=>a.distance-b.distance)[0];
  if(!best)return null;
- // When both screen sides contain nearby wall/object bounds, estimate the
- // visible corridor gap from the inner edges and center the NPC in that gap.
- const bothWalls=!!(leftWall&&rightWall);
- const gapCenterX=bothWalls?T.MathUtils.clamp((leftWall.right+rightWall.left)*.5,-1,1):0;
- return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked,bothWalls,gapCenterX,horizontalFov:ud.screenHorizontalFov??30};
+ const bestGap=usableGaps.sort((a,b)=>Math.abs(a.center-targetScreenX)-Math.abs(b.center-targetScreenX))[0]||null;
+ const leftBlocked=merged.some(q=>q.left<-.04&&q.right>-.95),rightBlocked=merged.some(q=>q.right>.04&&q.left<.95);
+ return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked,bothWalls:leftBlocked&&rightBlocked,gapCenterX:bestGap?.center??0,gaps:usableGaps,targetScreenX,horizontalFov:ud.screenHorizontalFov??30};
+}
+function scpScreenGapDirection(obj,visible,target,obstacles,step){
+ const p=obj.position,heading=obj.rotation?.y||0,half=T.MathUtils.degToRad((visible?.horizontalFov??30)*.5);
+ const desiredScreen=Number.isFinite(visible?.targetScreenX)?visible.targetScreenX:0;
+ const tx=(target?.position?.x??p.x)-p.x,tz=(target?.position?.z??p.z)-p.z,len=Math.hypot(tx,tz)||1;
+ const choices=(visible?.gaps||[]).map(g=>{
+  const yaw=heading-Math.atan(g.center*Math.tan(half)),d={x:Math.sin(yaw),z:Math.cos(yaw)};
+  const next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
+  if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj))return null;
+  const progress=(d.x*tx+d.z*tz)/len,screenFit=1-Math.min(2,Math.abs(g.center-desiredScreen));
+  return {direction:d,next,gap:g,score:progress*2.2+g.width*1.8+screenFit*.35};
+ }).filter(Boolean).sort((a,b)=>b.score-a.score);
+ return choices[0]||null;
 }
 function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
@@ -620,53 +636,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(typeof allies!=='undefined'&&allies.includes(obj)){
   const step=Math.min(speed*fd,distance,1.05);
   let direction={x:tx,z:tz};
-  if(relevant&&visible){
-   const camera=obj.userData.screenSteeringCamera,half=T.MathUtils.degToRad((visible.horizontalFov||100)*.5);
-   const screenX=visible.bothWalls?visible.gapCenterX:(visible.screenX>=0?-.35:.35);
-   const yaw=(obj.rotation?.y||0)+Math.atan(screenX*Math.tan(half));
-   direction={x:Math.sin(yaw),z:Math.cos(yaw)};
-  }
-  const candidate={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
-  if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj)){
-   const heading=obj.rotation?.y||0;
-   let found=null,bestScore=-Infinity;
-   // Full 360-degree escape sweep; every candidate is collision checked.
-   for(let i=0;i<36;i++){
-    const angle=heading+Math.PI*2*i/36,d={x:Math.sin(angle),z:Math.cos(angle)};
-    const q={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
-    if(!scpCandidateSegmentClear(p,q,obstacles,.62,obj))continue;
-    const progress=d.x*tx+d.z*tz,prior=ud.navigationVector;
-    const continuity=prior?d.x*prior.x+d.z*prior.z:0,score=progress*2.6+continuity*.45;
-    if(score>bestScore){bestScore=score;found={direction:d,next:q};}
-   }
-   if(!found){v.set(0,0,0);ud.navigationMode='gap-temporarily-blocked';return false;}
-   direction=found.direction;candidate.x=found.next.x;candidate.z=found.next.z;
-  }
-  p.x=candidate.x;p.z=candidate.z;v.set(direction.x*speed,0,direction.z*speed);
-  turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
-  ud.survivorFovVectorLock=null;ud.survivorSteerDirection=null;ud.scpFovDirectionLock=null;
-  ud.navigationMode=relevant?'survivor-screen-gap-steering':'survivor-direct-pursuit';
-  ud.targetRay=null;ud.raycastGoal=null;
-  if(scpRayGizmos)drawSCPSteeringVectors(obj);
-  return step>.0001;
- }
- let steerGoal=null;
- if(relevant)steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
- else if(ud.visionAvoidance)ud.visionAvoidance=null;
-
- const step=Math.min(speed*fd,distance,1.05);
- // Recalculate the opposite-side correction from current camera visibility
- // every frame. No obstacle identity or direction is retained after visibility changes.
- const state=relevant?ud.visionAvoidance:null;
- const fovStrength=T.MathUtils.clamp(((visible?.horizontalFov??30)-30)/149,0,1);
- const blend=relevant?(visible.bothWalls?.42+.48*fovStrength:.58+.34*fovStrength+Math.min(.08,(visible.area||0)*.08)):0;
- let direction={x:tx,z:tz};
- if(relevant&&visible){
-  const half=T.MathUtils.degToRad((visible.horizontalFov||100)*.5);
-  const screenX=visible.bothWalls?visible.gapCenterX:(visible.screenX>=0?-.38:.38);
-  const gapYaw=(obj.rotation?.y||0)+Math.atan(screenX*Math.tan(half));
-  direction={x:Math.sin(gapYaw),z:Math.cos(gapYaw)};
- }
+ let screenGapChoice=null;
+ if(relevant&&visible){screenGapChoice=scpScreenGapDirection(obj,visible,target,obstacles,step);if(screenGapChoice)direction=screenGapChoice.direction;}
  const fovEpisodeActive=(ud.screenHorizontalFov??30)>30.5;
  if(!fovEpisodeActive)ud.scpFovDirectionLock=null;
  const directionLock=fovEpisodeActive?ud.scpFovDirectionLock:null;
@@ -679,32 +650,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
  // Screen visibility selects the current lane only; swept AABB checks remain
  // authoritative. If it is blocked, immediately test alternate clear arcs.
- if(!directionLocked&&(relevant||!scpCandidateSegmentClear(p,next,obstacles,.62,obj))){
-  const heading=obj.rotation?.y||0;
-  const cameraForward={x:Math.sin(heading),z:Math.cos(heading)};
-  const cameraRight={x:Math.cos(heading),z:-Math.sin(heading)};
-  const preferredSide=state?.side||(visible?(visible.centerX>=0?-1:1):1);
-  const fovDegrees=ud.screenHorizontalFov??30;
-  const wideTurn=T.MathUtils.clamp((fovDegrees-100)/65,0,1);
-  const sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
-  const smallArc=.16+sharpTurn*.34,wideArc=.34+sharpTurn*.86,bigArc=.52+sharpTurn*1.12;
-  let recovery=null,recoveryScore=-Infinity;
-  // Full-circle escape sweep replaces the limited handful of fixed arcs.
-  for(let i=0;i<36;i++){
-   const a=Math.PI*2*i/36,x=cameraForward.x*Math.cos(a)+cameraRight.x*Math.sin(a),z=cameraForward.z*Math.cos(a)+cameraRight.z*Math.sin(a);
-   const candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
-   if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
-   const progress=x*tx+z*tz,sideAlignment=(x*cameraRight.x+z*cameraRight.z)*preferredSide;
-   const score=progress*2.1+sideAlignment*.7;
-   if(score>recoveryScore){recoveryScore=score;recovery={x,z,next:candidate}}
-  }
-  if(!recovery){
-   v.multiplyScalar(Math.exp(-3*fd));
-   ud.navigationMode='screen-lane-temporarily-blocked';
-   return false;
-  }
-  direction={x:recovery.x,z:recovery.z};next=recovery.next;
-  ud.navigationMode='camera-screen-lane-recovery';
+ if(!directionLocked){
+  if(relevant&&visible&&!screenGapChoice){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false;}
+  if(!relevant&&!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false;}
+  if(screenGapChoice){next=screenGapChoice.next;direction=screenGapChoice.direction;ud.navigationMode='screen-space-open-gap';}
  }
  ud.scpFovDirectionLock=null;
  // Apply persistent vector steering to every non-survivor NPC path too.
