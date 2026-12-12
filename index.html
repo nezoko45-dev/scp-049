@@ -2688,14 +2688,14 @@ function scpPolygonPath(start,goal){
 function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
  const dx=tx-x,dz=tz-z,len=Math.hypot(dx,dz);
  if(len<.001)return null;
+ // Find the first solid intersecting the target corridor. Keep its source
+ // identity so the NPC can follow one continuous perimeter chain around it.
  let blocker=null,blockAt=Infinity;
  const samples=Math.max(2,Math.ceil(len/.10));
  for(let i=1;i<=samples;i++){
   const t=i/samples,sx=x+dx*t,sz=z+dz*t;
   for(const raw of nearbySolid(sx,sz,r+2)){
-   // nearbySolid returns world AABBs as min/max bounds, not x/z/w/d.
-   // Normalize them before testing or building edge candidates.
-   const o={x:(raw.minX+raw.maxX)*.5,z:(raw.minZ+raw.maxZ)*.5,w:raw.maxX-raw.minX,d:raw.maxZ-raw.minZ};
+   const o={x:(raw.minX+raw.maxX)*.5,z:(raw.minZ+raw.maxZ)*.5,w:raw.maxX-raw.minX,d:raw.maxZ-raw.minZ,source:raw.source||raw.object||raw};
    if(Math.abs(sx-o.x)<o.w/2+r&&Math.abs(sz-o.z)<o.d/2+r){
     const along=len*t;
     if(along<blockAt){blockAt=along;blocker=o}
@@ -2704,61 +2704,78 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   if(blocker)break;
  }
  if(!blocker){
-  // A clear target ray means this obstacle has been passed. Reset the edge
-  // history so the next obstacle starts a fresh candidate chain.
-  if(ud){ud.scpBoundsVisited=[];ud.scpBoundsCandidates=[];ud.scpActiveCandidate=null;}
+  if(ud){ud.scpBoundsVisited=[];ud.scpBoundsCandidates=[];ud.scpActiveCandidate=null;ud.scpEdgeRoute=null;}
   return null;
  }
- // The outline is the collider's expanded perimeter, not its center or a
- // guessed steering angle. Sample every side so narrow openings are visible.
- const pad=r+.14,hw=blocker.w/2+pad,hd=blocker.d/2+pad;
+ const sameRoute=ud?.scpEdgeRoute;
+ const sameBlocker=sameRoute&&sameRoute.source===blocker.source&&
+  Math.abs(sameRoute.minX-(blocker.x-blocker.w/2))<.25&&
+  Math.abs(sameRoute.maxX-(blocker.x+blocker.w/2))<.25&&
+  Math.abs(sameRoute.minZ-(blocker.z-blocker.d/2))<.25&&
+  Math.abs(sameRoute.maxZ-(blocker.z+blocker.d/2))<.25;
+ if(sameBlocker){
+  const route=sameRoute,idx=route.index+route.direction;
+  if(idx>=0&&idx<route.points.length){
+   const next=route.points[idx];
+   if(scpCandidatePointClear(next.x,next.z,ud?.object?.position?.y??0,nearbySolid(next.x,next.z,r+2),r)&&
+      scpBridgeClear(x,z,next.x,next.z,r)){
+    route.index=idx;
+    if(ud){ud.scpActiveCandidate={x:next.x,z:next.z};ud.scpBoundsCandidates=[{x:next.x,z:next.z,score:0}];}
+    return {x:next.x,z:next.z,corner:'perimeter-chain'};
+   }
+  }
+  // If the chain was invalidated by a moving actor/world change, rebuild it
+  // from the actor's current position instead of retrying a stale waypoint.
+  if(ud)ud.scpEdgeRoute=null;
+ }
+ // Offset every candidate beyond the NPC's collision radius. Closely spaced
+ // perimeter samples create a walkable chain around the entire object.
+ const pad=r+.38,hw=blocker.w/2+pad,hd=blocker.d/2+pad;
  const minX=blocker.x-hw,maxX=blocker.x+hw,minZ=blocker.z-hd,maxZ=blocker.z+hd;
- const corners=[
-  {x:minX,z:minZ,corner:'near-left'},
-  {x:maxX,z:minZ,corner:'near-right'},
-  {x:maxX,z:maxZ,corner:'far-right'},
-  {x:minX,z:maxZ,corner:'far-left'}
- ];
- const candidates=[];
- for(const point of corners){
-  const px=point.x,pz=point.z;
-  if(Math.hypot(px-x,pz-z)<.65)continue;
-  if(!scpBridgeClear(x,z,px,pz,r))continue;
-  if(hit(px,pz,r))continue;
-  const fromNPC=Math.hypot(px-x,pz-z);
-  const toTarget=Math.hypot(tx-px,tz-pz);
-  const clearsTarget=scpBridgeClear(px,pz,tx,tz,r);
-  const forward=((px-x)*dx+(pz-z)*dz)/(len||1);
-  const repeat=ud?.scpBoundsVisited?.some(v=>Math.hypot(v.x-px,v.z-pz)<.55);
-  if(repeat)continue;
-  // Commit to an actual wall endpoint. Intermediate perimeter samples
-  // caused tiny direction changes; corner waypoints make the NPC wrap the
-  // wall, then recast toward the target to find the next wall in sequence.
-  const backwardPenalty=forward<0?Math.abs(forward)*3:0;
-  const forwardReward=Math.max(0,forward)*2;
-  const score=fromNPC+toTarget+backwardPenalty-forwardReward+(clearsTarget?-12:0);
-  candidates.push({x:px,z:pz,score,forward,clearsTarget,corner:point.corner});
+ const perimeter=2*(2*hw+2*hd),spacing=.52,count=Math.max(16,Math.ceil(perimeter/spacing)),points=[];
+ for(let i=0;i<count;i++){
+  const d=perimeter*i/count;
+  let px,pz,edge;
+  if(d<2*hw){px=minX+d;pz=minZ;edge=0}
+  else if(d<2*hw+2*hd){px=maxX;pz=minZ+(d-2*hw);edge=1}
+  else if(d<4*hw+2*hd){px=maxX-(d-(2*hw+2*hd));pz=maxZ;edge=2}
+  else{px=minX;pz=maxZ-(d-(4*hw+2*hd));edge=3}
+  points.push({x:px,z:pz,edge,index:i});
  }
- // Each reachable expanded corner is an endpoint waypoint. The NPC commits
- // to one endpoint, wraps the wall, then casts again toward the target.
- candidates.sort((a,b)=>a.score-b.score);
+ // Test both directions around the same perimeter. A valid route consists
+ // exclusively of reachable adjacent candidates and ends only when the
+ // target corridor is actually clear.
+ let best=null;
+ for(let i=0;i<points.length;i++){
+  const first=points[i];
+  if(!scpBridgeClear(x,z,first.x,first.z,r)||hit(first.x,first.z,r))continue;
+  for(const direction of [1,-1]){
+   let routeLength=Math.hypot(first.x-x,first.z-z),exitIndex=-1,previous=first;
+   for(let step=0;step<points.length;step++){
+    const index=(i+direction*step+points.length*2)%points.length,q=points[index];
+    if(step>0){
+     if(!scpBridgeClear(previous.x,previous.z,q.x,q.z,r))break;
+     routeLength+=Math.hypot(q.x-previous.x,q.z-previous.z);
+     previous=q;
+    }
+    if(scpBridgeClear(q.x,q.z,tx,tz,r)){exitIndex=index;break}
+   }
+   if(exitIndex<0)continue;
+   const route={source:blocker.source,minX:blocker.x-blocker.w/2,maxX:blocker.x+blocker.w/2,minZ:blocker.z-blocker.d/2,maxZ:blocker.z+blocker.d/2,points,direction,index:i,exitIndex};
+   const score=routeLength+Math.hypot(tx-points[exitIndex].x,tz-points[exitIndex].z);
+   if(!best||score<best.score)best={score,route,first};
+  }
+ }
+ if(!best){
+  if(ud){ud.scpActiveCandidate=null;ud.scpBoundsCandidates=[];ud.scpEdgeRoute=null;}
+  return null;
+ }
  if(ud){
-  // Preserve the full candidate set for per-NPC gizmos until the next
-  // obstacle-edge raycast replaces it, including while walking to a waypoint.
-  ud.scpBoundsCandidates=candidates.map(c=>({x:c.x,z:c.z,score:c.score}));
-  ud.scpBoundsCandidateIndex=0;
-  // This single committed candidate is the active navigation ray.
-  ud.scpActiveCandidate=candidates[0]?{x:candidates[0].x,z:candidates[0].z}:null;
+  ud.scpEdgeRoute=best.route;
+  ud.scpBoundsCandidates=[{x:best.first.x,z:best.first.z,score:best.score}];
+  ud.scpActiveCandidate={x:best.first.x,z:best.first.z};
  }
- if(!candidates.length){if(ud)ud.scpActiveCandidate=null;return null}
- const best=candidates[0];
- if(ud)ud.scpActiveCandidate={x:best.x,z:best.z};
- if(ud){
-  ud.scpBoundsVisited||(ud.scpBoundsVisited=[]);
-  ud.scpBoundsVisited.push({x:best.x,z:best.z});
-  if(ud.scpBoundsVisited.length>8)ud.scpBoundsVisited.shift();
- }
- return best;
+ return {x:best.first.x,z:best.first.z,corner:'perimeter-chain'};
 }
 function turnSCPTowardMove(obj,dx,dz,dt,ud){
  const desired=Math.atan2(dx,dz),current=obj.rotation.y||0;
