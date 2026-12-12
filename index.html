@@ -943,12 +943,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.cameraAvoidanceRemainingMs=0;
  }else if(nearbyVisibleSteeringObject){
   // Any nearby obstacle in the perspective camera refreshes a size-based
-  // 2–500ms snapshot window. Keep the saved steering direction after it leaves view until
+  // 2–8 second snapshot window. Keep the saved steering direction after it leaves view until
   // this countdown expires; seeing the target above releases it immediately.
   ud.cameraSteeringAvoiding=true;
   ud.cameraAvoidanceObject=nearbyVisibleSteeringObject.obstacle;
   const areaRatio=T.MathUtils.clamp(nearbyVisibleSteeringObject.area/4,0,1);
-  ud.cameraAvoidanceDurationMs=2+498*Math.sqrt(areaRatio);
+  // Small visible objects hold a snapshot for 2 seconds; large ones for 8.
+  ud.cameraAvoidanceDurationMs=2000+6000*Math.sqrt(areaRatio);
   ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
   const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
   const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
