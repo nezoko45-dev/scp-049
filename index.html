@@ -958,9 +958,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   // this countdown expires; seeing the target above releases it immediately.
   ud.cameraSteeringAvoiding=true;
   ud.cameraAvoidanceObject=nearbyVisibleSteeringObject.obstacle;
-  const areaRatio=T.MathUtils.clamp(nearbyVisibleSteeringObject.area/4,0,1);
-  // Small visible objects hold a snapshot for 2 seconds; large ones for 8.
-  ud.cameraAvoidanceDurationMs=2000+6000*Math.sqrt(areaRatio);
+  // Give each world obstacle its own stable randomized 2–8 second timer.
+  // Every NPC that sees this same obstacle uses that obstacle's assigned time.
+  const steeringObstacle=nearbyVisibleSteeringObject.obstacle;
+  if(!Number.isFinite(steeringObstacle.cameraSteeringDurationMs)){
+   steeringObstacle.cameraSteeringDurationMs=2000+Math.random()*6000;
+  }
+  ud.cameraAvoidanceDurationMs=steeringObstacle.cameraSteeringDurationMs;
   ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
   const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
   const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
