@@ -859,7 +859,7 @@ function scpVisionObjectOnScreen(obj,obstacles){
  const yaw=obj.rotation?.y||0;
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();obj.updateMatrixWorld(true);scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
- const locked=obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
+ const locked=obj.userData.screenDirectionSnapshot?.obstacle||obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
  const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,24);
  const projectObstacle=o=>{
   const centerWorld=new T.Vector3(o.x,o.y,o.z),centerLocal=camera.worldToLocal(centerWorld.clone());
@@ -959,8 +959,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // not a replacement destination that pulls the NPC away from its target.
  // The target vector is deliberately refreshed every frame. Only the
  // opposite-side choice is sampled and held for five seconds.
- const now=performance.now(),snapshot=ud.screenDirectionSnapshot;
- const snapshotValid=!!(snapshot&&now<snapshot.until);
+ const snapshot=ud.screenDirectionSnapshot;
+ // Keep the chosen screen side for exactly as long as its captured object
+ // remains visible. No elapsed-time timeout: visibility ending releases it.
+ const snapshotValid=!!(snapshot&&snapshot.obstacle&&visible&&visible.obstacle===snapshot.obstacle);
  const makeDirection=(sideX,sideZ,blend)=>{
   const sideLength=Math.hypot(sideX,sideZ);
   const sx=sideLength>1e-6?sideX/sideLength:0,sz=sideLength>1e-6?sideZ/sideLength:0;
@@ -971,7 +973,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const state=ud.visionAvoidance;
   const sideX=relevant&&state?state.dirX:0,sideZ=relevant&&state?state.dirZ:0;
   const capturedBlend=relevant?.24+Math.min(.22,(visible.area||0)*.22):0;
-  ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null,until:now+5000};
+  ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null};
  }
  const activeSnapshot=ud.screenDirectionSnapshot;
  // Recompute pursuit toward the moving target every frame, while preserving
