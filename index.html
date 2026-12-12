@@ -961,7 +961,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   // Screen coverage controls the steering window: tiny objects get 2s,
   // while objects filling the camera view get up to 8s.
   const screenArea=T.MathUtils.clamp(nearbyVisibleSteeringObject.area/4,0,1);
-  ud.cameraAvoidanceDurationMs=2000+screenArea*6000;
+  ud.cameraAvoidanceDurationMs=2+screenArea*498;
   ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
   const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
   const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
