@@ -904,7 +904,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
- const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(14,Math.max(5,distance)));
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(.9,Math.max(.9,distance)));
  const cameraChoice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
  // If movement stalls, stop trusting the old heading and choose the clearest
  // forward-facing camera section that also passes the physical collision test.
