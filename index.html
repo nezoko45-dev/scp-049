@@ -955,6 +955,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
+ const recovery=ud.scpCollisionBypassRecovery;
+ if(recovery){const step=Math.min(recovery.remaining,Math.max(.01,speed)*fd);p.x+=recovery.dirX*step;p.z+=recovery.dirZ*step;recovery.remaining-=step;v.set(recovery.dirX*speed,0,recovery.dirZ*speed);if(recovery.remaining<=.001){ud.scpCollisionBypassRecovery=null;ud.scpStuckSample={x:p.x,z:p.z,time:0};ud.stuckCheckPosition?.set(p.x,p.z);ud.stuckCheckAt=performance.now();ud.stuckEscapeUntil=0;ud.stuckEscapeHeading=null;ud.stuckPausedBypass=false;}ud.navigationMode='stuck-recovery-backup';return true;}
+ const stuck=ud.scpStuckSample||(ud.scpStuckSample={x:p.x,z:p.z,time:0});
+ if(Math.hypot(p.x-stuck.x,p.z-stuck.z)>.08){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}else stuck.time+=fd;
+ stuck.x=p.x;stuck.z=p.z;
+ if(stuck.time>=.5){const heading=Number.isFinite(ud.motionHeading)?ud.motionHeading:(Number.isFinite(obj.rotation.y)?obj.rotation.y:0);ud.scpCollisionBypassRecovery={dirX:-Math.sin(heading),dirZ:-Math.cos(heading),remaining:1.35};ud.bypassVectorUntil=0;ud.bypassVector=null;ud.stuckEscapeUntil=0;ud.stuckEscapeHeading=null;ud.stuckPausedBypass=false;ud.scpFovDirectionLock=null;ud.navigationMode='stuck-recovery-backup';return true;}
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
   v.set(0,0,0);ud.navigationMode='target-reached';return false;
  }
