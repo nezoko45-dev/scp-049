@@ -2726,15 +2726,18 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   if(Math.hypot(px-x,pz-z)<.65)continue;
   if(!scpBridgeClear(x,z,px,pz,r))continue;
   if(hit(px,pz,r))continue;
+  const fromNPC=Math.hypot(px-x,pz-z);
   const toTarget=Math.hypot(tx-px,tz-pz);
   const clearsTarget=scpBridgeClear(px,pz,tx,tz,r);
   const forward=((px-x)*dx+(pz-z)*dz)/(len||1);
   const repeat=ud?.scpBoundsVisited?.some(v=>Math.hypot(v.x-px,v.z-pz)<.55);
   if(repeat)continue;
-  // Prefer an open outline point that restores line-of-sight to the portal;
-  // otherwise select the reachable corner that makes the most progress.
-  const score=Math.hypot(px-x,pz-z)+toTarget+(clearsTarget?-3.5:0)-Math.max(0,forward)*.18;
-  candidates.push({x:px,z:pz,score});
+  // Prefer the far/forward end of a wall, rather than its near face.
+  // After arrival, the next target ray detects the next wall in sequence.
+  const backwardPenalty=forward<0?Math.abs(forward)*2.4:0;
+  const forwardReward=Math.max(0,forward)*1.65;
+  const score=fromNPC+toTarget+backwardPenalty-forwardReward+(clearsTarget?-8:0);
+  candidates.push({x:px,z:pz,score,forward,clearsTarget});
  }
  // Every reachable sample on the expanded object perimeter is an explicit
  // edge waypoint candidate. Keep the full ordered set for this raycast;
