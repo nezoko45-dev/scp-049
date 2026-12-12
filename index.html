@@ -614,20 +614,55 @@ function scpVisionObjectOnScreen(obj,obstacles,target=null){
  return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked,bothWalls:leftBlocked&&rightBlocked,gapCenterX:bestGap?.center??0,gaps:usableGaps,targetScreenX,horizontalFov:ud.screenHorizontalFov??30,depthLayer:{near:selectedLayer.near,far:selectedLayer.far}};
 }
 function scpScreenGapDirection(obj,visible,target,obstacles,step){
- const p=obj.position,heading=obj.rotation?.y||0,half=T.MathUtils.degToRad((visible?.horizontalFov??30)*.5);
- const desiredScreen=Number.isFinite(visible?.targetScreenX)?visible.targetScreenX:0;
- const tx=(target?.position?.x??p.x)-p.x,tz=(target?.position?.z??p.z)-p.z,len=Math.hypot(tx,tz)||1;
- const choices=(visible?.gaps||[]).map(g=>{
-  const yaw=heading-Math.atan(g.center*Math.tan(half)),d={x:Math.sin(yaw),z:Math.cos(yaw)};
-  const next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
-  // A visually open screen gap is only a steering suggestion. It must also
-  // pass the authoritative swept-body wall test before it can be selected.
-  if(!scpCandidateSegmentClear(p,next,obstacles,.68,obj))return null;
-  if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj))return null;
-  const progress=(d.x*tx+d.z*tz)/len,screenFit=1-Math.min(2,Math.abs(g.center-desiredScreen));
-  return {direction:d,next,gap:g,score:progress*2.2+g.width*1.8+screenFit*.35};
- }).filter(Boolean).sort((a,b)=>b.score-a.score);
- return choices[0]||null;
+ const p=obj.position,heading=obj.rotation?.y||0;
+ const camera=obj.userData?.screenSteeringCamera;
+ if(!camera||!visible)return null;
+ camera.updateMatrixWorld(true);
+ const half=T.MathUtils.degToRad((visible.horizontalFov??30)*.5);
+ const targetScreen=Number.isFinite(visible.targetScreenX)?visible.targetScreenX:0;
+ const lookAhead=Math.max(2.8,Math.min(4.2,step*3.4));
+ const candidates=[];
+ // Candidate endpoints are sampled across the forward view. Each endpoint
+ // must have a fully clear swept corridor before it can define a screen gap.
+ for(let offset=-85;offset<=85.001;offset+=5){
+  const yaw=heading+offset*Math.PI/180;
+  const dir={x:Math.sin(yaw),z:Math.cos(yaw)};
+  const endpoint={x:p.x+dir.x*lookAhead,y:p.y,z:p.z+dir.z*lookAhead};
+  if(!scpCandidateSegmentClear(p,endpoint,obstacles,.68,obj))continue;
+  if(!scpNPCMovementSweepClear(p,endpoint,obstacles,.68,obj))continue;
+  const projected=new T.Vector3(endpoint.x,p.y+1.25,endpoint.z).project(camera);
+  if(!Number.isFinite(projected.x)||projected.z< -1||projected.z>1||projected.x< -1.05||projected.x>1.05)continue;
+  candidates.push({screenX:T.MathUtils.clamp(projected.x,-1,1),yaw,direction:dir,endpoint,offset});
+ }
+ if(candidates.length<2)return null;
+ // Sort the actual clear candidate endpoints by their projected screen X.
+ // A usable corridor is the opening between two neighboring clear candidates;
+ // blocked candidate rays naturally enlarge the gap on either side of a wall.
+ candidates.sort((a,b)=>a.screenX-b.screenX);
+ const tx=(target?.position?.x??p.x)-p.x,tz=(target?.position?.z??p.z)-p.z;
+ const targetLength=Math.hypot(tx,tz)||1;
+ let best=null,bestScore=-Infinity;
+ for(let i=0;i<candidates.length-1;i++){
+  const left=candidates[i],right=candidates[i+1],width=right.screenX-left.screenX;
+  if(width<.018)continue;
+  const center=(left.screenX+right.screenX)*.5;
+  const yaw=heading-Math.atan(center*Math.tan(half));
+  const direction={x:Math.sin(yaw),z:Math.cos(yaw)};
+  const endpoint={x:p.x+direction.x*lookAhead,y:p.y,z:p.z+direction.z*lookAhead};
+  const next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
+  if(!scpCandidateSegmentClear(p,endpoint,obstacles,.68,obj))continue;
+  if(!scpNPCMovementSweepClear(p,endpoint,obstacles,.68,obj))continue;
+  if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj))continue;
+  const progress=(direction.x*tx+direction.z*tz)/targetLength;
+  const targetFit=1-Math.min(2,Math.abs(center-targetScreen));
+  const candidateContinuity=Math.max(0,1-Math.abs(left.offset-right.offset)/90);
+  const score=progress*2.1+Math.min(width,.8)*2.4+targetFit*.55+candidateContinuity*.2;
+  if(score>bestScore){
+   bestScore=score;
+   best={direction,next,gap:{left:left.screenX,right:right.screenX,center,width},candidatePair:[left,right],score};
+  }
+ }
+ return best;
 }
 function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
