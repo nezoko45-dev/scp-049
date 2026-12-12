@@ -2713,16 +2713,15 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
  // guessed steering angle. Sample every side so narrow openings are visible.
  const pad=r+.14,hw=blocker.w/2+pad,hd=blocker.d/2+pad;
  const minX=blocker.x-hw,maxX=blocker.x+hw,minZ=blocker.z-hd,maxZ=blocker.z+hd;
- const perimeter=2*(2*hw+2*hd),count=Math.max(16,Math.ceil(perimeter/.32));
+ const corners=[
+  {x:minX,z:minZ,corner:'near-left'},
+  {x:maxX,z:minZ,corner:'near-right'},
+  {x:maxX,z:maxZ,corner:'far-right'},
+  {x:minX,z:maxZ,corner:'far-left'}
+ ];
  const candidates=[];
- for(let i=0;i<count;i++){
-  const q=i/count*perimeter;
-  let px,pz,remain=q;
-  if(remain<2*hw){px=minX+remain;pz=minZ}
-  else if((remain-=2*hw)<2*hd){px=maxX;pz=minZ+remain}
-  else if((remain-=2*hd)<2*hw){px=maxX-remain;pz=maxZ}
-  else{remain-=2*hw;px=minX;pz=maxZ-remain}
-  // Skip the candidate the NPC is already standing on.
+ for(const point of corners){
+  const px=point.x,pz=point.z;
   if(Math.hypot(px-x,pz-z)<.65)continue;
   if(!scpBridgeClear(x,z,px,pz,r))continue;
   if(hit(px,pz,r))continue;
@@ -2732,16 +2731,16 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   const forward=((px-x)*dx+(pz-z)*dz)/(len||1);
   const repeat=ud?.scpBoundsVisited?.some(v=>Math.hypot(v.x-px,v.z-pz)<.55);
   if(repeat)continue;
-  // Prefer the far/forward end of a wall, rather than its near face.
-  // After arrival, the next target ray detects the next wall in sequence.
-  const backwardPenalty=forward<0?Math.abs(forward)*2.4:0;
-  const forwardReward=Math.max(0,forward)*1.65;
-  const score=fromNPC+toTarget+backwardPenalty-forwardReward+(clearsTarget?-8:0);
-  candidates.push({x:px,z:pz,score,forward,clearsTarget});
+  // Commit to an actual wall endpoint. Intermediate perimeter samples
+  // caused tiny direction changes; corner waypoints make the NPC wrap the
+  // wall, then recast toward the target to find the next wall in sequence.
+  const backwardPenalty=forward<0?Math.abs(forward)*3:0;
+  const forwardReward=Math.max(0,forward)*2;
+  const score=fromNPC+toTarget+backwardPenalty-forwardReward+(clearsTarget?-12:0);
+  candidates.push({x:px,z:pz,score,forward,clearsTarget,corner:point.corner});
  }
- // Every reachable sample on the expanded object perimeter is an explicit
- // edge waypoint candidate. Keep the full ordered set for this raycast;
- // movement commits to one waypoint at a time, then raycasts again on arrival.
+ // Each reachable expanded corner is an endpoint waypoint. The NPC commits
+ // to one endpoint, wraps the wall, then casts again toward the target.
  candidates.sort((a,b)=>a.score-b.score);
  if(ud){
   // Preserve the full candidate set for per-NPC gizmos until the next
