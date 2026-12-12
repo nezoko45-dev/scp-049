@@ -628,11 +628,18 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   const candidate={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
   if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj)){
-   const right={x:Math.cos(obj.rotation?.y||0),z:-Math.sin(obj.rotation?.y||0)};
-   const alternatives=[-1,1].map(side=>({x:tx+right.x*side*.8,z:tz+right.z*side*.8})).map(d=>{const l=Math.hypot(d.x,d.z)||1;return{x:d.x/l,z:d.z/l};});
-   let found=null;
-   for(const d of alternatives){const q={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};if(scpCandidateSegmentClear(p,q,obstacles,.62,obj)){found={direction:d,next:q};break;}}
-   if(!found){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='gap-temporarily-blocked';return false;}
+   const heading=obj.rotation?.y||0;
+   let found=null,bestScore=-Infinity;
+   // Full 360-degree escape sweep; every candidate is collision checked.
+   for(let i=0;i<36;i++){
+    const angle=heading+Math.PI*2*i/36,d={x:Math.sin(angle),z:Math.cos(angle)};
+    const q={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
+    if(!scpCandidateSegmentClear(p,q,obstacles,.62,obj))continue;
+    const progress=d.x*tx+d.z*tz,prior=ud.navigationVector;
+    const continuity=prior?d.x*prior.x+d.z*prior.z:0,score=progress*2.6+continuity*.45;
+    if(score>bestScore){bestScore=score;found={direction:d,next:q};}
+   }
+   if(!found){v.set(0,0,0);ud.navigationMode='gap-temporarily-blocked';return false;}
    direction=found.direction;candidate.x=found.next.x;candidate.z=found.next.z;
   }
   p.x=candidate.x;p.z=candidate.z;v.set(direction.x*speed,0,direction.z*speed);
@@ -681,15 +688,14 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const wideTurn=T.MathUtils.clamp((fovDegrees-100)/65,0,1);
   const sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
   const smallArc=.16+sharpTurn*.34,wideArc=.34+sharpTurn*.86,bigArc=.52+sharpTurn*1.12;
-  const laneOffsets=[preferredSide*smallArc,preferredSide*wideArc,preferredSide*bigArc,-preferredSide*smallArc,-preferredSide*wideArc,-preferredSide*bigArc,0,Math.PI];
   let recovery=null,recoveryScore=-Infinity;
-  for(let i=0;i<laneOffsets.length;i++){
-   const a=laneOffsets[i],x=cameraForward.x*Math.cos(a)+cameraRight.x*Math.sin(a),z=cameraForward.z*Math.cos(a)+cameraRight.z*Math.sin(a);
+  // Full-circle escape sweep replaces the limited handful of fixed arcs.
+  for(let i=0;i<36;i++){
+   const a=Math.PI*2*i/36,x=cameraForward.x*Math.cos(a)+cameraRight.x*Math.sin(a),z=cameraForward.z*Math.cos(a)+cameraRight.z*Math.sin(a);
    const candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
    if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
-   const progress=x*tx+z*tz;
-   const sideAlignment=(x*cameraRight.x+z*cameraRight.z)*preferredSide;
-   const score=progress*2.1+sideAlignment*2.2+(i===7?-1.2:0);
+   const progress=x*tx+z*tz,sideAlignment=(x*cameraRight.x+z*cameraRight.z)*preferredSide;
+   const score=progress*2.1+sideAlignment*.7;
    if(score>recoveryScore){recoveryScore=score;recovery={x,z,next:candidate}}
   }
   if(!recovery){
