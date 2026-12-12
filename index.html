@@ -2692,7 +2692,10 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
  const samples=Math.max(2,Math.ceil(len/.10));
  for(let i=1;i<=samples;i++){
   const t=i/samples,sx=x+dx*t,sz=z+dz*t;
-  for(const o of nearbySolid(sx,sz,r+2)){
+  for(const raw of nearbySolid(sx,sz,r+2)){
+   // nearbySolid returns world AABBs as min/max bounds, not x/z/w/d.
+   // Normalize them before testing or building edge candidates.
+   const o={x:(raw.minX+raw.maxX)*.5,z:(raw.minZ+raw.maxZ)*.5,w:raw.maxX-raw.minX,d:raw.maxZ-raw.minZ};
    if(Math.abs(sx-o.x)<o.w/2+r&&Math.abs(sz-o.z)<o.d/2+r){
     const along=len*t;
     if(along<blockAt){blockAt=along;blocker=o}
