@@ -991,7 +991,6 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const mixedX=tx*(1-blend)+sideX*blend,mixedZ=tz*(1-blend)+sideZ*blend;
  const mixedLength=Math.hypot(mixedX,mixedZ)||1;
  let direction={x:mixedX/mixedLength,z:mixedZ/mixedLength};
- const step=Math.min(speed*fd,distance,1.05);
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
  // Screen visibility selects the current lane only; swept AABB checks remain
  // authoritative. If it is blocked, immediately test alternate clear arcs.
