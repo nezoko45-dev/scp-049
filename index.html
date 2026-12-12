@@ -938,35 +938,39 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.screenAreaSnapshot=null;ud.navigationMode='target-reached';return false}
- const desired={x:dx/(distance||1),z:dz/(distance||1)};
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.raycastWaypoint=null;ud.raycastVisited=[];ud.navigationMode='target-reached';return false}
+ // Raycast straight toward the target. If blocked, walk to one reachable point
+ // on the expanded collider edge, then cast again from that new position.
+ const movedGoal=Math.hypot(target.position.x-(ud.raycastTarget?.x??target.position.x),target.position.z-(ud.raycastTarget?.z??target.position.z));
+ if(movedGoal>1.2){ud.raycastTarget={x:target.position.x,z:target.position.z};ud.raycastWaypoint=null;ud.raycastVisited=[]}
+ let waypoint=ud.raycastWaypoint;
+ if(!waypoint||Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.28){
+  const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
+  waypoint=edge||{x:target.position.x,z:target.position.z};
+  ud.raycastWaypoint=edge||null;
+ }
+ const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
+ const dir={x:wx/wl,z:wz/wl},step=Math.min(speed*fd,wl,1.1);
  const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
- // Create and refresh this NPC's own PerspectiveCamera before reading its
- // screen bounds. The depth scan is throttled and reuses its cached frame.
- scanNineDepthSections(obj,1.25);
- const visible=scpVisionObjectOnScreen(obj,obstacles);
- const seen=visible&&visible.distance<=9?visible:null;
- const now=performance.now();
- const corridorClear=(dir,length=.85)=>scpCandidateSegmentClear(p,{x:p.x+dir.x*length,y:p.y,z:p.z+dir.z*length},obstacles,.48,obj);
- const findCameraEscape=preferred=>{
-  // Use the active PerspectiveCamera's nine depth sections to rank nearby
-  // headings, then validate each short step against actual wall bounds.
-  const sections=scanNineDepthSections(obj,1.25)||[];
-  const yaw=obj.rotation?.y||0,candidates=[];
-  for(let k=0;k<24;k++){
-   const offset=k===0?0:Math.ceil(k/2)*Math.PI/12*(k%2?1:-1);
-   const a=Math.atan2(preferred.x,preferred.z)+offset;
-   const dir={x:Math.sin(a),z:Math.cos(a)};
-   if(!corridorClear(dir,.85))continue;
-   const screenAngle=Math.atan2(dir.x*Math.cos(yaw)-dir.z*Math.sin(yaw),dir.x*Math.sin(yaw)+dir.z*Math.cos(yaw));
-   const cell=sections.reduce((best,q)=>Math.abs(q.angle-screenAngle)<Math.abs((best?.angle??Infinity)-screenAngle)?q:best,null);
-   const cameraClearance=cell?cell.distance:32;
-   const targetAlignment=dir.x*desired.x+dir.z*desired.z;
-   candidates.push({dir,score:targetAlignment*2+Math.min(cameraClearance,12)*.08-Math.abs(offset)*.12});
-  }
-  candidates.sort((a,b)=>b.score-a.score);
-  return candidates[0]?.dir||null;
- };
+ const clear=(x,z)=>scpCandidateSegmentClear(p,{x,y:p.y,z},obstacles,.48,obj);
+ let nx=p.x+dir.x*step,nz=p.z+dir.z*step;
+ if(!clear(nx,nz)){
+  // The chosen edge may become obstructed as the actor moves. Recast now;
+  // never alternate left/right or fall back to camera-derived steering.
+  const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
+  if(!edge){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='raycast-no-edge';return false}
+  ud.raycastWaypoint=edge;
+  const ex=edge.x-p.x,ez=edge.z-p.z,el=Math.hypot(ex,ez)||1,es=Math.min(speed*fd,el,1.1);
+  nx=p.x+ex/el*es;nz=p.z+ez/el*es;
+  if(!clear(nx,nz)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='raycast-edge-blocked';return false}
+  dir.x=ex/el;dir.z=ez/el;
+ }
+ p.x=nx;p.z=nz;v.set(dir.x*speed,0,dir.z*speed);
+ turnSCPTowardMove(obj,dir.x,dir.z,dt,ud);
+ ud.navigationMode=ud.raycastWaypoint?'progressive-raycast-edge':'raycast-direct-pursuit';
+ ud.raycastTarget={x:target.position.x,z:target.position.z};
+ return step>.0001;
+};
  let snapshot=ud.screenAreaSnapshot||null;
  // Keep the captured obstacle and heading even when it briefly leaves the
  // camera frame. Release only after the actor has cleared its bounding box.
