@@ -910,6 +910,33 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(score>bestScore){bestScore=score;best={x:cx,z:cz,clearance:look,section:cameraChoice.section}}
   }
  }
+ // During an avoidance maneuver, snapshot the visible object's screen size
+ // and use it to set how long the current steering direction is held (2–500ms).
+ // Larger visible objects produce longer steering holds; smaller ones produce
+ // shorter holds. A newly visible object refreshes the size-based timer.
+ const visibleSteeringObject=scpVisionObjectOnScreen(obj,obstacles);
+ const steeringNow=performance.now();
+ if(ud.cameraSteeringAvoiding&&visibleSteeringObject){
+  const sameObject=ud.cameraAvoidanceObject===visibleSteeringObject.obstacle;
+  const areaRatio=T.MathUtils.clamp(visibleSteeringObject.area/4,0,1);
+  const visibleDurationMs=2+498*Math.sqrt(areaRatio);
+  if(!sameObject||!ud.cameraAvoidanceDirection||steeringNow>=(ud.cameraAvoidanceUntil||0)){
+   ud.cameraAvoidanceObject=visibleSteeringObject.obstacle;
+   ud.cameraAvoidanceDurationMs=visibleDurationMs;
+   ud.cameraAvoidanceUntil=steeringNow+visibleDurationMs;
+   if(best)ud.cameraAvoidanceDirection={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+  }else if(ud.cameraAvoidanceDirection){
+   const held=ud.cameraAvoidanceDirection;
+   const heldClear=scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
+   if(heldClear)best={x:held.x,z:held.z,clearance:Math.max(.85,held.clearance||.85),section:held.section};
+   else if(best){
+    ud.cameraAvoidanceDirection={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+    ud.cameraAvoidanceUntil=steeringNow+visibleDurationMs;
+   }
+  }
+ }else if(!visibleSteeringObject){
+  ud.cameraAvoidanceObject=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceUntil=0;
+ }
  // A locked direction is held until its corridor is obstructed. When blocked,
  // enter an active avoidance maneuver: keep choosing fresh safe directions,
  // but do not lock any of them yet. Finish the maneuver only after the direct
@@ -922,7 +949,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(!scpCandidateSegmentClear(p,{x:p.x+locked.x*look,y:p.y,z:p.z+locked.z*look},obstacles,.48,obj))break;
    lockedClear=look;
   }
-  if(lockedClear<1.05)ud.cameraSteeringAvoiding=true;
+  if(lockedClear<1.05){
+   ud.cameraSteeringAvoiding=true;
+   if(!ud.cameraAvoidanceObject){ud.cameraAvoidanceObject=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceUntil=0;}
+  }
  }
  const directRouteClear=scpCandidateSegmentClear(p,{x:p.x+desiredX*1.65,y:p.y,z:p.z+desiredZ*1.65},obstacles,.48,obj);
  if(!ud.cameraSteeringAvoiding&&locked&&lockedClear>=1.05){
