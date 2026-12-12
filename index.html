@@ -988,15 +988,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const tangentA={x:oz/od,z:-ox/od},tangentB={x:-oz/od,z:ox/od};
   const side=seen.screenX<=0?1:-1;
   const preferred=side>0?tangentA:tangentB,alternate=side>0?tangentB:tangentA;
-  const makeDirection=t=>{
-   // Strong tangential motion carries the actor alongside the obstacle;
-   // a small target component makes it progress instead of orbiting.
-   let x=t.x*.9+desired.x*.16,z=t.z*.9+desired.z*.16;
+  const makeDirection=sign=>{
+   // Dodge opposite the obstacle's projected screen position.
+   const right={x:Math.cos(obj.rotation.y||0),z:-Math.sin(obj.rotation.y||0)};
+   const side=visible.screenX<=0?1:-1,area=T.MathUtils.clamp(visible.area||0,0,1),blend=.2+area*.22;
+   let x=desired.x*(1-blend)+right.x*side*sign*blend,z=desired.z*(1-blend)+right.z*side*sign*blend;
    const len=Math.hypot(x,z)||1;return{x:x/len,z:z/len};
   };
   // Evaluate both screen-side tangents once, then snapshot the best clear
   // heading. Do not keep recomputing the tangent as the NPC turns.
-  const options=[{direction:makeDirection(preferred),side},{direction:makeDirection(alternate),side:-side}];
+  const options=[{direction:makeDirection(1),side},{direction:makeDirection(-1),side:-side}];
   let ranked=options.filter(q=>corridorClear(q.direction,.85))
    .map(q=>({...q,score:q.direction.x*desired.x+q.direction.z*desired.z}));
   if(!ranked.length){
