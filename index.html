@@ -892,29 +892,40 @@ function scpVisionObjectOnScreen(obj,obstacles){
   if(screenRight<-.04||screenLeft>.04)return {obstacle:o,screenX:(screenLeft+screenRight)*.5,area:Math.max(0,screenRight-screenLeft)*Math.max(0,Math.min(1,bottom)-Math.max(-1,top)),distance:Math.hypot(o.x-p.x,o.z-p.z),left:screenLeft,right:screenRight,overlapsForwardLane:screenLeft<.78&&screenRight>-.78};
   return {obstacle:o,screenX:(screenLeft+screenRight)*.5,area:Math.max(0,screenRight-screenLeft)*Math.max(0,Math.min(1,bottom)-Math.max(-1,top)),distance:Math.hypot(o.x-p.x,o.z-p.z),left:screenLeft,right:screenRight,overlapsForwardLane:screenLeft<.78&&screenRight>-.78};
  };
- let best=null,leftBlocked=false,rightBlocked=false;
+ let best=null,leftBlocked=false,rightBlocked=false,leftWall=null,rightWall=null;
  for(const o of candidates){
   const hit=projectObstacle(o);if(!hit||!hit.overlapsForwardLane)continue;
-  if(hit.left<-.04)leftBlocked=true;
-  if(hit.right>.04)rightBlocked=true;
   const score=hit.distance-Math.min(3,hit.area*10);
+  if(hit.left<-.04){leftBlocked=true;if(!leftWall||score<leftWall.score)leftWall={...hit,score};}
+  if(hit.right>.04){rightBlocked=true;if(!rightWall||score<rightWall.score)rightWall={...hit,score};}
   if(o===locked){best={...hit,score:score-1000};continue}
   if(!best||score<best.score)best={...hit,score};
  }
  if(!best)return null;
- return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked};
+ // When both screen sides contain nearby wall/object bounds, estimate the
+ // visible corridor gap from the inner edges and center the NPC in that gap.
+ const bothWalls=!!(leftWall&&rightWall);
+ const gapCenterX=bothWalls?T.MathUtils.clamp((leftWall.right+rightWall.left)*.5,-1,1):0;
+ return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked,bothWalls,gapCenterX,horizontalFov:ud.screenHorizontalFov??30};
 }
 function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
  if(!visible){ud.visionAvoidance=null;return null}
  let state=ud.visionAvoidance;
- if(!state||state.obstacle!==visible.obstacle){
-  const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
+ const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
+ if(visible.bothWalls){
+  // Both sides visible: use the midpoint of the open screen gap as the lane
+  // center. A centered gap produces straight-ahead pursuit.
+  const offset=visible.gapCenterX;
+  const side=Math.abs(offset)<.025?0:(offset>0?1:-1);
+  const dir={x:right.x*side,z:right.z*side};
+  state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,centerMode:true,startedAt:performance.now()};
+ }else if(!state||state.obstacle!==visible.obstacle||state.centerMode){
   const side=visible.leftClear&&!visible.rightClear?1:visible.rightClear&&!visible.leftClear?-1:(visible.screenX>=0?-1:1),dir={x:right.x*side,z:right.z*side};
-  state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,startedAt:performance.now()};
+  state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,centerMode:false,startedAt:performance.now()};
  }
  const distance=2.2+Math.min(1,visible.area||0)*6.5;
- return {x:obj.position.x+state.dirX*distance,z:obj.position.z+state.dirZ*distance,obstacle:visible.obstacle};
+ return {x:obj.position.x+state.dirX*distance,z:obj.position.z+state.dirZ*distance,obstacle:visible.obstacle,centerMode:!!visible.bothWalls};
 }
 // Dedicated target ray: reports the first registered solid between the agent and its goal.
 function scpTargetRaycast(obj,target,obstacles){
@@ -977,7 +988,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const snapshot=ud.screenDirectionSnapshot;
  // Keep the chosen screen side for exactly as long as its captured object
  // remains visible. No elapsed-time timeout: visibility ending releases it.
- const snapshotValid=!!(snapshot&&snapshot.obstacle&&visible&&visible.obstacle===snapshot.obstacle);
+ const snapshotValid=!!(snapshot&&visible&&((snapshot.mode==='center'&&visible.bothWalls)||(snapshot.mode!=='center'&&snapshot.obstacle===visible.obstacle)));
  const makeDirection=(sideX,sideZ,blend)=>{
   const sideLength=Math.hypot(sideX,sideZ);
   const sx=sideLength>1e-6?sideX/sideLength:0,sz=sideLength>1e-6?sideZ/sideLength:0;
@@ -987,8 +998,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!snapshotValid){
   const state=ud.visionAvoidance;
   const sideX=relevant&&state?state.dirX:0,sideZ=relevant&&state?state.dirZ:0;
-  const capturedBlend=relevant?.24+Math.min(.22,(visible.area||0)*.22):0;
-  ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null};
+  const fovStrength=T.MathUtils.clamp(((visible?.horizontalFov??30)-30)/149,0,1);
+  const capturedBlend=relevant?(visible.bothWalls?.12+.38*fovStrength:.18+.48*fovStrength+Math.min(.16,(visible.area||0)*.16)):0;
+  ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null,mode:relevant&&visible.bothWalls?'center':'side'};
  }
  const activeSnapshot=ud.screenDirectionSnapshot;
  // Recompute pursuit toward the moving target every frame, while preserving
@@ -1011,7 +1023,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   // First consider forward motion biased toward the already locked side.
   // Only if that side has no safe step do we consider straight-ahead progress;
   // never steer around the opposite side of the same obstacle.
-  const laneOffsets=lockedSide<0?[-.62,-.95,-1.3,0,.62,.95,Math.PI]:[.62,.95,1.3,0,-.62,-.95,Math.PI];
+  const fovArc=T.MathUtils.clamp(((ud.screenHorizontalFov??30)-30)/149,0,1);
+  const smallArc=.16+fovArc*.32,wideArc=.34+fovArc*.96,bigArc=.52+fovArc*1.18;
+  const laneOffsets=lockedSide<0?[-smallArc,-wideArc,-bigArc,0,smallArc,wideArc,Math.PI]:[smallArc,wideArc,bigArc,0,-smallArc,-wideArc,Math.PI];
   let recovery=null,recoveryScore=-Infinity;
   for(let i=0;i<laneOffsets.length;i++){
    const a=laneOffsets[i],x=cameraForward.x*Math.cos(a)+cameraRight.x*Math.sin(a),z=cameraForward.z*Math.cos(a)+cameraRight.z*Math.sin(a);
