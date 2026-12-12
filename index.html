@@ -978,9 +978,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const passed=(ox*snapshot.direction.x+oz*snapshot.direction.z)<-(half+0.65);
   if(passed){ud.screenAreaSnapshot=null;snapshot=null}
   else if(now>=snapshot.expiresAt){
-   // The timer may renew, but it must never silently return to direct pursuit
-   // while the captured obstacle is still beside or ahead of the actor.
-   snapshot.expiresAt=now+2000;
+   // Expiration ends the direction lock. If the object is still in the
+   // screen area, the fresh scan below may capture a new direction.
+   ud.screenAreaSnapshot=null;snapshot=null;
   }
  }
  if(!snapshot&&seen){
@@ -1011,11 +1011,15 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   if(corridorClear(alternate,.85)){
    // Persist the fallback so it cannot flip back and forth next frame.
    snapshot.direction=alternate;direction=alternate;snapshot.side*=-1;
+   // A blocked corridor breaks the old lock and starts a fresh screen-area
+   // timer for the newly clear direction.
+   snapshot.startedAt=now;
+   snapshot.expiresAt=now+2000+T.MathUtils.clamp(snapshot.screenBounds?.area||0,0,1)*6000;
   }else{
    // Try the direct tangent on the other side, then hold still rather than
    // walking into the captured obstacle.
    const other={x:-direction.x,z:-direction.z};
-   if(corridorClear(other,.85)){snapshot.direction=other;direction=other;snapshot.side*=-1}
+   if(corridorClear(other,.85)){snapshot.direction=other;direction=other;snapshot.side*=-1;snapshot.startedAt=now;snapshot.expiresAt=now+2000+T.MathUtils.clamp(snapshot.screenBounds?.area||0,0,1)*6000}
    else{
     const escape=findCameraEscape(direction);
     if(escape){snapshot.direction=escape;direction=escape}
