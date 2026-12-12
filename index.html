@@ -1001,33 +1001,35 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     for(let i=0;i<72;i++){
      const angle=i*Math.PI/36,c=Math.cos(angle),sn=Math.sin(angle);
      const dir={x:desiredX*c-desiredZ*sn,z:desiredX*sn+desiredZ*c};
-     let clearDistance=0;
+     let clearDistance=0,screenPathClear=true,screenGap=0,screenSideScore=0;
+     // Validate the complete swept route against nearby physical bounds,
+     // including objects that are visible before entering the 5-unit collision radius.
      for(const look of [.55,1.05,1.65,2.35,2.6]){
-      if(!scpCandidateSegmentClear(p,{x:p.x+dir.x*look,y:p.y,z:p.z+dir.z*look},obstacles,.48,obj))break;
+      const pointWorld={x:p.x+dir.x*look,y:p.y,z:p.z+dir.z*look};
+      if(!scpCandidateSegmentClear(p,pointWorld,screenObstacles,.48,obj))break;
       clearDistance=look;
+      if(camera){
+       const projected=new T.Vector3(pointWorld.x,p.y+1.25,pointWorld.z).project(camera);
+       if(projected.z< -1||projected.z>1){screenPathClear=false;break;}
+       const overlapsX=projected.x>=screenSnapshot.left-.075&&projected.x<=screenSnapshot.right+.075;
+       const overlapsY=projected.y>=screenSnapshot.bottom-.075&&projected.y<=screenSnapshot.top+.075;
+       // Reject a route as soon as any sampled point crosses the object's
+       // captured screen rectangle, not merely when its final point overlaps.
+       if(overlapsX&&overlapsY){screenPathClear=false;break;}
+       if(look===2.6){
+        const preferredScreenSide=screenSnapshot.screenX>=0?-1:1;
+        screenSideScore=preferredScreenSide<0
+         ?Math.max(0,screenSnapshot.left-projected.x)
+         :Math.max(0,projected.x-screenSnapshot.right);
+        screenGap=projected.x<screenSnapshot.left?screenSnapshot.left-projected.x:
+         projected.x>screenSnapshot.right?projected.x-screenSnapshot.right:
+         Math.min(Math.abs(projected.y-screenSnapshot.top),Math.abs(projected.y-screenSnapshot.bottom))*.55;
+       }
+      }
      }
-     if(clearDistance<1.05)continue;
-     let screenGap=0,screenSideScore=0;
-     if(camera){
-      const point=new T.Vector3(p.x+dir.x*2.6,p.y+1.25,p.z+dir.z*2.6);
-      const projected=point.project(camera);
-      if(projected.z< -1||projected.z>1||projected.x< -1||projected.x>1)continue;
-      const overlapsX=projected.x>=screenSnapshot.left-.06&&projected.x<=screenSnapshot.right+.06;
-      const overlapsY=projected.y>=screenSnapshot.bottom-.06&&projected.y<=screenSnapshot.top+.06;
-      if(overlapsX&&overlapsY)continue;
-      // The object's PerspectiveCamera screen position decides the steering
-      // side: object on the right -> move left of its screen bounds; object
-      // on the left -> move right. Keep this based on the captured bounds.
-      const preferredScreenSide=screenSnapshot.screenX>=0?-1:1;
-      screenSideScore=preferredScreenSide<0
-       ?Math.max(0,screenSnapshot.left-projected.x)
-       :Math.max(0,projected.x-screenSnapshot.right);
-      screenGap=projected.x<screenSnapshot.left?screenSnapshot.left-projected.x:
-       projected.x>screenSnapshot.right?projected.x-screenSnapshot.right:
-       Math.min(Math.abs(projected.y-screenSnapshot.top),Math.abs(projected.y-screenSnapshot.bottom))*.55;
-     }
+     if(clearDistance<1.05||!screenPathClear)continue;
      const alignment=dir.x*desiredX+dir.z*desiredZ;
-     const score=screenSideScore*6+screenGap*2.5+clearDistance*.8+alignment*1.7;
+     const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+alignment*1.7;
      if(score>escapeScore){escapeScore=score;chosen=dir;}
     }
     if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0,screenSnapshot};
