@@ -850,7 +850,7 @@ function scpTargetOnPerspectiveCamera(observer,target){
  // Obstacles do NOT cancel the target lock; the shared steering fan routes around them.
  return projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
 }
-function scpVisionObjectOnScreen(obj,obstacles){
+function scpVisionObjectOnScreen(obj,obstacles,target=null){
  const ud=obj?.userData,p=obj?.position;
  if(!p)return null;
  const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new T.PerspectiveCamera(100,48/32,.12,42));
@@ -861,18 +861,17 @@ function scpVisionObjectOnScreen(obj,obstacles){
  camera.updateProjectionMatrix();obj.updateMatrixWorld(true);scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const locked=obj.userData.screenDirectionSnapshot?.obstacle||obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
  const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,48);
- // Adapt horizontal FOV to the nearest object in front: narrow at distance,
- // gradually widen toward 179 degrees as the NPC approaches.
+ // Widen FOV only while the direct target ray actually hits an obstacle.
  let nearestFront=42;
  for(const o of candidates){
   const centerLocal=camera.worldToLocal(new T.Vector3(o.x,o.y,o.z));
   if(centerLocal.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(o.x-p.x,o.z-p.z));
  }
- const proximity=T.MathUtils.clamp((42-nearestFront)/40,0,1);
- const eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=30+149.5*eased;
+ const pathBlocked=!!(target&&scpTargetRaycast(obj,target,candidates).hit);
+ const proximity=T.MathUtils.clamp((42-nearestFront)/40,0,1),eased=proximity*proximity*(3-2*proximity);
+ const desiredHorizontalFov=pathBlocked?30+149.5*eased:30;
  const previousHorizontalFov=ud.screenHorizontalFov??30;
- const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14;
+ const horizontalFov=pathBlocked?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.22:30;
  ud.screenHorizontalFov=horizontalFov;
  camera.fov=2*Math.atan(Math.tan(T.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
@@ -969,7 +968,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  for(const wall of solid)obstacleSet.add(wall);
  const obstacles=[...obstacleSet];
  const tx=dx/(distance||1),tz=dz/(distance||1);
- const visible=scpVisionObjectOnScreen(obj,obstacles);
+ const visible=scpVisionObjectOnScreen(obj,obstacles,target);
  // Avoid only objects that actually intrude into the NPC-to-target corridor.
  // Merely appearing somewhere in the camera view must never steal pursuit.
  // The NPC camera's projected obstacle bounds are the steering input.
