@@ -913,6 +913,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
+ let best=null,bestScore=-Infinity;
  // Keep the short-range list for collision tests, but project a wider
  // 24-unit set of registered wall/object bounds into this agent's screen.
  // SCP-049, survivors, and zombies all use this same movement function.
@@ -942,24 +943,23 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=stuckNow;
  }
- let best=null,bestScore=-Infinity;
- // Search a full steering fan in 5-degree increments. Each candidate must
- // have a collision-free swept corridor; longer clear corridors are preferred.
- for(let i=0;i<72;i++){
-  const offset=i*Math.PI/36;
-  const signedOffset=offset>Math.PI?offset-Math.PI*2:offset;
-  const c=Math.cos(signedOffset),sn=Math.sin(signedOffset);
-  const x=desiredX*c-desiredZ*sn,z=desiredX*sn+desiredZ*c;
+ // Divide the full 360-degree space into eight fixed 45-degree sectors.
+ // Each sector measures its usable corridor with the same swept collision
+ // checks, then favors clear routes that still make progress toward the target.
+ const sectorBase=Math.atan2(desiredX,desiredZ);
+ for(let section=0;section<8;section++){
+  const angle=sectorBase+section*(Math.PI/4);
+  const x=Math.sin(angle),z=Math.cos(angle);
   let clearDistance=0;
-  for(const look of [0.55,1.05,1.65,2.35]){
+  for(const look of [.55,1.05,1.65,2.35,2.6]){
    const end={x:p.x+x*look,y:p.y,z:p.z+z*look};
    if(!scpCandidateSegmentClear(p,end,obstacles,.48,obj))break;
    clearDistance=look;
   }
   if(clearDistance<.55)continue;
   const alignment=x*desiredX+z*desiredZ;
-  const score=alignment*3.2+clearDistance*.72-Math.abs(signedOffset)*.16;
-  if(score>bestScore){bestScore=score;best={x,z,clearance:clearDistance,section:i}}
+  const score=alignment*3.2+clearDistance*.9;
+  if(score>bestScore){bestScore=score;best={x,z,clearance:clearDistance,section}}
  }
  // The depth camera may nominate a direction, but it never overrides a
  // better collision-checked route or a direction that points away from goal.
