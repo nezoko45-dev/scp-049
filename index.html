@@ -601,7 +601,10 @@ function scpScreenGapDirection(obj,visible,target,obstacles,step){
  const choices=(visible?.gaps||[]).map(g=>{
   const yaw=heading-Math.atan(g.center*Math.tan(half)),d={x:Math.sin(yaw),z:Math.cos(yaw)};
   const next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
-  if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj))return null;
+  // A visually open screen gap is only a steering suggestion. It must also
+  // pass the authoritative swept-body wall test before it can be selected.
+  if(!scpCandidateSegmentClear(p,next,obstacles,.68,obj))return null;
+  if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj))return null;
   const progress=(d.x*tx+d.z*tz)/len,screenFit=1-Math.min(2,Math.abs(g.center-desiredScreen));
   return {direction:d,next,gap:g,score:progress*2.2+g.width*1.8+screenFit*.35};
  }).filter(Boolean).sort((a,b)=>b.score-a.score);
@@ -684,6 +687,18 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
   const smoothed={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
   if(scpNPCMovementSweepClear(p,smoothed,obstacles,.68,obj)){direction={x:vx,z:vz};next=smoothed}
+ }
+ // Final safety gate: no steering mode (including screen-space gaps and
+ // smoothed momentum) may write a position that intersects a wall collider.
+ if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){
+  const direct={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
+  if(scpNPCMovementSweepClear(p,direct,obstacles,.68,obj)){
+   direction={x:tx,z:tz};next=direct;ud.navigationMode='collision-guard-direct';
+  }else{
+   v.multiplyScalar(Math.exp(-7*fd));
+   ud.navigationMode='collision-guard-stop';
+   return false;
+  }
  }
  ud.navigationVector={x:direction.x,z:direction.z};
  ud.scpFovDirectionLock=null;ud.survivorFovVectorLock=null;ud.survivorSteerDirection=null;
