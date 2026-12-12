@@ -952,10 +952,19 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.raycastTarget={x:target.position.x,z:target.position.z};ud.raycastVisited=[];ud.scpBoundsVisited=[];
  }
  let waypoint=ud.raycastWaypoint;
- if(!waypoint||Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.28){
+ // A waypoint is considered complete only when the NPC reaches it. Then
+ // discard that waypoint and cast a fresh ray from the new position to find
+ // the next clear point on the next blocking object's edge.
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.28){
+  ud.raycastWaypoint=null;
+  ud.raycastWaypointReached=(ud.raycastWaypointReached||0)+1;
+  waypoint=null;
+ }
+ if(!waypoint){
   const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
   waypoint=edge||{x:target.position.x,z:target.position.z};
   ud.raycastWaypoint=edge||null;
+  ud.raycastWaypointSequence=(ud.raycastWaypointSequence||0)+1;
  }
  const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
  const dir={x:wx/wl,z:wz/wl},step=Math.min(speed*fd,wl,1.1);
@@ -2689,7 +2698,14 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   const score=Math.hypot(px-x,pz-z)+toTarget+(clearsTarget?-3.5:0)-Math.max(0,forward)*.18;
   candidates.push({x:px,z:pz,score});
  }
+ // Every reachable sample on the expanded object perimeter is an explicit
+ // edge waypoint candidate. Keep the full ordered set for this raycast;
+ // movement commits to one waypoint at a time, then raycasts again on arrival.
  candidates.sort((a,b)=>a.score-b.score);
+ if(ud){
+  ud.scpBoundsCandidates=candidates.map(c=>({x:c.x,z:c.z}));
+  ud.scpBoundsCandidateIndex=0;
+ }
  if(!candidates.length)return null;
  const best=candidates[0];
  if(ud){
