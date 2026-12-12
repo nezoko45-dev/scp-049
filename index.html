@@ -999,7 +999,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const state=ud.visionAvoidance;
   const sideX=relevant&&state?state.dirX:0,sideZ=relevant&&state?state.dirZ:0;
   const fovStrength=T.MathUtils.clamp(((visible?.horizontalFov??30)-30)/149,0,1);
-  const capturedBlend=relevant?(visible.bothWalls?.12+.38*fovStrength:.18+.48*fovStrength+Math.min(.16,(visible.area||0)*.16)):0;
+  const capturedBlend=relevant?(visible.bothWalls?.42+.48*fovStrength:.58+.34*fovStrength+Math.min(.08,(visible.area||0)*.08)):0;
   ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null,mode:relevant&&visible.bothWalls?'center':'side'};
  }
  const activeSnapshot=ud.screenDirectionSnapshot;
@@ -1015,7 +1015,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // test a small set of camera-relative screen lanes and take the clearest
  // lane that still makes progress toward the target. These are short
  // segment/AABB checks, not raycasts or waypoint/path searches.
- if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){
+ if(relevant||!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){
   const heading=obj.rotation?.y||0;
   const cameraForward={x:Math.sin(heading),z:Math.cos(heading)};
   const cameraRight={x:Math.cos(heading),z:-Math.sin(heading)};
@@ -1037,7 +1037,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
    const progress=x*tx+z*tz;
    const sideAlignment=(x*cameraRight.x+z*cameraRight.z)*lockedSide;
-   const score=progress*3.2+sideAlignment*.9+(i===6?-.35:0);
+   const score=progress*2.1+sideAlignment*2.2+(i===6?-1.2:0);
    if(score>recoveryScore){recoveryScore=score;recovery={x,z,next:candidate}}
   }
   if(!recovery){
