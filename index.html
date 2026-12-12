@@ -349,28 +349,9 @@ function scp3DNearbyObstacles(x,z,radius=12){const out=[],seen=new Set(),x0=Math
 function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});addSCPObstacle(x,z,w,d,y,h);navMeshes.push(a)}}
 function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);addSCPObstacle(x,z,w,d,y,h);return a}
 function B3DWall(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);solid.push({x,z,w,d,y,h});addSCPObstacle(x,z,w,d,y,h);return a}
-/* SCP-049's navigation source is the JSON ground map, not rendered geometry.
-   Each streamed floor chunk adds walkable bounds; every generated wall writes
-   its rectangular cutout directly into that chunk's JSON-backed nav record. */
-const scpGroundNavState={config:null,ready:false,chunks:{},revision:0};
-fetch('./scp-ground-navmesh.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(j=>{
- if(j.format!=='scp049-json-ground-navmesh-v1'||j.ground?.type!=='continuous'||j.cutouts?.shape!=='axis-aligned-rectangles')throw Error('Invalid SCP JSON ground navmesh');
- j.chunks=j.chunks&&typeof j.chunks==='object'?j.chunks:{};scpGroundNavState.config=j;scpGroundNavState.chunks=j.chunks;scpGroundNavState.ready=true;
-}).catch(e=>{console.error('SCP JSON ground navmesh failed to load',e);document.querySelector('#msg').textContent='JSON NAVMESH LOAD ERROR'});
+// Spawn and recovery checks use the live geometry-derived walkable surface.
 function scpGroundPointWalkable(x,z,extraRadius=0){
- const cfg=scpGroundNavState.config;if(!cfg||!scpGroundNavState.ready)return false;
- const size=cfg.ground.chunkSize||40,cx=Math.floor(x/size)*size,cz=Math.floor(z/size)*size,chunk=cfg.chunks?.[cx+','+cz];
- if(!chunk)return false;
- const pad=(cfg.cutouts.clearance||0)+(cfg.agent.radius||.48)+extraRadius;
- for(const o of chunk.cutouts){
-  if(Math.abs(x-o.x)<o.halfW+pad&&Math.abs(z-o.z)<o.halfD+pad)return false;
- }
- return true;
-}
-function scpGroundSegmentClear(ax,az,bx,bz,extraRadius=0){
- const d=Math.hypot(bx-ax,bz-az),step=Math.max(.08,scpGroundNavState.config?.steering?.sampleStep||.2),n=Math.max(1,Math.ceil(d/step));
- for(let i=0;i<=n;i++){const t=i/n;if(!scpGroundPointWalkable(ax+(bx-ax)*t,az+(bz-az)*t,extraRadius))return false}
- return true;
+ return scpGroundScore(x,z,extraRadius)===1&&!hit(x,z,extraRadius);
 }
 const SCP_STORY_HEIGHT=6;
 function scp3DLevel(y){return Math.round(y/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT}
@@ -766,17 +747,13 @@ function updateSCPBossTheme(){
 let navData=null,navReady=false,gridRayChecks=0,gridRayBlocks=0,navPath=[],navPathAt=0,lastPathAt=0,scpTarget=null,scpTargetUntil=0;
 const heatNumberGroup=new T.Group();scene.add(heatNumberGroup);heatNumberGroup.visible=false;const heatNumberTextures=new Map();let heatNumberRefreshAt=0,heatNumberFieldKey='';
 const scpObservedMotion=new WeakMap();
-// SCP particle-chain pursuit: AABB-only trail generation and velocity following.
-let facilityJSON=null;fetch('./facility-nav.json').then(r=>{if(!r.ok)throw Error('facility-nav.json '+r.status);return r.json()}).then(j=>{if(j.format==='scp049-facility-navmap-v1'&&j.scores)facilityJSON=j;else throw Error('Invalid facility score JSON')}).catch(e=>console.warn('Facility JSON map unavailable; using generated fallback',e));
-const SCP_SCORE_MEMORY='scp049-facility-score-memory-v1';
-let scoreMemorySaveTimer=0,scoreMemoryDirty=false;function saveSCPScoreMemory(){scoreMemoryDirty=true;if(scoreMemorySaveTimer)return;scoreMemorySaveTimer=setTimeout(()=>{scoreMemorySaveTimer=0;if(!scoreMemoryDirty||!navData?.grid)return;scoreMemoryDirty=false;try{localStorage.setItem(SCP_SCORE_MEMORY,JSON.stringify({width:navData.width,height:navData.height,cellSize:navData.cellSize,origin:navData.origin,grid:navData.grid}))}catch(e){console.warn('SCP score memory save failed',e)}},2500)}
-function restoreSCPScoreMemory(){try{const m=JSON.parse(localStorage.getItem(SCP_SCORE_MEMORY)||'null');if(m&&m.grid&&m.width===navData.width&&m.height===navData.height&&m.cellSize===navData.cellSize&&m.origin?.x===navData.origin.x&&m.origin?.z===navData.origin.z&&m.grid.length===navData.height)navData.grid=m.grid.map(row=>row.slice());}catch(e){console.warn('SCP score memory restore failed',e)}}
+// Build the occupancy grid at runtime from the unchanged facility geometry.
 function buildNavigation(){
- const size=400,cellSize=1,origin=-200;
- navData={format:'facility-score-map-v1',cellSize:facilityJSON?.cellSize||cellSize,width:facilityJSON?.width||size,height:facilityJSON?.height||size,origin:facilityJSON?.origin||{x:origin,z:origin},grid:facilityJSON?.scores?.map(row=>row.slice())||Array.from({length:size},()=>Array(size).fill(1)),baseGrid:facilityJSON?.scores?.map(row=>row.slice())||Array.from({length:size},()=>Array(size).fill(1)),objectBounds:[],revision:0};
- rebuildFacilityScoreMap();saveSCPScoreMemory();
+ const size=400,cellSize=1,origin=-200,base=Array.from({length:size},()=>Array(size).fill(1));
+ navData={format:'runtime-geometry-score-map-v1',cellSize,width:size,height:size,origin:{x:origin,z:origin},grid:base.map(row=>row.slice()),baseGrid:base,objectBounds:[],revision:0};
+ rebuildFacilityScoreMap();
  navReady=true;document.querySelector('#start').disabled=false;document.querySelector('#start').textContent='START SHIFT';
- console.info('Facility JSON score map initialized: 1=unblocked, 0=blocked');
+ console.info('Runtime geometry score map initialized: 1=unblocked, 0=blocked');
 }
 // Rebuild the score map from the actual facility geometry (solid[]). This is a
 // compact JSON-style occupancy grid consumed directly by SCP's GPS ray chain.
@@ -784,10 +761,10 @@ let facilityScoreSolidCount=-1;
 function rebuildFacilityScoreMap(){
  if(!navData?.grid)return;
  const cs=navData.cellSize||1,ox=navData.origin.x,oz=navData.origin.z,W=navData.width,H=navData.height;
- // Rebuild the occupancy JSON from its authored base map, then rasterize the
+ // Rebuild the runtime occupancy grid from its authored base map, then rasterize the
  // actual generated collider positions. Inflating bounds reserves clearance
  // for SCP's body, rather than marking only the object's center footprint.
- const base=navData.baseGrid||facilityJSON?.scores||null;
+ const base=navData.baseGrid||null;
  const g=base?base.map(row=>row.slice()):Array.from({length:H},()=>Array(W).fill(1));
  const clearance=.58,objects=[];
  for(const o of solid){
@@ -1424,10 +1401,10 @@ function persistentAABBSteerMove(obj,tx,tz,speed,dt,r=.48){
  if(velocity.lengthSq()>.001)obj.rotation.y=Math.atan2(velocity.x,velocity.z);
  return moved||velocity.lengthSq()>.0025;
 }
-// JSON-map steering: no A*, graph search, path queue, raycasts, or collider
+// Runtime geometry-map steering: no A*, graph search, path queue, raycasts, or collider
 // queries. Each frame samples directions against the facility's 0/1 grid and
 // chooses the safest direction that makes useful progress toward the target.
-function facilityJSONScore(x,z){
+function facilityGeometryScore(x,z){
  if(!navReady||!navData?.grid)return 0;
  const c=cellOf(x,z);
  return navData.grid[c.z]?.[c.x]===1?1:0;
@@ -1440,17 +1417,17 @@ function scoreDirectionMove(obj,tx,tz,speed,dt,r=.42){
  const headings=ud.jsonHeadings||(ud.jsonHeadings=Array.from({length:72},(_,i)=>i*Math.PI/36));
  const previous=ud.jsonHeading??Math.atan2(dx,dz);
  let best=null,bestScore=-Infinity;
- // Candidate headings are scored exclusively from JSON map cells.
+ // Candidate headings are scored exclusively from runtime geometry-map cells.
  for(let i=0;i<headings.length;i++){
   const a=headings[i],vx=Math.sin(a),vz=Math.cos(a);
   let clear=0,blocked=false,progress=0,clearance=0;
   for(const d of [.35,.7,1.1,1.6,2.2,3,4,5.5,7,9]){
    const x=p.x+vx*d,z=p.z+vz*d;
-   if(facilityJSONScore(x,z)!==1){blocked=true;break}
+   if(facilityGeometryScore(x,z)!==1){blocked=true;break}
    clear++;
    const remaining=Math.hypot(tx-x,tz-z);
    progress=Math.max(progress,dist-remaining);
-   // Reward directions with more open JSON cells beyond the immediate step.
+   // Reward directions with more open walkable cells beyond the immediate step.
    clearance+=1/(.35+d*.18);
   }
   if(blocked&&clear<1)continue;
@@ -1467,7 +1444,7 @@ function scoreDirectionMove(obj,tx,tz,speed,dt,r=.42){
  let moved=false;
  for(let i=0;i<steps;i++){
   const nx=p.x+best.vx*(step/steps),nz=p.z+best.vz*(step/steps);
-  if(facilityJSONScore(nx,nz)!==1)break;
+  if(facilityGeometryScore(nx,nz)!==1)break;
   p.x=nx;p.z=nz;moved=true;
  }
  if(moved){
@@ -1477,7 +1454,7 @@ function scoreDirectionMove(obj,tx,tz,speed,dt,r=.42){
  }
  return moved;
 }
-document.querySelector('#start').disabled=true;document.querySelector('#start').textContent='LOADING FACILITY JSON…';buildNavigation();
+document.querySelector('#start').disabled=true;document.querySelector('#start').textContent='BUILDING FACILITY COLLISION MAP…';buildNavigation();
 // Infinite facility streaming: add 40m corridor chunks ahead and extend the A* grid.
 const facilityChunks=new Set();window.scpFacilityChunks=facilityChunks;let streamedNorth=-95,streamedSouth=25,streamedWest=-39,streamedEast=39;
 function growNav(dir){
@@ -1542,7 +1519,7 @@ function makeFacilityChunk(cx,cz){
  // Boundary walls; leave openings for connected hallways on each side.
  // Global grid chunks must connect at their shared borders; interior partitions still form the maze.
  const openN=true,openS=true,openW=true,openE=true;
- const groundChunk={minX:cx,maxX:cx+40,minZ:cz,maxZ:cz+40,cutouts:[]};scpGroundNavState.chunks[key]=groundChunk;scpGroundNavState.revision++;const chunkWalls=[];const wall=(x,z,w,d)=>{B(x,2,z,w,4,d);chunkWalls.push({x,z,w,d});groundChunk.cutouts.push({x,z,halfW:w*.5,halfD:d*.5});scpGroundNavState.revision++;setFacilityScore(x,z,w,d,0)};
+ const wall=(x,z,w,d)=>{B(x,2,z,w,4,d);setFacilityScore(x,z,w,d,0)};
  if(!openN)wall(cx+20,cz,40,1);if(!openS)wall(cx+20,cz+40,40,1);
  if(!openW)wall(cx,cz+20,1,40);if(!openE)wall(cx+40,cz+20,1,40);
  // Interior hallway partitions, always with a doorway gap.
@@ -1550,7 +1527,7 @@ function makeFacilityChunk(cx,cz){
   if(Math.random()<.5){let z=cz+8+Math.random()*24,gap=cx+8+Math.random()*24;wall(cx+(gap-cx-4)/2,z,gap-cx-4,1);wall(gap+4+(cx+40-gap-4)/2,z,cx+40-gap-4,1)}
   else{let x=cx+8+Math.random()*24,gap=cz+8+Math.random()*24;wall(x,cz+(gap-cz-4)/2,1,gap-cz-4);wall(x,gap+4+(cz+40-gap-4)/2,1,cz+40-gap-4)}
  }
- scanGeneratedMap(cx,cz,40);saveSCPScoreMemory();
+ scanGeneratedMap(cx,cz,40);
  invalidateGlobalGridChunk(cx,cz);
  // Lamps and props.
  let lamp=new T.PointLight(0x8cb8d2,2.2,16);lamp.position.set(cx+20,3,cz+20);scene.add(lamp);/* Local grid backend disabled: JSON score map is authoritative. */
@@ -1560,7 +1537,7 @@ let backendGridSyncAt=0,backendGridOnline=false;async function syncGridBackend(n
 let lastFacilityStreamAt=0;
 function streamFacility(now){
  if(now-lastFacilityStreamAt<250)return;lastFacilityStreamAt=now;
- // New chunks add solids; refresh score JSON once the facility geometry changes.
+ // New chunks add solids; refresh the runtime geometry score map.
  if(navReady&&facilityScoreSolidCount!==solid.length)rebuildFacilityScoreMap();
  /* 3D facility chunks are independent of the optional JSON grid. */
  const p=ctl.getObject().position,chunkX=Math.floor(p.x/40)*40,chunkZ=Math.floor(p.z/40)*40;makeFacilityChunk(chunkX,chunkZ);
