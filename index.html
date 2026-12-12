@@ -816,6 +816,29 @@ function scpScanAroundObstacle(obj,target,obstacle,obstacles,dt){
 }
 // Camera-frustum object detection for NPC vision steering. The camera's
 // projected collider bounds represent objects actually inside its screen.
+// True only when a target falls inside this agent's forward perspective-camera view.
+function scpTargetOnPerspectiveCamera(observer,target){
+ const camera=observer?.userData?.visionCamera;
+ if(!camera||!observer?.position||!target?.position)return false;
+ observer.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+ const targetPoint=new T.Vector3(target.position.x,target.position.y+.9,target.position.z);
+ const local=camera.worldToLocal(targetPoint.clone());
+ if(local.z>=-.05)return false;
+ const projected=targetPoint.project(camera);
+ if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)return false;
+ // Reject targets hidden behind solid facility geometry, not merely outside the frame.
+ const obstacles=scp3DNearbyObstacles(observer.position.x,observer.position.z,Math.hypot(target.position.x-observer.position.x,target.position.z-observer.position.z));
+ const from={x:observer.position.x,y:observer.position.y+.9,z:observer.position.z};
+ const to={x:target.position.x,y:target.position.y+.9,z:target.position.z};
+ for(const o of obstacles){
+  const minY=o.y-o.h*.5,maxY=o.y+o.h*.5;
+  if(from.y<minY||from.y>maxY)continue;
+  const dx=to.x-from.x,dz=to.z-from.z;let t0=0,t1=1;
+  const clip=(p,q)=>{if(Math.abs(p)<1e-9)return q>=0;const t=q/p;if(p<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
+  if(clip(-dx,from.x-o.minX)&&clip(dx,o.maxX-from.x)&&clip(-dz,from.z-o.minZ)&&clip(dz,o.maxZ-from.z)&&t0<t1-.015)return false;
+ }
+ return true;
+}
 function scpVisionObjectOnScreen(obj,obstacles){
  const camera=obj?.userData?.visionCamera;if(!camera||!obj?.position)return null;
  obj.updateMatrixWorld(true);camera.updateMatrixWorld(true);
@@ -3228,11 +3251,13 @@ function frame(now){
     if(a.userData.beamGizmoGroup)a.userData.beamGizmoGroup.visible=false;
    }else{a.userData.dead=true;a.visible=false;return;}}
    const dx=bad.position.x-a.position.x,dz=bad.position.z-a.position.z,d=Math.hypot(dx,dz);
+   // Survivors acquire SCP-049 only when he is inside their own perspective-camera view.
+   const seesSCP=scpTargetOnPerspectiveCamera(a,bad);
    // Inside eight units, follow a moving orbit point around SCP-049. The
    // rotating phase and changing radius create continuous multi-directional
    // weaving and strafing while the JSON beam planner handles obstacles.
-   let chaseTarget=bad;
-   if(d<=8){
+   let chaseTarget=seesSCP?bad:{position:{x:a.position.x,y:a.position.y,z:a.position.z}};
+   if(seesSCP&&d<=8){
     const phase=(a.userData.dodgePhase??(a.userData.dodgePhase=Math.random()*Math.PI*2));
     const angle=now*.00115+phase+Math.sin(now*.0021+phase)*.72;
     const radius=3.05+Math.sin(now*.0034+phase*1.7)*.72;
@@ -3335,7 +3360,10 @@ function frame(now){
    // Prefer moving victims, but randomize the selection so SCP can pursue the
    // survivor group over successive 11-second target locks.
    const choices=movingPool.filter(t=>t.obj!==scpTarget?.obj);
-   const movingChoices=choices.length?choices:movingPool;
+   const cameraVisiblePool=livingPool.filter(t=>scpTargetOnPerspectiveCamera(bad,t.obj));
+   const visibleMovingChoices=movingChoices.filter(t=>cameraVisiblePool.some(v=>v.obj===t.obj));
+   const visibleChoices=visibleMovingChoices.length?visibleMovingChoices:cameraVisiblePool;
+   const movingChoicesInView=visibleChoices.length?visibleChoices:movingChoices;
    const held=livingPool.find(t=>t.obj===scpTarget?.obj)||null;
    const nearestSurvivor=livingPool.filter(t=>t.kind==='survivor')
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
@@ -3344,7 +3372,7 @@ function frame(now){
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
     .sort((a,b)=>a.distance-b.distance)[0]||null;
    // Moving victims take priority; if nobody moves, hunt the nearest survivor.
-   const pick=movingChoices.length?movingChoices[Math.floor(Math.random()*movingChoices.length)]:nearestSurvivor||held||nearest;
+   const pick=movingChoicesInView.length?movingChoicesInView[Math.floor(Math.random()*movingChoicesInView.length)]:nearestSurvivor||held||nearest;
    if(pick){scpTarget={kind:pick.kind,obj:pick.obj,index:pick.index};scpTargetUntil=now+11000}
    else{scpTarget=null;scpTargetUntil=0}
   }
