@@ -966,7 +966,26 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const visibleSteeringObject=scpVisionObjectOnScreen(obj,obstacles);
  // Only nearby camera-visible obstacles should trigger or refresh steering.
  // Distant scenery must not make NPCs lock their movement direction.
- const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=9?visibleSteeringObject:null;
+ const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=.9?visibleSteeringObject:null;
+ if(nearbyVisibleSteeringObject){
+  // The obstacle's horizontal screen coordinate determines which tangent
+  // passes around it; the target vector remains a separate attraction term.
+  const o=nearbyVisibleSteeringObject.obstacle,ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz);
+  if(d>.001){
+   const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
+   const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
+   const side=nearbyVisibleSteeringObject.screenX>=0?-1:1;
+   const scoreA=(tangentA.x*rightX+tangentA.z*rightZ)*side;
+   const scoreB=(tangentB.x*rightX+tangentB.z*rightZ)*side;
+   const tangent=scoreA>=scoreB?tangentA:tangentB;
+   const vx=tangent.x*.78+desiredX*.22,vz=tangent.z*.78+desiredZ*.22,len=Math.hypot(vx,vz)||1;
+   const tx=vx/len,tz=vz/len,look=.9;
+   if(scpCandidateSegmentClear(p,{x:p.x+tx*look,y:p.y,z:p.z+tz*look},obstacles,.48,obj)){
+    best={x:tx,z:tz,clearance:look,section:nearbyVisibleSteeringObject.screenX>=0?2:0};
+    bestScore=Infinity;
+   }
+  }
+ }
  if(targetOnCamera){
   // Seeing the target means the camera lock is no longer needed: resume
   // live target pursuit and let the steering fan recalculate each frame.
