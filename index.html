@@ -2343,28 +2343,23 @@ function drawSCPSteeringVectors(obj){
   const gx=ud.raycastGoal.x-p.x,gz=ud.raycastGoal.z-p.z,gl=Math.hypot(gx,gz)||1;
   addRay(gx/gl,gz/gl,Math.min(30,gl),ud.raycastWaypoint?0xff3030:0x39ff75);
  }
- // Navigation rays: draw a ray from this NPC to every reachable candidate
- // sampled along the blocking object's expanded edges. The chosen candidate
- // is cyan; the other viable edge candidates are orange.
- const candidates=Array.isArray(ud.scpBoundsCandidates)?ud.scpBoundsCandidates:[];
- for(let i=0;i<candidates.length;i++){
-  const candidate=candidates[i],cx=candidate.x-p.x,cz=candidate.z-p.z,cl=Math.hypot(cx,cz);
-  const selected=i===(ud.scpBoundsCandidateIndex||0);
-  if(cl>.02)addRay(cx/cl,cz/cl,cl,selected?0x00e5ff:0xffa21a);
-  // Make each candidate unmistakable with a floating marker at its exact
-  // world-space edge location, not just a thin ray that can be hard to see.
+ // Show exactly one committed candidate ray. This is the same waypoint
+ // the movement code is following; reaching it triggers the next raycast.
+ const active=ud.scpActiveCandidate||ud.raycastWaypoint;
+ if(active){
+  const ax=active.x-p.x,az=active.z-p.z,al=Math.hypot(ax,az);
+  if(al>.02)addRay(ax/al,az/al,al,0x00e5ff);
   const marker=new T.Mesh(
-   new T.SphereGeometry(selected?.19:.115,8,6),
-   new T.MeshBasicMaterial({color:selected?0x00e5ff:0xffa21a,depthTest:false})
+   new T.SphereGeometry(.2,10,8),
+   new T.MeshBasicMaterial({color:0x00e5ff,depthTest:false})
   );
-  marker.position.set(candidate.x,1.72,candidate.z);
+  marker.position.set(active.x,1.72,active.z);
   viz.add(marker);
  }
- // Current committed waypoint is bright green so its navigation ray remains
- // visible even after the candidate set is refreshed.
- if(ud.raycastWaypoint){
-  const wx=ud.raycastWaypoint.x-p.x,wz=ud.raycastWaypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
-  addRay(wx/wl,wz/wl,Math.min(30,wl),0x39ff75);
+ // Green shows the actual direction the AI is moving this frame.
+ if(ud.targetRay){
+  const dl=Math.hypot(ud.targetRay.x,ud.targetRay.y)||1;
+  addRay(ud.targetRay.x/dl,ud.targetRay.y/dl,Math.min(2.4,Math.max(.8,ud.targetDistance||1)),0x39ff75);
  }
 }
 
@@ -2750,9 +2745,12 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   // obstacle-edge raycast replaces it, including while walking to a waypoint.
   ud.scpBoundsCandidates=candidates.map(c=>({x:c.x,z:c.z,score:c.score}));
   ud.scpBoundsCandidateIndex=0;
+  // This single committed candidate is the active navigation ray.
+  ud.scpActiveCandidate=candidates[0]?{x:candidates[0].x,z:candidates[0].z}:null;
  }
- if(!candidates.length)return null;
+ if(!candidates.length){if(ud)ud.scpActiveCandidate=null;return null}
  const best=candidates[0];
+ if(ud)ud.scpActiveCandidate={x:best.x,z:best.z};
  if(ud){
   ud.scpBoundsVisited||(ud.scpBoundsVisited=[]);
   ud.scpBoundsVisited.push({x:best.x,z:best.z});
