@@ -941,6 +941,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.screenAreaSnapshot=null;ud.navigationMode='target-reached';return false}
  const desired={x:dx/(distance||1),z:dz/(distance||1)};
  const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
+ // Create and refresh this NPC's own PerspectiveCamera before reading its
+ // screen bounds. The depth scan is throttled and reuses its cached frame.
+ scanNineDepthSections(obj,1.25);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
  const seen=visible&&visible.distance<=9?visible:null;
  const now=performance.now();
