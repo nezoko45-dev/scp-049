@@ -957,10 +957,21 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // A waypoint is considered complete only when the NPC reaches it. Then
  // discard that waypoint and cast a fresh ray from the new position to find
  // the next clear point on the next blocking object's edge.
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.28){
-  ud.raycastWaypoint=null;
-  ud.raycastWaypointReached=(ud.raycastWaypointReached||0)+1;
-  waypoint=null;
+ if(waypoint){
+  const waypointDistance=Math.hypot(waypoint.x-p.x,waypoint.z-p.z);
+  const arrivalRadius=Math.max(.32,speed*fd*1.35);
+  if(waypointDistance<=arrivalRadius){
+   // Snap to the committed edge point, then immediately cast again from
+   // that exact position. Retire the old edge-visit history so the next
+   // edge can supply a fresh waypoint instead of exhausting its samples.
+   if(scpBridgeClear(p.x,p.z,waypoint.x,waypoint.z,.48)){
+    p.x=waypoint.x;p.z=waypoint.z;
+   }
+   ud.raycastWaypoint=null;
+   ud.raycastWaypointReached=(ud.raycastWaypointReached||0)+1;
+   ud.scpBoundsVisited=[];
+   waypoint=null;
+  }
  }
  if(!waypoint){
   const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
@@ -2716,6 +2727,8 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   else if((remain-=2*hw)<2*hd){px=maxX;pz=minZ+remain}
   else if((remain-=2*hd)<2*hw){px=maxX-remain;pz=maxZ}
   else{remain-=2*hw;px=minX;pz=maxZ-remain}
+  // Skip the candidate the NPC is already standing on.
+  if(Math.hypot(px-x,pz-z)<.65)continue;
   if(!scpBridgeClear(x,z,px,pz,r))continue;
   if(hit(px,pz,r))continue;
   const toTarget=Math.hypot(tx-px,tz-pz);
