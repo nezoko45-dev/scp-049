@@ -924,32 +924,32 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(score>bestScore){bestScore=score;best={x:cx,z:cz,clearance:look,section:cameraChoice.section}}
   }
  }
- // During an avoidance maneuver, snapshot the visible object's screen size
- // and use it to set how long the current steering direction is held (2–500ms).
- // Larger visible objects produce longer steering holds; smaller ones produce
- // shorter holds. A newly visible object refreshes the size-based timer.
+ // Keep the chosen steering direction locked for the entire time the
+ // perspective camera sees an obstacle. If that corridor becomes blocked,
+ // immediately choose and lock another clear direction. The old 2–500ms
+ // timer must not release the lock while the obstacle remains visible.
  const visibleSteeringObject=scpVisionObjectOnScreen(obj,obstacles);
  const steeringNow=performance.now();
- if(ud.cameraSteeringAvoiding&&visibleSteeringObject){
-  const sameObject=ud.cameraAvoidanceObject===visibleSteeringObject.obstacle;
+ if(visibleSteeringObject){
+  ud.cameraSteeringAvoiding=true;
+  ud.cameraAvoidanceObject=visibleSteeringObject.obstacle;
   const areaRatio=T.MathUtils.clamp(visibleSteeringObject.area/4,0,1);
-  const visibleDurationMs=2+498*Math.sqrt(areaRatio);
-  if(!sameObject||!ud.cameraAvoidanceDirection||steeringNow>=(ud.cameraAvoidanceUntil||0)){
-   ud.cameraAvoidanceObject=visibleSteeringObject.obstacle;
-   ud.cameraAvoidanceDurationMs=visibleDurationMs;
-   ud.cameraAvoidanceUntil=steeringNow+visibleDurationMs;
-   if(best)ud.cameraAvoidanceDirection={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
-  }else if(ud.cameraAvoidanceDirection){
-   const held=ud.cameraAvoidanceDirection;
-   const heldClear=scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
-   if(heldClear)best={x:held.x,z:held.z,clearance:Math.max(.85,held.clearance||.85),section:held.section};
-   else if(best){
-    ud.cameraAvoidanceDirection={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
-    ud.cameraAvoidanceUntil=steeringNow+visibleDurationMs;
-   }
+  ud.cameraAvoidanceDurationMs=2+498*Math.sqrt(areaRatio);
+  const held=ud.cameraAvoidanceDirection;
+  const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
+  if(heldClear){
+   best={x:held.x,z:held.z,clearance:Math.max(.85,held.clearance||.85),section:held.section};
+  }else if(best){
+   ud.cameraAvoidanceDirection={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+   ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
   }
- }else if(!visibleSteeringObject){
-  ud.cameraAvoidanceObject=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceUntil=0;
+ }else{
+  ud.cameraAvoidanceObject=null;
+  ud.cameraAvoidanceDirection=null;
+  if(ud.cameraSteeringAvoiding){
+   ud.cameraSteeringAvoiding=false;
+   ud.cameraSteeringSnapshot=null;
+  }
  }
  // Hold each chosen avoidance direction while its corridor remains clear,
  // even while the original obstacle still blocks the direct route. If that
@@ -975,9 +975,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }else if(!ud.cameraSteeringAvoiding&&locked&&lockedClear>=1.05&&!directRouteClear){
   best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
  }else if(ud.cameraSteeringAvoiding){
-  if(directRouteClear&&best){
+  if(directRouteClear&&best&&!visibleSteeringObject){
    ud.cameraSteeringAvoiding=false;
    ud.cameraSteeringSnapshot=null;
+   ud.cameraAvoidanceDirection=null;
   }else if(locked&&lockedClear>=1.05){
    // The direct route is still blocked, but this steering corridor is clear:
    // keep moving along the same direction instead of changing course every frame.
