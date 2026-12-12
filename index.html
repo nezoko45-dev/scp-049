@@ -2338,7 +2338,16 @@ function drawSCPSteeringVectors(obj){
  const candidates=Array.isArray(ud.scpBoundsCandidates)?ud.scpBoundsCandidates:[];
  for(let i=0;i<candidates.length;i++){
   const candidate=candidates[i],cx=candidate.x-p.x,cz=candidate.z-p.z,cl=Math.hypot(cx,cz);
-  if(cl>.02)addRay(cx/cl,cz/cl,cl,i===(ud.scpBoundsCandidateIndex||0)?0x00e5ff:0xffa21a);
+  const selected=i===(ud.scpBoundsCandidateIndex||0);
+  if(cl>.02)addRay(cx/cl,cz/cl,cl,selected?0x00e5ff:0xffa21a);
+  // Make each candidate unmistakable with a floating marker at its exact
+  // world-space edge location, not just a thin ray that can be hard to see.
+  const marker=new T.Mesh(
+   new T.SphereGeometry(selected?.19:.115,8,6),
+   new T.MeshBasicMaterial({color:selected?0x00e5ff:0xffa21a,depthTest:false})
+  );
+  marker.position.set(candidate.x,1.72,candidate.z);
+  viz.add(marker);
  }
  // Current committed waypoint is bright green so its navigation ray remains
  // visible even after the candidate set is refreshed.
@@ -2724,7 +2733,9 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
  // movement commits to one waypoint at a time, then raycasts again on arrival.
  candidates.sort((a,b)=>a.score-b.score);
  if(ud){
-  ud.scpBoundsCandidates=candidates.map(c=>({x:c.x,z:c.z}));
+  // Preserve the full candidate set for per-NPC gizmos until the next
+  // obstacle-edge raycast replaces it, including while walking to a waypoint.
+  ud.scpBoundsCandidates=candidates.map(c=>({x:c.x,z:c.z,score:c.score}));
   ud.scpBoundsCandidateIndex=0;
  }
  if(!candidates.length)return null;
