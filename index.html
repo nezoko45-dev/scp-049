@@ -870,8 +870,8 @@ function scpVisionObjectOnScreen(obj,obstacles){
  }
  const proximity=T.MathUtils.clamp((42-nearestFront)/40,0,1);
  const eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=90+89*eased;
- const previousHorizontalFov=ud.screenHorizontalFov??90;
+ const desiredHorizontalFov=30+149*eased;
+ const previousHorizontalFov=ud.screenHorizontalFov??30;
  const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14;
  ud.screenHorizontalFov=horizontalFov;
  camera.fov=2*Math.atan(Math.tan(T.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
