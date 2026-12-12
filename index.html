@@ -982,6 +982,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const targetOnCamera=scpTargetOnPerspectiveCamera(obj,target);
  const visibleSteeringObject=scpVisionObjectOnScreen(obj,screenObstacles);
  const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=9?visibleSteeringObject:null;
+ const savedScreenLock=ud.screenPositionSteeringLock;
+ const savedLockDistance=savedScreenLock?.obstacle?Math.hypot(savedScreenLock.obstacle.x-p.x,savedScreenLock.obstacle.z-p.z):Infinity;
+ const retainedScreenLock=savedScreenLock&&savedLockDistance<=9?savedScreenLock:null;
  // Pick one world-space direction for each obstacle, then hold it until
  // that same obstacle leaves the camera frame. Never re-pick from screenX
  // while the actor is moving, which caused left/right oscillation.
@@ -1062,13 +1065,25 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.screenPositionSteeringLock=null;
   screenLock=null;
  }
- if(targetOnCamera&&!nearbyVisibleSteeringObject){
+ if(targetOnCamera&&!nearbyVisibleSteeringObject&&!retainedScreenLock){
   ud.cameraSteeringAvoiding=false;ud.cameraSteeringSnapshot=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceObject=null;ud.cameraAvoidanceRemainingMs=0;
- }else if(nearbyVisibleSteeringObject){
-  ud.cameraAvoidanceObject=nearbyVisibleSteeringObject.obstacle;
+ }else if(nearbyVisibleSteeringObject||retainedScreenLock){
+  const heldLock=screenLock||retainedScreenLock;
+  ud.cameraAvoidanceObject=heldLock?.obstacle||nearbyVisibleSteeringObject?.obstacle||null;
   ud.cameraAvoidanceRemainingMs=0;
-  if(screenLock){ud.cameraSteeringAvoiding=true;ud.cameraSteeringSnapshot={x:screenLock.x,z:screenLock.z,clearance:1.65,section:screenLock.section};}
+  if(heldLock){
+   const heldClear=scpCandidateSegmentClear(p,{x:p.x+heldLock.x*1.65,y:p.y,z:p.z+heldLock.z*1.65},obstacles,.48,obj);
+   if(heldClear){
+    ud.cameraSteeringAvoiding=true;
+    ud.cameraSteeringSnapshot={x:heldLock.x,z:heldLock.z,clearance:1.65,section:heldLock.section};
+   }else{
+    ud.screenPositionSteeringLock=null;
+    ud.cameraSteeringSnapshot=null;
+    ud.cameraSteeringAvoiding=false;
+   }
+  }
  }else{
+  ud.screenPositionSteeringLock=null;
   ud.cameraAvoidanceObject=null;ud.cameraAvoidanceRemainingMs=0;ud.cameraSteeringAvoiding=false;ud.cameraSteeringSnapshot=null;ud.cameraAvoidanceDirection=null;
  }
  // Hold each chosen avoidance direction while its corridor remains clear,
