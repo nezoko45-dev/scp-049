@@ -3342,7 +3342,9 @@ function frame(now){
    return {...t,moveSpeed,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z)};
   }).filter(t=>t.moveSpeed>.015);
   const currentObj=scpTarget?.obj||null;
-  const currentInvalid=!!scpTarget&&(!currentObj||!scpTargetOnPerspectiveCamera(bad,currentObj)||(scpTarget.kind==='survivor'&&(currentObj.userData.hp<=0||currentObj.userData.dead)));
+  // Camera visibility is for acquisition only; keep chasing acquired targets
+  // when they leave the frame or pass behind an obstacle.
+  const currentInvalid=!!scpTarget&&(!currentObj||(scpTarget.kind==='survivor'&&(currentObj.userData.hp<=0||currentObj.userData.dead)));
   if(currentInvalid){scpTarget=null;scpTargetUntil=0}
   // SCP pursues a living target even while it stands completely still.
   // Moving targets receive priority when selecting a new target, but movement
@@ -3364,7 +3366,11 @@ function frame(now){
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
     .sort((a,b)=>a.distance-b.distance)[0]||null;
    // Moving victims take priority; if nobody moves, hunt the nearest survivor.
-   const pick=movingChoicesInView.length?movingChoicesInView[Math.floor(Math.random()*movingChoicesInView.length)]:cameraVisiblePool.slice().sort((a,b)=>Math.hypot(a.obj.position.x-bad.position.x,a.obj.position.z-bad.position.z)-Math.hypot(b.obj.position.x-bad.position.x,b.obj.position.z-bad.position.z))[0]||null;
+   const nearestVisible=cameraVisiblePool.slice().sort((a,b)=>Math.hypot(a.obj.position.x-bad.position.x,a.obj.position.z-bad.position.z)-Math.hypot(b.obj.position.x-bad.position.x,b.obj.position.z-bad.position.z))[0]||null;
+   // Prefer moving visible targets, then any visible target. If the camera
+   // sees nobody, use the nearest living target instead of idling.
+   const fallback=nearestSurvivor||nearest;
+   const pick=movingChoicesInView.length?movingChoicesInView[Math.floor(Math.random()*movingChoicesInView.length)]:(nearestVisible||fallback);
    if(pick){scpTarget={kind:pick.kind,obj:pick.obj,index:pick.index};scpTargetUntil=now+11000}
    else{scpTarget=null;scpTargetUntil=0}
   }
