@@ -850,13 +850,23 @@ function scpVisionObjectOnScreen(obj,obstacles){
  // Use the actual depth-navigation camera. The old code looked for
  // userData.visionCamera, which is never assigned, so screen detection
  // returned null every time and the screen-position steering never ran.
- const camera=ud?.depthNavigation?.camera;
- if(!camera||!p)return null;
- const yaw=obj.rotation?.y||0;
+ if(!p)return null;
+ // Reuse the NPC's actual depth-navigation PerspectiveCamera. Create it
+ // here as well so screen steering never silently falls back to no camera
+ // when movement runs before the first depth scan.
+ const depth=ud.depthNavigation||(ud.depthNavigation={});
+ const camera=depth.camera||(depth.camera=new T.PerspectiveCamera(100,48/32,.12,32));
+ camera.fov=100;
+ camera.aspect=48/32;
+ camera.near=.12;
+ camera.far=32;
  camera.position.set(p.x,p.y+1.25,p.z);
+ const yaw=obj.rotation?.y||0;
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();
- obj.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+ obj.updateMatrixWorld(true);
+ scene.updateMatrixWorld(true);
+ camera.updateMatrixWorld(true);
  // Keep observing the same obstacle while its screen bounds remain visible;
  // switching the "dominant" object every frame caused left/right jitter.
  const locked=obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
