@@ -1004,26 +1004,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:now+(relevant?.85:.45)*1000};
  }
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
- // If the screen-selected side is physically blocked, try the other side of
- // that SAME visible object's bounds before stopping. No rays or path search:
- // both options are short AABB collision checks, while the camera picks the
- // obstacle and the initial side.
- if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)&&relevant&&steerGoal){
-  const state=ud.visionAvoidance,h=obj.rotation?.y||0;
-  if(state){
-   const alternateSide=-state.side,right={x:Math.cos(h),z:-Math.sin(h)};
-   const alternate={x:right.x*alternateSide,z:right.z*alternateSide};
-   const alternateGoal={x:p.x+alternate.x*(2.2+Math.min(1,visible.area||0)*6.5),z:p.z+alternate.z*(2.2+Math.min(1,visible.area||0)*6.5)};
-   const altDir=makeDirection(alternateGoal.x-p.x,alternateGoal.z-p.z);
-   const altNext={x:p.x+altDir.x*step,y:p.y,z:p.z+altDir.z*step};
-   if(scpCandidateSegmentClear(p,altNext,obstacles,.62,obj)){
-    state.side=alternateSide;state.dirX=alternate.x;state.dirZ=alternate.z;
-    steerGoal=alternateGoal;direction=altDir;next=altNext;
-    ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:visible.obstacle,until:performance.now()+850};
-    ud.navigationMode='object-screen-opposite-lane-alternate';
-   }
-  }
- }
+ // Keep the originally selected opposite side for this obstacle.
+ // Never flip to the other side just because the first movement step is blocked;
+ // the locked side remains stable until this obstacle leaves the camera lane.
  // Solid bounds remain the final safety gate. Never move through a wall.
  // If pursuit and both screen-selected sides are blocked, do not freeze:
  // test a small set of camera-relative screen lanes and take the clearest
@@ -1033,15 +1016,19 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const heading=obj.rotation?.y||0;
   const cameraForward={x:Math.sin(heading),z:Math.cos(heading)};
   const cameraRight={x:Math.cos(heading),z:-Math.sin(heading)};
-  const laneOffsets=[-.95,.95,-.62,.62,-1.3,1.3,Math.PI];
+  const lockedSide=ud.visionAvoidance?.side||1;
+  // First consider forward motion biased toward the already locked side.
+  // Only if that side has no safe step do we consider straight-ahead progress;
+  // never steer around the opposite side of the same obstacle.
+  const laneOffsets=lockedSide<0?[-.62,-.95,-1.3,0,.62,.95,Math.PI]:[.62,.95,1.3,0,-.62,-.95,Math.PI];
   let recovery=null,recoveryScore=-Infinity;
   for(let i=0;i<laneOffsets.length;i++){
    const a=laneOffsets[i],x=cameraForward.x*Math.cos(a)+cameraRight.x*Math.sin(a),z=cameraForward.z*Math.cos(a)+cameraRight.z*Math.sin(a);
    const candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
    if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
    const progress=x*tx+z*tz;
-   const screenSide=i%2===0?-1:1;
-   const score=progress*3.2+(i===6?-.35:0)+screenSide*.0001;
+   const sideAlignment=(x*cameraRight.x+z*cameraRight.z)*lockedSide;
+   const score=progress*3.2+sideAlignment*.9+(i===6?-.35:0);
    if(score>recoveryScore){recoveryScore=score;recovery={x,z,next:candidate}}
   }
   if(!recovery){
