@@ -993,7 +993,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // changes, clears, or the short hold interval expires.
  const now=performance.now(),snapshot=ud.screenDirectionSnapshot;
  const snapshotObstacle=relevant?visible.obstacle:null;
- const snapshotValid=!!(snapshot&&snapshot.obstacle===snapshotObstacle&&now<snapshot.until);
+ // Sample the camera's current screen objects once every five seconds.
+ // Hold that captured opposite-side direction for the full interval even if
+ // another object moves into view between samples.
+ const snapshotValid=!!(snapshot&&now<snapshot.until);
  let direction;
  if(snapshotValid){
   direction={x:snapshot.x,z:snapshot.z};
@@ -1001,7 +1004,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   direction=steerGoal?makeDirection(steerGoal.x-p.x,steerGoal.z-p.z):{x:tx,z:tz};
   const length=Math.hypot(direction.x,direction.z)||1;
   direction={x:direction.x/length,z:direction.z/length};
-  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:now+(relevant?.85:.45)*1000};
+  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:now+5000};
  }
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
  // Keep the originally selected opposite side for this obstacle.
@@ -1037,7 +1040,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    return false;
   }
   direction={x:recovery.x,z:recovery.z};next=recovery.next;
-  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:performance.now()+350};
+  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:performance.now()+5000};
   ud.navigationMode='camera-screen-lane-stuck-recovery';
  }
  p.x=next.x;p.z=next.z;
