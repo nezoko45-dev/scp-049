@@ -976,6 +976,57 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // If an object occupies the forward screen lane, move to the opposite side
  // of its screen position. Physical AABB checks below still veto blocked steps.
  const relevant=!!(visible&&visible.overlapsForwardLane&&visible.distance<42);
+ // Survivors use the Rake's FOV-scaled orbit method: bend tangentially around
+ // the currently visible obstacle, then widen the candidate steering arc with
+ // the camera FOV. When the view is clear they pursue the target directly.
+ if(typeof allies!=='undefined'&&allies.includes(obj)){
+  const step=Math.min(speed*fd,distance,1.05);
+  const fov=ud.screenHorizontalFov??30;
+  let steerX=tx,steerZ=tz,preferredSide=1;
+  if(relevant&&visible?.obstacle){
+   const obstacle=visible.obstacle,ox=p.x-obstacle.x,oz=p.z-obstacle.z;
+   const awayLength=Math.hypot(ox,oz)||1,awayX=ox/awayLength,awayZ=oz/awayLength;
+   preferredSide=visible.screenX>=0?-1:1;
+   const rightX=Math.cos(obj.rotation?.y||0),rightZ=-Math.sin(obj.rotation?.y||0);
+   const desiredSideX=rightX*preferredSide,desiredSideZ=rightZ*preferredSide;
+   let tangentX=-awayZ,tangentZ=awayX;
+   if(tangentX*desiredSideX+tangentZ*desiredSideZ<0){tangentX=-tangentX;tangentZ=-tangentZ;}
+   const urgency=T.MathUtils.clamp((42-visible.distance)/38,0,1);
+   const fovScale=fov/30;
+   const strength=urgency*(.7+(visible.area||0)*2.8)*fovScale;
+   steerX+=tangentX*strength*.92+awayX*strength*.12;
+   steerZ+=tangentZ*strength*.92+awayZ*strength*.12;
+  }
+  const steerLength=Math.hypot(steerX,steerZ)||1;
+  steerX/=steerLength;steerZ/=steerLength;
+  let chosen=null;
+  const direct={x:p.x+steerX*step,y:p.y,z:p.z+steerZ*step};
+  if(!relevant&&scpCandidateSegmentClear(p,direct,obstacles,.62,obj))chosen={x:steerX,z:steerZ,next:direct};
+  else{
+   const baseYaw=Math.atan2(steerX,steerZ);
+   const arc=T.MathUtils.degToRad(fov);
+   let bestScore=-Infinity;
+   for(let i=0;i<25;i++){
+    const offset=(i-12)*(arc/12),angle=baseYaw+offset;
+    const x=Math.sin(angle),z=Math.cos(angle),candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
+    if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
+    const progress=x*tx+z*tz;
+    const sideAlignment=relevant?(x*Math.cos(obj.rotation?.y||0)-z*Math.sin(obj.rotation?.y||0))*preferredSide:0;
+    const score=progress*3.2+sideAlignment*(.35+(fov/179.5)*1.2)-Math.abs(offset)*.22;
+    if(score>bestScore){bestScore=score;chosen={x,z,next:candidate};}
+   }
+  }
+  if(!chosen){
+   v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-orbit-temporarily-blocked';return false;
+  }
+  p.x=chosen.next.x;p.z=chosen.next.z;
+  v.set(chosen.x*speed,0,chosen.z*speed);
+  turnSCPTowardMove(obj,chosen.x,chosen.z,dt,ud);
+  ud.navigationMode=relevant?'survivor-fov-orbit-steering':'survivor-direct-target-pursuit';
+  ud.targetRay=null;ud.raycastGoal=null;
+  if(scpRayGizmos)drawSCPSteeringVectors(obj);
+  return step>.0001;
+ }
  let steerGoal=null;
  if(relevant)steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
  else if(ud.visionAvoidance)ud.visionAvoidance=null;
