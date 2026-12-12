@@ -962,7 +962,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   // Every NPC that sees this same obstacle uses that obstacle's assigned time.
   const steeringObstacle=nearbyVisibleSteeringObject.obstacle;
   if(!Number.isFinite(steeringObstacle.cameraSteeringDurationMs)){
-   steeringObstacle.cameraSteeringDurationMs=2000+Math.random()*6000;
+   const span=Math.max(steeringObstacle.w||0,steeringObstacle.d||0);
+   steeringObstacle.cameraSteeringDurationMs=span<=1.25?2000:span>=5?8000:2000+(span-1.25)/3.75*6000;
   }
   ud.cameraAvoidanceDurationMs=steeringObstacle.cameraSteeringDurationMs;
   ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
