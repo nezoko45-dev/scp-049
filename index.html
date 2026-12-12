@@ -948,13 +948,23 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // outside the old 24-unit window still participate in collision protection.
  const obstacles=scp3DNearbyObstacles(p.x,p.z,48);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
- const relevant=visible&&visible.distance<distance+1.5&&Math.abs(visible.screenX)<.98;
+ // Avoid only objects that actually intrude into the NPC-to-target corridor.
+ // Merely appearing somewhere in the camera view must never steal pursuit.
+ const obstacle=visible?.obstacle;
+ const ox=obstacle?obstacle.x-p.x:0,oz=obstacle?obstacle.z-p.z:0;
+ const along=ox*tx+oz*tz,lateral=Math.abs(ox*tz-oz*tx);
+ const obstacleRadius=obstacle?Math.hypot(obstacle.w||0,obstacle.d||0)*.5:0;
+ const blocksPursuit=!!visible&&along>-.35&&along<distance+obstacleRadius&&
+  lateral<obstacleRadius+.95&&visible.distance<distance+obstacleRadius;
+ const relevant=blocksPursuit&&Math.abs(visible.screenX)<.92;
  let steerGoal=null;
  if(relevant)steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
  else if(ud.visionAvoidance)ud.visionAvoidance=null;
  const tx=dx/(distance||1),tz=dz/(distance||1);
  const step=Math.min(speed*fd,distance,1.05);
- const blend=relevant?.82+Math.min(1,visible.area||0)*.17:0;
+ // Pursuit remains dominant: screen steering is a small lateral correction,
+ // not a replacement destination that pulls the NPC away from its target.
+ const blend=relevant?.24+Math.min(.22,(visible.area||0)*.22):0;
  const makeDirection=(goalX,goalZ)=>{
   const gl=Math.hypot(goalX,goalZ)||1;
   let x=tx*(1-blend)+(goalX/gl)*blend,z=tz*(1-blend)+(goalZ/gl)*blend;
