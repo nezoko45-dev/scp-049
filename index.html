@@ -921,7 +921,7 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
   const dir={x:right.x*side,z:right.z*side};
   state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,centerMode:true,startedAt:performance.now()};
  }else if(!state||state.obstacle!==visible.obstacle||state.centerMode){
-  const side=visible.leftClear&&!visible.rightClear?1:visible.rightClear&&!visible.leftClear?-1:(visible.screenX>=0?-1:1),dir={x:right.x*side,z:right.z*side};
+  const side=visible.screenX>=0?-1:1,dir={x:right.x*side,z:right.z*side}; // Object on right -> steer left; object on left -> steer right.
   state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,centerMode:false,startedAt:performance.now()};
  }
  const distance=2.2+Math.min(1,visible.area||0)*6.5;
