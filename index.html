@@ -589,22 +589,27 @@ function scpScreenGapDirection(obj,visible,target,obstacles,step){
  if(!camera)return null;
  camera.updateMatrixWorld(true);
  const tx=(target?.position?.x??p.x)-p.x,tz=(target?.position?.z??p.z)-p.z,targetLen=Math.hypot(tx,tz)||1,targetX=tx/targetLen,targetZ=tz/targetLen;
- const lookAhead=Math.max(3.8,Math.min(6.5,step*5+2.8)),radius=.68,candidates=[];
- // Full 360-degree scan: only physically clear rays become screen-space candidates.
- for(let deg=0;deg<360;deg+=5){
-  const yaw=(obj.rotation?.y||0)+deg*Math.PI/180,dir={x:Math.sin(yaw),z:Math.cos(yaw)};
+ const targetYaw=Math.atan2(targetX,targetZ),lookAhead=2.8,radius=.68,candidates=[];
+ // Cheap forward hemisphere scan: 13 headings at 15-degree intervals.
+ // Only the swept-body collision test is run; avoid the duplicate segment sweep.
+ const testDirection=deg=>{
+  const yaw=targetYaw+deg*Math.PI/180,dir={x:Math.sin(yaw),z:Math.cos(yaw)};
   const endpoint={x:p.x+dir.x*lookAhead,y:p.y,z:p.z+dir.z*lookAhead};
-  if(!scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj))continue;
+  if(!scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj))return;
   const q=new T.Vector3(endpoint.x,p.y+1.25,endpoint.z).project(camera);
-  if(!Number.isFinite(q.x)||!Number.isFinite(q.y)||q.z< -1||q.z>1||q.x< -1.05||q.x>1.05)continue;
+  if(!Number.isFinite(q.x)||!Number.isFinite(q.y)||q.z< -1||q.z>1||q.x< -1.05||q.x>1.05)return;
   candidates.push({screenX:T.MathUtils.clamp(q.x,-1,1),direction:dir,progress:dir.x*targetX+dir.z*targetZ});
- }
+ };
+ for(let deg=-90;deg<=90;deg+=15)testDirection(deg);
+ // Only when the forward hemisphere is completely blocked, try a sparse
+ // 360-degree escape scan (12 headings), never a 5-degree full-circle sweep.
+ if(!candidates.length)for(let deg=-180;deg<180;deg+=30)testDirection(deg);
  if(!candidates.length)return null;
  candidates.sort((a,b)=>a.screenX-b.screenX);
  let best=null,bestScore=-Infinity;
  for(let i=0;i<candidates.length-1;i++){
   const left=candidates[i],right=candidates[i+1],width=right.screenX-left.screenX;
-  if(width<.018)continue;
+  if(width<.025)continue;
   let vx=left.direction.x+right.direction.x,vz=left.direction.z+right.direction.z,len=Math.hypot(vx,vz);
   if(len<1e-5)continue;vx/=len;vz/=len;
   const next={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
@@ -669,24 +674,29 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,24),tx=dx/(distance||1),tz=dz/(distance||1);
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,16),tx=dx/(distance||1),tz=dz/(distance||1);
  const step=Math.min(speed*fd,distance,1.05),directNext={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
- const directClear=scpNPCMovementSweepClear(p,directNext,obstacles,.68,obj),visible=scpVisionObjectOnScreen(obj,obstacles,target);
- // Engage projected-gap selection for forward-view obstacles OR any blocked direct sweep.
- const visibleBlock=!!(visible&&visible.distance<22&&visible.overlapsForwardLane);
+ const directClear=scpNPCMovementSweepClear(p,directNext,obstacles,.68,obj);
+ // Reuse the projected obstacle analysis and selected gap; refresh only after
+ // 280 ms or meaningful movement, rather than projecting every NPC every frame.
+ let cached=ud.screenGapChoiceCache;
+ const stale=!cached||performance.now()-(ud.screenGapChoiceAt||0)>280||Math.hypot((ud.screenGapChoiceOriginX??p.x)-p.x,(ud.screenGapChoiceOriginZ??p.z)-p.z)>.85;
+ if(stale){
+  const projected=scpVisionObjectOnScreen(obj,obstacles,target);
+  const blocked=!!(projected&&projected.distance<22&&projected.overlapsForwardLane);
+  const gap=(blocked||!directClear)?scpScreenGapDirection(obj,projected,target,obstacles,step):null;
+  cached={visible:projected,blocked,gap};
+  ud.screenGapChoiceCache=cached;ud.screenGapChoiceAt=performance.now();
+  ud.screenGapChoiceOriginX=p.x;ud.screenGapChoiceOriginZ=p.z;
+ }
+ const visibleBlock=!!cached?.blocked;
  let direction={x:tx,z:tz},next=directNext;
  if(visibleBlock||!directClear){
-  let cached=ud.screenGapChoiceCache;
-  const stale=!cached||performance.now()-(ud.screenGapChoiceAt||0)>85||Math.hypot((ud.screenGapChoiceOriginX??p.x)-p.x,(ud.screenGapChoiceOriginZ??p.z)-p.z)>.38;
-  if(stale){
-   cached=scpScreenGapDirection(obj,visible,target,obstacles,step);
-   ud.screenGapChoiceCache=cached;ud.screenGapChoiceAt=performance.now();
-   ud.screenGapChoiceOriginX=p.x;ud.screenGapChoiceOriginZ=p.z;
-  }
-  if(cached){direction=cached.direction;next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};ud.navigationMode='screen-space-360-gap'}
-  else if(directClear){ud.navigationMode='screen-space-direct-clearance';ud.screenGapChoiceCache=null}
-  else{ud.navigationVector=null;v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='screen-space-360-no-safe-gap';return false}
- }else{ud.screenGapChoiceCache=null;ud.navigationMode='direct-pursuit'}
+  const gap=cached?.gap;
+  if(gap){direction=gap.direction;next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};ud.navigationMode='screen-space-gap'}
+  else if(directClear){ud.navigationMode='screen-space-direct-clearance'}
+  else{ud.navigationVector=null;v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='screen-space-no-safe-gap';return false}
+ }else{ud.navigationMode='direct-pursuit'}
  const previous=ud.navigationVector;
  if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)){
   const blend=1-Math.exp(-fd*5.5);let vx=previous.x+(direction.x-previous.x)*blend,vz=previous.z+(direction.z-previous.z)*blend;
