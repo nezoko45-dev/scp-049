@@ -674,13 +674,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,16),tx=dx/(distance||1),tz=dz/(distance||1);
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,24),tx=dx/(distance||1),tz=dz/(distance||1);
  const step=Math.min(speed*fd,distance,1.05),directNext={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
  const directClear=scpNPCMovementSweepClear(p,directNext,obstacles,.68,obj);
  // Reuse the projected obstacle analysis and selected gap; refresh only after
  // 280 ms or meaningful movement, rather than projecting every NPC every frame.
  let cached=ud.screenGapChoiceCache;
- const stale=!cached||performance.now()-(ud.screenGapChoiceAt||0)>280||Math.hypot((ud.screenGapChoiceOriginX??p.x)-p.x,(ud.screenGapChoiceOriginZ??p.z)-p.z)>.85;
+ const stale=!cached||performance.now()-(ud.screenGapChoiceAt||0)>280||Math.hypot((ud.screenGapChoiceOriginX??p.x)-p.x,(ud.screenGapChoiceOriginZ??p.z)-p.z)>.85||(!directClear&&!cached?.gap);
  if(stale){
   const projected=scpVisionObjectOnScreen(obj,obstacles,target);
   const blocked=!!(projected&&projected.distance<22&&projected.overlapsForwardLane);
