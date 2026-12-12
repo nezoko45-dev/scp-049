@@ -941,52 +941,60 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.screenAreaSnapshot=null;ud.navigationMode='target-reached';return false}
  const desired={x:dx/(distance||1),z:dz/(distance||1)};
  const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
- // One PerspectiveCamera is the entire steering sensor: snapshot the visible
- // obstacle bounds, its screen position, and one world-space direction.
  const visible=scpVisionObjectOnScreen(obj,obstacles);
  const seen=visible&&visible.distance<=9?visible:null;
- let snapshot=ud.screenAreaSnapshot||null;
  const now=performance.now();
- const corridorClear=dir=>scpCandidateSegmentClear(p,{x:p.x+dir.x*1.65,y:p.y,z:p.z+dir.z*1.65},obstacles,.48,obj);
+ const corridorClear=dir=>scpCandidateSegmentClear(p,{x:p.x+dir.x*2.25,y:p.y,z:p.z+dir.z*2.25},obstacles,.48,obj);
+ let snapshot=ud.screenAreaSnapshot||null;
+ // Keep the captured obstacle and heading even when it briefly leaves the
+ // camera frame. Release only after the actor has cleared its bounding box.
  if(snapshot){
-  const stillSame=seen&&seen.obstacle===snapshot.obstacle;
-  const clear=corridorClear(snapshot.direction);
-  if(!stillSame||now>=snapshot.expiresAt||!clear){
-   // Keep the saved direction until its timer finishes, unless the obstacle
-   // leaves the camera or the saved corridor is physically blocked.
-   ud.screenAreaSnapshot=null;snapshot=null;
+  const o=snapshot.obstacle,ox=o.x-p.x,oz=o.z-p.z;
+  const half=Math.max(o.w||0,o.d||0)*.5;
+  const passed=Math.hypot(ox,oz)>half+1.35;
+  if(passed){ud.screenAreaSnapshot=null;snapshot=null}
+  else if(now>=snapshot.expiresAt){
+   // The timer may renew, but it must never silently return to direct pursuit
+   // while the captured obstacle is still beside or ahead of the actor.
+   snapshot.expiresAt=now+2000;
   }
  }
- if(seen&&!snapshot){
+ if(!snapshot&&seen){
   const ox=seen.obstacle.x-p.x,oz=seen.obstacle.z-p.z,od=Math.hypot(ox,oz)||1;
-  const away={x:-ox/od,z:-oz/od};
   const tangentA={x:oz/od,z:-ox/od},tangentB={x:-oz/od,z:ox/od};
-  // Screen-left obstacles steer right; screen-right obstacles steer left.
   const side=seen.screenX<=0?1:-1;
   const preferred=side>0?tangentA:tangentB,alternate=side>0?tangentB:tangentA;
   const makeDirection=t=>{
-   let x=t.x*.82+away.x*.18+desired.x*.12,z=t.z*.82+away.z*.18+desired.z*.12;
+   // Strong tangential motion carries the actor alongside the obstacle;
+   // a small target component makes it progress instead of orbiting.
+   let x=t.x*.9+desired.x*.16,z=t.z*.9+desired.z*.16;
    const len=Math.hypot(x,z)||1;return{x:x/len,z:z/len};
   };
-  let direction=makeDirection(preferred);
-  if(!corridorClear(direction))direction=makeDirection(alternate);
+  let direction=makeDirection(preferred),chosenSide=side;
+  if(!corridorClear(direction)){direction=makeDirection(alternate);chosenSide=-side}
   if(corridorClear(direction)){
    const timerMs=2000+T.MathUtils.clamp(seen.area,0,1)*6000;
-   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction,side,
+   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction,side:chosenSide,
     screenBounds:{left:seen.left,right:seen.right,top:seen.top,bottom:seen.bottom,screenX:seen.screenX,area:seen.area},
     startedAt:now,expiresAt:now+timerMs};
   }
  }
- let direction=snapshot?.direction||desired;
- // If no camera obstacle is visible, pursue directly; no ray fan, depth scan,
- // candidate grid, path planner, or secondary navigation system is consulted.
- if(!corridorClear(direction)){
-  if(snapshot){
-   const o=snapshot.obstacle,ox=o.x-p.x,oz=o.z-p.z,od=Math.hypot(ox,oz)||1;
-   const alternate=snapshot.side>0?{x:-oz/od,z:ox/od}:{x:oz/od,z:-ox/od};
-   if(corridorClear(alternate))direction=alternate;
-   else{ud.screenAreaSnapshot=null;v.multiplyScalar(Math.exp(-3*fd));return false}
-  }else{v.multiplyScalar(Math.exp(-3*fd));return false}
+ let direction=snapshot?snapshot.direction:desired;
+ if(snapshot&&!corridorClear(direction)){
+  const o=snapshot.obstacle,ox=o.x-p.x,oz=o.z-p.z,od=Math.hypot(ox,oz)||1;
+  const alternate=snapshot.side>0?{x:-oz/od,z:ox/od}:{x:oz/od,z:-ox/od};
+  if(corridorClear(alternate)){
+   // Persist the fallback so it cannot flip back and forth next frame.
+   snapshot.direction=alternate;direction=alternate;snapshot.side*=-1;
+  }else{
+   // Try the direct tangent on the other side, then hold still rather than
+   // walking into the captured obstacle.
+   const other={x:-direction.x,z:-direction.z};
+   if(corridorClear(other)){snapshot.direction=other;direction=other;snapshot.side*=-1}
+   else{v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='screen-snapshot-blocked';return false}
+  }
+ }else if(!snapshot&&!corridorClear(direction)){
+  v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='direct-corridor-blocked';return false;
  }
  const step=Math.min(speed*fd,1.1);
  p.x+=direction.x*step;p.z+=direction.z*step;
