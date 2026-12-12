@@ -969,7 +969,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    }
    ud.raycastWaypoint=null;
    ud.raycastWaypointReached=(ud.raycastWaypointReached||0)+1;
-   ud.scpBoundsVisited=[];
+   // Keep visited edge points for this obstacle so the next cast selects
+   // a different candidate instead of sending the NPC back to the same one.
    waypoint=null;
   }
  }
@@ -2337,12 +2338,8 @@ function drawSCPSteeringVectors(obj){
   g.setAttribute('position',new T.Float32BufferAttribute([p.x,1.55,p.z,p.x+x*length,1.55,p.z+z*length],3));
   viz.add(new T.Line(g,new T.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:.95})));
  };
- // Target ray: green when direct pursuit is clear, red when an obstacle
- // forced the NPC to navigate around it.
- if(ud.raycastGoal){
-  const gx=ud.raycastGoal.x-p.x,gz=ud.raycastGoal.z-p.z,gl=Math.hypot(gx,gz)||1;
-  addRay(gx/gl,gz/gl,Math.min(30,gl),ud.raycastWaypoint?0xff3030:0x39ff75);
- }
+ // The target ray is still calculated internally for obstacle detection,
+ // but the visible navigation display is only the current candidate ray.
  // Show exactly one committed candidate ray. This is the same waypoint
  // the movement code is following; reaching it triggers the next raycast.
  const active=ud.scpActiveCandidate||ud.raycastWaypoint;
@@ -2355,11 +2352,6 @@ function drawSCPSteeringVectors(obj){
   );
   marker.position.set(active.x,1.72,active.z);
   viz.add(marker);
- }
- // Green shows the actual direction the AI is moving this frame.
- if(ud.targetRay){
-  const dl=Math.hypot(ud.targetRay.x,ud.targetRay.y)||1;
-  addRay(ud.targetRay.x/dl,ud.targetRay.y/dl,Math.min(2.4,Math.max(.8,ud.targetDistance||1)),0x39ff75);
  }
 }
 
@@ -2708,7 +2700,12 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   }
   if(blocker)break;
  }
- if(!blocker)return null;
+ if(!blocker){
+  // A clear target ray means this obstacle has been passed. Reset the edge
+  // history so the next obstacle starts a fresh candidate chain.
+  if(ud){ud.scpBoundsVisited=[];ud.scpBoundsCandidates=[];ud.scpActiveCandidate=null;}
+  return null;
+ }
  // The outline is the collider's expanded perimeter, not its center or a
  // guessed steering angle. Sample every side so narrow openings are visible.
  const pad=r+.14,hw=blocker.w/2+pad,hd=blocker.d/2+pad;
