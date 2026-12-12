@@ -973,6 +973,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  ud.navigationMode=ud.raycastWaypoint?'progressive-raycast-edge':'raycast-direct-pursuit';
  ud.raycastTarget={x:target.position.x,z:target.position.z};
  ud.targetRay={x:dir.x,y:dir.z};
+ ud.raycastGoal={x:target.position.x,z:target.position.z};
+ ud.targetDistance=Math.hypot(waypoint.x-p.x,waypoint.z-p.z);
  if(scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
 };
@@ -2400,7 +2402,8 @@ function drawSCPSteeringVectors(obj){
  };
  // Green = target direction; cyan = nearest-wall direction and actual contact distance.
  const targetDist=ud.targetDistance||ud.lastTargetDistance||8;
- if(ud.targetRay)addRay(ud.targetRay.x,ud.targetRay.y,Math.min(30,Math.max(2,targetDist)),0x39ff75);
+ if(ud.raycastGoal){const gx=ud.raycastGoal.x-p.x,gz=ud.raycastGoal.z-p.z,gl=Math.hypot(gx,gz)||1;addRay(gx/gl,gz/gl,Math.min(30,gl),ud.raycastWaypoint?0xff3030:0x39ff75)}
+ if(ud.raycastWaypoint&&ud.targetRay)addRay(ud.targetRay.x,ud.targetRay.y,Math.min(30,Math.max(1,targetDist)),0x39ff75);
  // Removed the cyan nearest-wall trail.
  scpSteeringViz.visible=true;
  rayHUD.textContent='TARGET DIRECTION · GREEN (G)';
