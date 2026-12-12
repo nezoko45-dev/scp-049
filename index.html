@@ -944,33 +944,52 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
   v.set(0,0,0);ud.navigationMode='target-reached';return false;
  }
- const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
+ // Query a wider neighborhood so long wall segments whose centers are
+ // outside the old 24-unit window still participate in collision protection.
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,48);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
- const relevant=visible&&visible.distance<distance+1.5&&Math.abs(visible.screenX)<.92;
+ const relevant=visible&&visible.distance<distance+1.5&&Math.abs(visible.screenX)<.98;
  let steerGoal=null;
  if(relevant)steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
  else if(ud.visionAvoidance)ud.visionAvoidance=null;
  const tx=dx/(distance||1),tz=dz/(distance||1);
- let dirX=tx,dirZ=tz;
- if(steerGoal){
-  const sx=steerGoal.x-p.x,sz=steerGoal.z-p.z,sl=Math.hypot(sx,sz)||1;
-  const blend=.82+Math.min(1,visible.area||0)*.17;
-  dirX=tx*(1-blend)+(sx/sl)*blend;
-  dirZ=tz*(1-blend)+(sz/sl)*blend;
-  const length=Math.hypot(dirX,dirZ)||1;dirX/=length;dirZ/=length;
- }
  const step=Math.min(speed*fd,distance,1.05);
- const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
- // Screen steering chooses the lane; solid AABB/nav-boundary collision is a
- // separate safety gate. This is not raycasting and never chooses a route.
+ const blend=relevant?.82+Math.min(1,visible.area||0)*.17:0;
+ const makeDirection=(goalX,goalZ)=>{
+  const gl=Math.hypot(goalX,goalZ)||1;
+  let x=tx*(1-blend)+(goalX/gl)*blend,z=tz*(1-blend)+(goalZ/gl)*blend;
+  const length=Math.hypot(x,z)||1;return {x:x/length,z:z/length};
+ };
+ let direction=steerGoal?makeDirection(steerGoal.x-p.x,steerGoal.z-p.z):{x:tx,z:tz};
+ let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
+ // If the screen-selected side is physically blocked, try the other side of
+ // that SAME visible object's bounds before stopping. No rays or path search:
+ // both options are short AABB collision checks, while the camera picks the
+ // obstacle and the initial side.
+ if(!scpCandidateSegmentClear(p,next,obstacles,.48,obj)&&relevant&&steerGoal){
+  const state=ud.visionAvoidance,h=obj.rotation?.y||0;
+  if(state){
+   const alternateSide=-state.side,right={x:Math.cos(h),z:-Math.sin(h)};
+   const alternate={x:right.x*alternateSide,z:right.z*alternateSide};
+   const alternateGoal={x:p.x+alternate.x*(2.2+Math.min(1,visible.area||0)*6.5),z:p.z+alternate.z*(2.2+Math.min(1,visible.area||0)*6.5)};
+   const altDir=makeDirection(alternateGoal.x-p.x,alternateGoal.z-p.z);
+   const altNext={x:p.x+altDir.x*step,y:p.y,z:p.z+altDir.z*step};
+   if(scpCandidateSegmentClear(p,altNext,obstacles,.48,obj)){
+    state.side=alternateSide;state.dirX=alternate.x;state.dirZ=alternate.z;
+    steerGoal=alternateGoal;direction=altDir;next=altNext;
+    ud.navigationMode='object-screen-opposite-lane-alternate';
+   }
+  }
+ }
+ // Solid bounds remain the final safety gate. Never move through a wall.
  if(!scpCandidateSegmentClear(p,next,obstacles,.48,obj)){
   v.multiplyScalar(Math.exp(-8*fd));
   ud.navigationMode='screen-lane-blocked-by-solid';
   return false;
  }
  p.x=next.x;p.z=next.z;
- v.set(dirX*speed,0,dirZ*speed);
- turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+ v.set(direction.x*speed,0,direction.z*speed);
+ turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
  ud.navigationMode=steerGoal?'object-screen-opposite-lane':'object-screen-pursuit';
  ud.targetRay=null;ud.raycastGoal=null;
  if(scpRayGizmos)drawSCPSteeringVectors(obj);
