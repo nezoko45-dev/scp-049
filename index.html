@@ -937,11 +937,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }else if(!visibleSteeringObject){
   ud.cameraAvoidanceObject=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceUntil=0;
  }
- // A locked direction is held until its corridor is obstructed. When blocked,
- // enter an active avoidance maneuver: keep choosing fresh safe directions,
- // but do not lock any of them yet. Finish the maneuver only after the direct
- // route toward the target is clear again, then snapshot the post-avoidance
- // direction for the next movement segment.
+ // Hold each chosen avoidance direction while its corridor remains clear,
+ // even while the original obstacle still blocks the direct route. If that
+ // direction becomes blocked, rescan and lock the next safe steering direction.
+ // Once the direct route clears, keep the final post-avoidance direction locked.
  const locked=ud.cameraSteeringSnapshot;
  let lockedClear=0;
  if(locked){
@@ -960,6 +959,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }else if(ud.cameraSteeringAvoiding){
   if(directRouteClear&&best){
    ud.cameraSteeringAvoiding=false;
+   ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+  }else if(locked&&lockedClear>=1.05){
+   // The direct route is still blocked, but this steering corridor is clear:
+   // keep moving along the same direction instead of changing course every frame.
+   best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
+  }else if(best){
+   // The previous corridor became blocked; snapshot the newly selected route.
    ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
   }else{
    ud.cameraSteeringSnapshot=null;
