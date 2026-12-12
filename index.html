@@ -1019,9 +1019,24 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   if(!chosen){
    v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-orbit-temporarily-blocked';return false;
   }
+  // Smooth the selected orbit direction so tiny frame-to-frame camera/FOV
+  // changes cannot make survivors alternate between neighboring steering lanes.
+  // Keep the previous direction briefly, but immediately accept a new route if
+  // the smoothed step is physically blocked.
+  const previous=ud.survivorSteerDirection;
+  const blend=1-Math.exp(-Math.max(0,fd)*5.5);
+  let moveX=chosen.x,moveZ=chosen.z;
+  if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)){
+   let sx=previous.x+(chosen.x-previous.x)*blend,sz=previous.z+(chosen.z-previous.z)*blend;
+   const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
+   const smoothed={x:p.x+sx*step,y:p.y,z:p.z+sz*step};
+   if(scpCandidateSegmentClear(p,smoothed,obstacles,.62,obj)){moveX=sx;moveZ=sz;chosen.next=smoothed;}
+  }
+  ud.survivorSteerDirection||(ud.survivorSteerDirection={x:moveX,z:moveZ});
+  ud.survivorSteerDirection.x=moveX;ud.survivorSteerDirection.z=moveZ;
   p.x=chosen.next.x;p.z=chosen.next.z;
-  v.set(chosen.x*speed,0,chosen.z*speed);
-  turnSCPTowardMove(obj,chosen.x,chosen.z,dt,ud);
+  v.set(moveX*speed,0,moveZ*speed);
+  turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
   ud.navigationMode=relevant?'survivor-fov-orbit-steering':'survivor-direct-target-pursuit';
   ud.targetRay=null;ud.raycastGoal=null;
   if(scpRayGizmos)drawSCPSteeringVectors(obj);
