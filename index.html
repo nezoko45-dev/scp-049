@@ -852,7 +852,9 @@ function scpVisionObjectOnScreen(obj,obstacles){
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();
  obj.updateMatrixWorld(true);camera.updateMatrixWorld(true);
- const locked=obj.userData.visionAvoidance?.obstacle;
+ // Keep observing the same obstacle while its screen bounds remain visible;
+ // switching the "dominant" object every frame caused left/right jitter.
+ const locked=obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
  const candidates=obstacles||scp3DNearbyObstacles(obj.position.x,obj.position.z,24);
  const projectObstacle=o=>{
   const centerWorld=new T.Vector3(o.x,o.y,o.z);
@@ -991,7 +993,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
     const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
     const screenSnapshot={screenX:nearbyVisibleSteeringObject.screenX,left:nearbyVisibleSteeringObject.left,right:nearbyVisibleSteeringObject.right,top:nearbyVisibleSteeringObject.top,bottom:nearbyVisibleSteeringObject.bottom,area:nearbyVisibleSteeringObject.area};
-    const wantedSide=screenSnapshot.screenX>=0?-1:1;
+    const wantedSide=screenLock&&screenLock.obstacle===o?screenLock.side:(screenSnapshot.screenX>=0?-1:1);
     // Hybrid vector steering: preserve forward target pursuit while adding
     // a lateral steering vector chosen from the object's PerspectiveCamera
     // screen position. Bias grows as the object gets closer/larger.
@@ -1041,7 +1043,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
      const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+hybridAlignment*2.2+targetAlignment*1.4;
      if(score>escapeScore){escapeScore=score;chosen=dir;}
     }
-    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
+    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
    }
   }
   if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
