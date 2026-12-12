@@ -938,211 +938,62 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
- const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
- let best=null,bestScore=-Infinity;
- // Keep the short-range list for collision tests, but project a wider
- // 24-unit set of registered wall/object bounds into this agent's screen.
- // SCP-049, survivors, and zombies all use this same movement function.
- const obstacles=scp3DNearbyObstacles(p.x,p.z,5);
- const screenObstacles=scp3DNearbyObstacles(p.x,p.z,24);
- const targetRay=scpTargetRaycast(obj,target,screenObstacles);
- const navigationRay=scpNavigationRaycast(obj,desiredX,desiredZ,obstacles,.48);
- // Removed the competing periodic stuck-camera scan: it overwrote the saved heading.
- // First use the dedicated target ray. If it is blocked, use the navigation ray fan.
- if(targetRay.clear&&scpCandidateSegmentClear(p,{x:p.x+desiredX*Math.min(2.6,targetRay.distance),y:p.y,z:p.z+desiredZ*Math.min(2.6,targetRay.distance)},obstacles,.48,obj)){
-  best={x:desiredX,z:desiredZ,clearance:Math.min(2.6,targetRay.distance),section:4};bestScore=Infinity;
- }else if(navigationRay){best=navigationRay;bestScore=bestScore;}
- // Keep the chosen steering direction locked for the entire time the
- // perspective camera sees an obstacle. If that corridor becomes blocked,
- // immediately choose and lock another clear direction. The old 2–500ms
- // timer must not release the lock while the obstacle remains visible.
- const targetOnCamera=scpTargetOnPerspectiveCamera(obj,target);
- const visibleSteeringObject=scpVisionObjectOnScreen(obj,screenObstacles);
- const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=9?visibleSteeringObject:null;
- const savedScreenLock=ud.screenPositionSteeringLock;
- const savedLockDistance=savedScreenLock?.obstacle?Math.hypot(savedScreenLock.obstacle.x-p.x,savedScreenLock.obstacle.z-p.z):Infinity;
- const retainedScreenLock=savedScreenLock&&savedLockDistance<=9?savedScreenLock:null;
- // Pick one world-space direction for each obstacle, then hold it until
- // that same obstacle leaves the camera frame. Never re-pick from screenX
- // while the actor is moving, which caused left/right oscillation.
- let screenLock=ud.screenPositionSteeringLock;
- if(nearbyVisibleSteeringObject){
-  const o=nearbyVisibleSteeringObject.obstacle;
-  const screenAreaTimerMs=2000+T.MathUtils.clamp(nearbyVisibleSteeringObject.area,0,1)*6000;
-  if(!screenLock||screenLock.obstacle!==o){
-   const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz);
-   if(d>.001){
-    const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
-    const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
-    const screenSnapshot={screenX:nearbyVisibleSteeringObject.screenX,left:nearbyVisibleSteeringObject.left,right:nearbyVisibleSteeringObject.right,top:nearbyVisibleSteeringObject.top,bottom:nearbyVisibleSteeringObject.bottom,area:nearbyVisibleSteeringObject.area};
-    const wantedSide=screenLock&&screenLock.obstacle===o?screenLock.side:(screenSnapshot.screenX>=0?-1:1);
-    // Hybrid vector steering: preserve forward target pursuit while adding
-    // a lateral steering vector chosen from the object's PerspectiveCamera
-    // screen position. Bias grows as the object gets closer/larger.
-    const sideX=rightX*wantedSide,sideZ=rightZ*wantedSide;
-    const proximity=T.MathUtils.clamp(1-nearbyVisibleSteeringObject.distance/9,0,1);
-    const visualWeight=T.MathUtils.clamp(proximity*.62+screenSnapshot.area*1.8,.22,.82);
-    let hybridX=desiredX*(1-visualWeight)+sideX*visualWeight;
-    let hybridZ=desiredZ*(1-visualWeight)+sideZ*visualWeight;
-    const hybridLength=Math.hypot(hybridX,hybridZ)||1;
-    hybridX/=hybridLength;hybridZ/=hybridLength;
-    // Candidate fan is centered on the hybrid vector, then scored for both
-    // screen-side clearance and continued progress toward the target.
-    // Score routes into the 3x3 camera grid first. Once a grid section wins,
-    // candidates from every other section are discarded completely.
-    const sectionChoices=Array.from({length:9},()=>({dir:null,score:-Infinity,clearance:0}));
-    const camera=ud.depthNavigation?.camera;
-    for(let i=0;i<72;i++){
-     const angle=i*Math.PI/36,c=Math.cos(angle),sn=Math.sin(angle);
-     const dir={x:hybridX*c-hybridZ*sn,z:hybridX*sn+hybridZ*c};
-     let clearDistance=0,screenPathClear=true,screenGap=0,screenSideScore=0,screenSection=4;
-     for(const look of [.55,1.05,1.65,2.35,2.6]){
-      const pointWorld={x:p.x+dir.x*look,y:p.y,z:p.z+dir.z*look};
-      if(!scpCandidateSegmentClear(p,pointWorld,screenObstacles,.48,obj))break;
-      clearDistance=look;
-      if(camera){
-       const projected=new T.Vector3(pointWorld.x,p.y+1.25,pointWorld.z).project(camera);
-       if(projected.z< -1||projected.z>1){screenPathClear=false;break;}
-       const overlapsX=projected.x>=screenSnapshot.left-.075&&projected.x<=screenSnapshot.right+.075;
-       const overlapsY=projected.y>=screenSnapshot.bottom-.075&&projected.y<=screenSnapshot.top+.075;
-       if(overlapsX&&overlapsY){screenPathClear=false;break;}
-       if(look===2.6){
-        const col=Math.max(0,Math.min(2,Math.floor((projected.x+1)*1.5)));
-        const row=Math.max(0,Math.min(2,Math.floor((1-projected.y)*1.5)));
-        screenSection=row*3+col;
-        const preferredScreenSide=screenSnapshot.screenX>=0?-1:1;
-        screenSideScore=preferredScreenSide<0?Math.max(0,screenSnapshot.left-projected.x):Math.max(0,projected.x-screenSnapshot.right);
-        screenGap=projected.x<screenSnapshot.left?screenSnapshot.left-projected.x:projected.x>screenSnapshot.right?projected.x-screenSnapshot.right:Math.min(Math.abs(projected.y-screenSnapshot.top),Math.abs(projected.y-screenSnapshot.bottom))*.55;
-       }
-      }else if(look===2.6){
-       screenSection=dir.x*sideX+dir.z*sideZ>=0?(wantedSide<0?2:0):(wantedSide<0?0:2);
-      }
-     }
-     if(clearDistance<1.05||!screenPathClear)continue;
-     const targetAlignment=dir.x*desiredX+dir.z*desiredZ;
-     const hybridAlignment=dir.x*hybridX+dir.z*hybridZ;
-     const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+hybridAlignment*2.2+targetAlignment*1.4;
-     if(score>sectionChoices[screenSection].score)sectionChoices[screenSection]={dir,score,clearance:clearDistance};
-    }
-    let chosen=null,chosenScreenSection=-1,escapeScore=-Infinity;
-    for(let section=0;section<sectionChoices.length;section++){
-     const candidate=sectionChoices[section];
-     if(candidate.score>escapeScore){escapeScore=candidate.score;chosen=candidate.dir;chosenScreenSection=section;}
-    }
-    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,section:chosenScreenSection,screenSection:chosenScreenSection,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:Number.POSITIVE_INFINITY};
-   }
-  }
-  if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
-   best={x:screenLock.x,z:screenLock.z,clearance:1.65,section:screenLock.section};
-   bestScore=Infinity;
-   ud.cameraSteeringAvoiding=true;
-   ud.cameraSteeringSnapshot={x:screenLock.x,z:screenLock.z,clearance:1.65,section:screenLock.section};
-  }
- }else{
-  ud.screenPositionSteeringLock=null;
-  screenLock=null;
- }
- if(targetOnCamera&&!nearbyVisibleSteeringObject&&!retainedScreenLock){
-  ud.cameraSteeringAvoiding=false;ud.cameraSteeringSnapshot=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceObject=null;ud.cameraAvoidanceRemainingMs=0;
- }else if(nearbyVisibleSteeringObject||retainedScreenLock){
-  const heldLock=screenLock||retainedScreenLock;
-  ud.cameraAvoidanceObject=heldLock?.obstacle||nearbyVisibleSteeringObject?.obstacle||null;
-  ud.cameraAvoidanceRemainingMs=0;
-  if(heldLock){
-   const heldClear=scpCandidateSegmentClear(p,{x:p.x+heldLock.x*1.65,y:p.y,z:p.z+heldLock.z*1.65},obstacles,.48,obj);
-   if(heldClear){
-    ud.cameraSteeringAvoiding=true;
-    ud.cameraSteeringSnapshot={x:heldLock.x,z:heldLock.z,clearance:1.65,section:heldLock.section};
-   }else{
-    ud.screenPositionSteeringLock=null;
-    ud.cameraSteeringSnapshot=null;
-    ud.cameraSteeringAvoiding=false;
-   }
-  }
- }else{
-  ud.screenPositionSteeringLock=null;
-  ud.cameraAvoidanceObject=null;ud.cameraAvoidanceRemainingMs=0;ud.cameraSteeringAvoiding=false;ud.cameraSteeringSnapshot=null;ud.cameraAvoidanceDirection=null;
- }
- // Hold each chosen avoidance direction while its corridor remains clear,
- // even while the original obstacle still blocks the direct route. If that
- // direction becomes blocked, rescan and lock the next safe steering direction.
- // Once the direct route clears, keep the final post-avoidance direction locked.
- const locked=ud.cameraSteeringSnapshot;
- let lockedClear=0;
- if(locked){
-  for(const look of [.55,1.05,1.65]){
-   if(!scpCandidateSegmentClear(p,{x:p.x+locked.x*look,y:p.y,z:p.z+locked.z*look},obstacles,.48,obj))break;
-   lockedClear=look;
-  }
-  if(lockedClear<1.05){
-   ud.cameraSteeringAvoiding=true;
-   ud.cameraSteeringSnapshot=null;
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.screenAreaSnapshot=null;ud.navigationMode='target-reached';return false}
+ const desired={x:dx/(distance||1),z:dz/(distance||1)};
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
+ // One PerspectiveCamera is the entire steering sensor: snapshot the visible
+ // obstacle bounds, its screen position, and one world-space direction.
+ const visible=scpVisionObjectOnScreen(obj,obstacles);
+ const seen=visible&&visible.distance<=9?visible:null;
+ let snapshot=ud.screenAreaSnapshot||null;
+ const now=performance.now();
+ const corridorClear=dir=>scpCandidateSegmentClear(p,{x:p.x+dir.x*1.65,y:p.y,z:p.z+dir.z*1.65},obstacles,.48,obj);
+ if(snapshot){
+  const stillSame=seen&&seen.obstacle===snapshot.obstacle;
+  const clear=corridorClear(snapshot.direction);
+  if(!stillSame||now>=snapshot.expiresAt||!clear){
+   // Keep the saved direction until its timer finishes, unless the obstacle
+   // leaves the camera or the saved corridor is physically blocked.
+   ud.screenAreaSnapshot=null;snapshot=null;
   }
  }
- const directRouteClear=scpCandidateSegmentClear(p,{x:p.x+desiredX*1.65,y:p.y,z:p.z+desiredZ*1.65},obstacles,.48,obj);
- // A steering snapshot is only a temporary detour around a blocked direct
- // route. Once the target corridor opens, discard it and aim at the target again.
- if(directRouteClear&&!ud.cameraSteeringAvoiding){
-  ud.cameraSteeringSnapshot=null;
- }else if(!ud.cameraSteeringAvoiding&&locked&&lockedClear>=1.05&&!directRouteClear){
-  best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
- }else if(ud.cameraSteeringAvoiding){
-  if(directRouteClear&&best&&targetOnCamera){
-   ud.cameraSteeringAvoiding=false;
-   ud.cameraSteeringSnapshot=null;
-   ud.cameraAvoidanceDirection=null;
-  }else if(locked&&lockedClear>=1.05){
-   // The direct route is still blocked, but this steering corridor is clear:
-   // keep moving along the same direction instead of changing course every frame.
-   best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
-  }else if(best){
-   // The previous corridor became blocked; snapshot the newly selected route.
-   ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
-  }else{
-   ud.cameraSteeringSnapshot=null;
+ if(seen&&!snapshot){
+  const ox=seen.obstacle.x-p.x,oz=seen.obstacle.z-p.z,od=Math.hypot(ox,oz)||1;
+  const away={x:-ox/od,z:-oz/od};
+  const tangentA={x:oz/od,z:-ox/od},tangentB={x:-oz/od,z:ox/od};
+  // Screen-left obstacles steer right; screen-right obstacles steer left.
+  const side=seen.screenX<=0?1:-1;
+  const preferred=side>0?tangentA:tangentB,alternate=side>0?tangentB:tangentA;
+  const makeDirection=t=>{
+   let x=t.x*.82+away.x*.18+desired.x*.12,z=t.z*.82+away.z*.18+desired.z*.12;
+   const len=Math.hypot(x,z)||1;return{x:x/len,z:z/len};
+  };
+  let direction=makeDirection(preferred);
+  if(!corridorClear(direction))direction=makeDirection(alternate);
+  if(corridorClear(direction)){
+   const timerMs=2000+T.MathUtils.clamp(seen.area,0,1)*6000;
+   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction,side,
+    screenBounds:{left:seen.left,right:seen.right,top:seen.top,bottom:seen.bottom,screenX:seen.screenX,area:seen.area},
+    startedAt:now,expiresAt:now+timerMs};
   }
  }
- // Stable obstacle lock: keep the exact chosen heading for this same obstacle
- // until it leaves the camera frame or its corridor becomes physically blocked.
- // Do not expire/re-pick by timer; that caused periodic left/right jitter.
- const timerDirectionLock=ud.screenPositionSteeringLock;
- if(timerDirectionLock&&timerDirectionLock.obstacle===nearbyVisibleSteeringObject?.obstacle){
-  let timerLockClear=0;
-  for(const look of [.55,1.05,1.65]){
-   if(!scpCandidateSegmentClear(p,{x:p.x+timerDirectionLock.x*look,y:p.y,z:p.z+timerDirectionLock.z*look},obstacles,.48,obj))break;
-   timerLockClear=look;
-  }
-  if(timerLockClear>=1.05){
-   best={x:timerDirectionLock.x,z:timerDirectionLock.z,clearance:timerLockClear,section:timerDirectionLock.section};
-   bestScore=Infinity;
-   ud.cameraSteeringAvoiding=true;
-   ud.cameraSteeringSnapshot={x:timerDirectionLock.x,z:timerDirectionLock.z,clearance:timerLockClear,section:timerDirectionLock.section};
-   ud.navigationMode='screen-area-direction-locked';
-  }else{
-   // Safety wins over the timer: release only when the selected corridor is blocked.
-   ud.screenPositionSteeringLock=null;
-   ud.cameraSteeringSnapshot=null;
-   ud.cameraSteeringAvoiding=false;
-  }
+ let direction=snapshot?.direction||desired;
+ // If no camera obstacle is visible, pursue directly; no ray fan, depth scan,
+ // candidate grid, path planner, or secondary navigation system is consulted.
+ if(!corridorClear(direction)){
+  if(snapshot){
+   const o=snapshot.obstacle,ox=o.x-p.x,oz=o.z-p.z,od=Math.hypot(ox,oz)||1;
+   const alternate=snapshot.side>0?{x:-oz/od,z:ox/od}:{x:oz/od,z:-ox/od};
+   if(corridorClear(alternate))direction=alternate;
+   else{ud.screenAreaSnapshot=null;v.multiplyScalar(Math.exp(-3*fd));return false}
+  }else{v.multiplyScalar(Math.exp(-3*fd));return false}
  }
- if(!best){
-  ud.cameraSteeringSnapshot=null;ud.navigationMode='collision-recovery-no-clear-step';
-  v.multiplyScalar(Math.exp(-2*fd));
-  turnSCPTowardMove(obj,dx,dz,dt,ud);
-  return false;
- }
- const step=Math.min(speed*fd,Math.max(.012,best.clearance-.28));
- const beforeX=p.x,beforeZ=p.z;
- p.x+=best.x*step;p.z+=best.z*step;
- v.set(best.x*speed,0,best.z*speed);
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- // Keep the captured heading; do not expire it using a millisecond movement timer.
- ud.cameraSnapshotStuckMs=0;
- ud.cameraSnapshotBlockedMs=0;
- ud.navigationMode='camera-collision-fan-steering';ud.depthSection=best.section;ud.depthClearance=best.clearance;
- turnSCPTowardMove(obj,best.x,best.z,dt,ud);
- ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;ud.wallBypass=null;ud.wallBypassLastCorner=null;
+ const step=Math.min(speed*fd,1.1);
+ p.x+=direction.x*step;p.z+=direction.z*step;
+ v.set(direction.x*speed,0,direction.z*speed);
+ ud.navigationMode=snapshot?'perspective-screen-area-snapshot':'perspective-direct-pursuit';
+ ud.screenAreaTimerRemaining=snapshot?Math.max(0,snapshot.expiresAt-now):0;
+ turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
  return true;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
