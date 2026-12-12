@@ -478,16 +478,28 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
  return true;
 }
 function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
- // Independent hard movement barrier: sweep the full NPC body through every
- // registered wall box at short intervals before allowing any position write.
- const dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(length/.12));
+ // Hard barrier against the actual collidable wall registry, not just the
+ // projected-vision candidate list. Sweep the whole horizontal body footprint.
+ const dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(length/.08));
  for(let i=1;i<=steps;i++){
   const t=i/steps,x=a.x+dx*t,z=a.z+dz*t;
-  for(const o of obstacles){
+  // "solid" is the same authoritative collider list used by hit(); its
+  // entries are the boxes attached to real collidable wall meshes.
+  for(const o of solid){
    if(scp3DIsStairTreadObstacle(o))continue;
    const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
+   const bodyBottom=a.y,bodyTop=a.y+1.9;
+   if(bodyTop<=bottom||bodyBottom>=top)continue;
+   if(x>=o.x-o.w*.5+(-radius)&&x<=o.x+o.w*.5+radius&&
+      z>=o.z-o.d*.5-radius&&z<=o.z+o.d*.5+radius)return false;
+  }
+  // Also cover registered 3D obstacles that are not in the legacy solid list.
+  for(const o of obstacles){
+   if(solid.includes(o)||scp3DIsStairTreadObstacle(o))continue;
+   const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
    if(a.y+1.9<=bottom||a.y>=top)continue;
-   if(x>o.x-o.w*.5-radius&&x<o.x+o.w*.5+radius&&z>o.z-o.d*.5-radius&&z<o.z+o.d*.5+radius)return false;
+   if(x>=o.x-o.w*.5-radius&&x<=o.x+o.w*.5+radius&&
+      z>=o.z-o.d*.5-radius&&z<=o.z+o.d*.5+radius)return false;
   }
   if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
  }
