@@ -904,7 +904,11 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
+ // Keep the short-range list for collision tests, but project a wider
+ // 24-unit set of registered wall/object bounds into this agent's screen.
+ // SCP-049, survivors, and zombies all use this same movement function.
  const obstacles=scp3DNearbyObstacles(p.x,p.z,5);
+ const screenObstacles=scp3DNearbyObstacles(p.x,p.z,24);
  const cameraChoice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
  // If movement stalls, stop trusting the old heading and choose the clearest
  // forward-facing camera section that also passes the physical collision test.
@@ -963,7 +967,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // immediately choose and lock another clear direction. The old 2–500ms
  // timer must not release the lock while the obstacle remains visible.
  const targetOnCamera=scpTargetOnPerspectiveCamera(obj,target);
- const visibleSteeringObject=scpVisionObjectOnScreen(obj,obstacles);
+ const visibleSteeringObject=scpVisionObjectOnScreen(obj,screenObstacles);
  // Only nearby camera-visible obstacles should trigger or refresh steering.
  // Distant scenery must not make NPCs lock their movement direction.
  const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=5?visibleSteeringObject:null;
