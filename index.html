@@ -1007,13 +1007,14 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     // Candidate fan is centered on the hybrid vector, then scored for both
     // screen-side clearance and continued progress toward the target.
     const camera=ud.depthNavigation?.camera;
-    let chosen=null,escapeScore=-Infinity;
+    // Score routes into the 3x3 camera grid first. Once a grid section wins,
+    // candidates from every other section are discarded completely.
+    const sectionChoices=Array.from({length:9},()=>({dir:null,score:-Infinity,clearance:0}));
+    const camera=ud.depthNavigation?.camera;
     for(let i=0;i<72;i++){
      const angle=i*Math.PI/36,c=Math.cos(angle),sn=Math.sin(angle);
      const dir={x:hybridX*c-hybridZ*sn,z:hybridX*sn+hybridZ*c};
-     let clearDistance=0,screenPathClear=true,screenGap=0,screenSideScore=0;
-     // Validate the complete swept route against nearby physical bounds,
-     // including objects that are visible before entering the 5-unit collision radius.
+     let clearDistance=0,screenPathClear=true,screenGap=0,screenSideScore=0,screenSection=4;
      for(const look of [.55,1.05,1.65,2.35,2.6]){
       const pointWorld={x:p.x+dir.x*look,y:p.y,z:p.z+dir.z*look};
       if(!scpCandidateSegmentClear(p,pointWorld,screenObstacles,.48,obj))break;
@@ -1023,27 +1024,31 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
        if(projected.z< -1||projected.z>1){screenPathClear=false;break;}
        const overlapsX=projected.x>=screenSnapshot.left-.075&&projected.x<=screenSnapshot.right+.075;
        const overlapsY=projected.y>=screenSnapshot.bottom-.075&&projected.y<=screenSnapshot.top+.075;
-       // Reject a route as soon as any sampled point crosses the object's
-       // captured screen rectangle, not merely when its final point overlaps.
        if(overlapsX&&overlapsY){screenPathClear=false;break;}
        if(look===2.6){
+        const col=Math.max(0,Math.min(2,Math.floor((projected.x+1)*1.5)));
+        const row=Math.max(0,Math.min(2,Math.floor((1-projected.y)*1.5)));
+        screenSection=row*3+col;
         const preferredScreenSide=screenSnapshot.screenX>=0?-1:1;
-        screenSideScore=preferredScreenSide<0
-         ?Math.max(0,screenSnapshot.left-projected.x)
-         :Math.max(0,projected.x-screenSnapshot.right);
-        screenGap=projected.x<screenSnapshot.left?screenSnapshot.left-projected.x:
-         projected.x>screenSnapshot.right?projected.x-screenSnapshot.right:
-         Math.min(Math.abs(projected.y-screenSnapshot.top),Math.abs(projected.y-screenSnapshot.bottom))*.55;
+        screenSideScore=preferredScreenSide<0?Math.max(0,screenSnapshot.left-projected.x):Math.max(0,projected.x-screenSnapshot.right);
+        screenGap=projected.x<screenSnapshot.left?screenSnapshot.left-projected.x:projected.x>screenSnapshot.right?projected.x-screenSnapshot.right:Math.min(Math.abs(projected.y-screenSnapshot.top),Math.abs(projected.y-screenSnapshot.bottom))*.55;
        }
+      }else if(look===2.6){
+       screenSection=dir.x*sideX+dir.z*sideZ>=0?(wantedSide<0?2:0):(wantedSide<0?0:2);
       }
      }
      if(clearDistance<1.05||!screenPathClear)continue;
      const targetAlignment=dir.x*desiredX+dir.z*desiredZ;
      const hybridAlignment=dir.x*hybridX+dir.z*hybridZ;
      const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+hybridAlignment*2.2+targetAlignment*1.4;
-     if(score>escapeScore){escapeScore=score;chosen=dir;}
+     if(score>sectionChoices[screenSection].score)sectionChoices[screenSection]={dir,score,clearance:clearDistance};
     }
-    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,section:wantedSide<0?2:0,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
+    let chosen=null,chosenScreenSection=-1,escapeScore=-Infinity;
+    for(let section=0;section<sectionChoices.length;section++){
+     const candidate=sectionChoices[section];
+     if(candidate.score>escapeScore){escapeScore=candidate.score;chosen=candidate.dir;chosenScreenSection=section;}
+    }
+    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,section:chosenScreenSection,screenSection:chosenScreenSection,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
    }
   }
   if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
