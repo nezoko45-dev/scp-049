@@ -477,6 +477,22 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
  }
  return true;
 }
+function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
+ // Independent hard movement barrier: sweep the full NPC body through every
+ // registered wall box at short intervals before allowing any position write.
+ const dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(length/.12));
+ for(let i=1;i<=steps;i++){
+  const t=i/steps,x=a.x+dx*t,z=a.z+dz*t;
+  for(const o of obstacles){
+   if(scp3DIsStairTreadObstacle(o))continue;
+   const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
+   if(a.y+1.9<=bottom||a.y>=top)continue;
+   if(x>o.x-o.w*.5-radius&&x<o.x+o.w*.5+radius&&z>o.z-o.d*.5-radius&&z<o.z+o.d*.5+radius)return false;
+  }
+  if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
+ }
+ return true;
+}
 function scpCandidateRayClear(a,b,obstacles,radius=.58){
  return scpCandidateSegmentClear(a,b,obstacles,radius);
 }
@@ -643,10 +659,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(relevant&&visible){
   const gapChoice=scpScreenGapDirection(obj,visible,target,obstacles,step);
   if(gapChoice){direction=gapChoice.direction;next=gapChoice.next;ud.navigationMode='screen-space-open-gap';}
-  else if(scpCandidateSegmentClear(p,next,obstacles,.72,obj)){ud.navigationMode='screen-space-direct-clearance';}
+  else if(scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){ud.navigationMode='screen-space-direct-clearance';}
   else{v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false}
  }else{
-  if(!scpCandidateSegmentClear(p,next,obstacles,.72,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false}
+  if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false}
   ud.navigationMode='direct-pursuit';
  }
  const previous=ud.navigationVector;
@@ -655,7 +671,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   let vx=previous.x+(direction.x-previous.x)*blend,vz=previous.z+(direction.z-previous.z)*blend;
   const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
   const smoothed={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
-  if(scpCandidateSegmentClear(p,smoothed,obstacles,.72,obj)){direction={x:vx,z:vz};next=smoothed}
+  if(scpNPCMovementSweepClear(p,smoothed,obstacles,.68,obj)){direction={x:vx,z:vz};next=smoothed}
  }
  ud.navigationVector={x:direction.x,z:direction.z};
  ud.scpFovDirectionLock=null;ud.survivorFovVectorLock=null;ud.survivorSteerDirection=null;
