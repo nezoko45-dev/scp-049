@@ -910,6 +910,26 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(score>bestScore){bestScore=score;best={x:cx,z:cz,clearance:look,section:cameraChoice.section}}
   }
  }
+ // Hold the previous steering snapshot while its corridor remains clear.
+ // At the same time the 72-way fan above keeps scanning for replacement routes.
+ // The instant an object blocks the locked corridor, switch to the newly scanned
+ // clear direction and snapshot that direction for the next frame.
+ const locked=ud.cameraSteeringSnapshot;
+ if(locked){
+  let lockedClear=0;
+  for(const look of [.55,1.05,1.65]){
+   if(!scpCandidateSegmentClear(p,{x:p.x+locked.x*look,y:p.y,z:p.z+locked.z*look},obstacles,.48,obj))break;
+   lockedClear=look;
+  }
+  if(lockedClear>=1.05){
+   best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
+  }else if(best){
+   ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+   ud.cameraSnapshotBlockedMs=0;
+  }else{
+   ud.cameraSteeringSnapshot=null;
+  }
+ }
  if(!best){
   ud.cameraSteeringSnapshot=null;ud.navigationMode='collision-recovery-no-clear-step';
   v.multiplyScalar(Math.exp(-2*fd));
