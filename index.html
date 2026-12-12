@@ -909,6 +909,31 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  if(!scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj))return null;
  return {x,z,obstacle:visible.obstacle};
 }
+// Dedicated target ray: reports the first registered solid between the agent and its goal.
+function scpTargetRaycast(obj,target,obstacles){
+ const p=obj.position,tp=target.position,dx=tp.x-p.x,dz=tp.z-p.z,d=Math.hypot(dx,dz)||1,dir={x:dx/d,z:dz/d};let nearest=null;
+ for(const o of obstacles){if(o===target||o.object===target)continue;if(p.y+1.15<=o.y-o.h*.5||p.y+.15>=o.y+o.h*.5)continue;
+  const hx=o.w*.5+.08,hz=o.d*.5+.08,minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;let lo=0,hi=d;
+  for(const [origin,delta,min,max] of [[p.x,dir.x,minX,maxX],[p.z,dir.z,minZ,maxZ]]){if(Math.abs(delta)<1e-8){if(origin<min||origin>max){lo=Infinity;break}}else{let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b)[a,b]=[b,a];lo=Math.max(lo,a);hi=Math.min(hi,b)}}
+  if(lo<=hi&&hi>=0&&lo<d&&(!nearest||lo<nearest.distance))nearest={obstacle:o,distance:Math.max(0,lo)};
+ }
+ return {clear:!nearest,hit:nearest,distance:d,direction:dir};
+}
+// Navigation ray fan: independent rays measure candidate corridors.
+function scpNavigationRaycast(obj,desiredX,desiredZ,obstacles,radius=.48){
+ const p=obj.position,base=Math.atan2(desiredX,desiredZ);let best=null,bestScore=-Infinity;
+ const offsets=[0,-.22,.22,-.48,.48,-.78,.78,-1.12,1.12,-1.57,1.57,Math.PI];
+ for(let i=0;i<offsets.length;i++){const angle=base+offsets[i],x=Math.sin(angle),z=Math.cos(angle);let nearest=6;
+  for(const o of obstacles){if(scp3DIsStairTreadObstacle(o)||p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
+   const hx=o.w*.5+radius,hz=o.d*.5+radius,minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;let lo=0,hi=nearest;
+   for(const [origin,delta,min,max] of [[p.x,x,minX,maxX],[p.z,z,minZ,maxZ]]){if(Math.abs(delta)<1e-8){if(origin<min||origin>max){lo=Infinity;break}}else{let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b)[a,b]=[b,a];lo=Math.max(lo,a);hi=Math.min(hi,b)}}
+   if(lo<=hi&&hi>=0&&lo<nearest)nearest=Math.max(0,lo);
+  }
+  if(nearest<.52)continue;const alignment=x*desiredX+z*desiredZ,score=alignment*3.4+nearest*.85;
+  if(score>bestScore){bestScore=score;best={x,z,clearance:Math.min(nearest,2.6),section:i,rayDistance:nearest}}
+ }
+ return best;
+}
 function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
@@ -921,7 +946,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // SCP-049, survivors, and zombies all use this same movement function.
  const obstacles=scp3DNearbyObstacles(p.x,p.z,5);
  const screenObstacles=scp3DNearbyObstacles(p.x,p.z,24);
- const cameraChoice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
+ const targetRay=scpTargetRaycast(obj,target,screenObstacles);
+ const navigationRay=scpNavigationRaycast(obj,desiredX,desiredZ,obstacles,.48);
  // If movement stalls, stop trusting the old heading and choose the clearest
  // forward-facing camera section that also passes the physical collision test.
  const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:performance.now()});
@@ -945,34 +971,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=stuckNow;
  }
- // Divide the full 360-degree space into eight fixed 45-degree sectors.
- // Each sector measures its usable corridor with the same swept collision
- // checks, then favors clear routes that still make progress toward the target.
- const sectorBase=Math.atan2(desiredX,desiredZ);
- for(let section=0;section<8;section++){
-  const angle=sectorBase+section*(Math.PI/4);
-  const x=Math.sin(angle),z=Math.cos(angle);
-  let clearDistance=0;
-  for(const look of [.55,1.05,1.65,2.35,2.6]){
-   const end={x:p.x+x*look,y:p.y,z:p.z+z*look};
-   if(!scpCandidateSegmentClear(p,end,obstacles,.48,obj))break;
-   clearDistance=look;
-  }
-  if(clearDistance<.55)continue;
-  const alignment=x*desiredX+z*desiredZ;
-  const score=alignment*3.2+clearDistance*.9;
-  if(score>bestScore){bestScore=score;best={x,z,clearance:clearDistance,section}}
- }
- // The depth camera may nominate a direction, but it never overrides a
- // better collision-checked route or a direction that points away from goal.
- if(cameraChoice&&!cameraChoice.turnOnly){
-  const cx=cameraChoice.x,cz=cameraChoice.z,alignment=cx*desiredX+cz*desiredZ;
-  const look=Math.min(1.65,Math.max(.55,cameraChoice.clearance||.55));
-  if(alignment>.15&&scpCandidateSegmentClear(p,{x:p.x+cx*look,y:p.y,z:p.z+cz*look},obstacles,.48,obj)){
-   const score=alignment*3.2+look*.72;
-   if(score>bestScore){bestScore=score;best={x:cx,z:cz,clearance:look,section:cameraChoice.section}}
-  }
- }
+ // Dedicated navigation rays select the clearest forward-progressing corridor.
+ if(navigationRay){best=navigationRay;bestScore=targetRay.clear?Infinity:bestScore;}
  // Keep the chosen steering direction locked for the entire time the
  // perspective camera sees an obstacle. If that corridor becomes blocked,
  // immediately choose and lock another clear direction. The old 2–500ms
