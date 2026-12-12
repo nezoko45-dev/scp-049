@@ -981,6 +981,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(typeof allies!=='undefined'&&allies.includes(obj)){
   const step=Math.min(speed*fd,distance,1.05);
   const fov=ud.screenHorizontalFov??30;
+  const fovEpisodeActive=fov>30.5;
+  if(!fovEpisodeActive){ud.scpFovDirectionLock=null;ud.survivorSteerDirection=null;}
   let steerX=tx,steerZ=tz,preferredSide=1;
   const held=ud.scpFovSteeringHold;
   if(relevant&&visible?.obstacle&&held?.obstacle===visible.obstacle){steerX=held.x;steerZ=held.z;}
@@ -1021,6 +1023,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     if(score>bestScore){bestScore=score;chosen={x,z,next:candidate};}
    }
   }
+  const directionLock=fovEpisodeActive?ud.scpFovDirectionLock:null;
+  if(directionLock){
+   const lockedNext={x:p.x+directionLock.x*step,y:p.y,z:p.z+directionLock.z*step};
+   if(scpCandidateSegmentClear(p,lockedNext,obstacles,.62,obj))chosen={x:directionLock.x,z:directionLock.z,next:lockedNext};
+   else ud.scpFovDirectionLock=null;
+  }
   if(!chosen){
    v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-orbit-temporarily-blocked';return false;
   }
@@ -1039,6 +1047,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   ud.survivorSteerDirection||(ud.survivorSteerDirection={x:moveX,z:moveZ});
   ud.survivorSteerDirection.x=moveX;ud.survivorSteerDirection.z=moveZ;
+  if(fovEpisodeActive&&!ud.scpFovDirectionLock)ud.scpFovDirectionLock={x:moveX,z:moveZ};
   p.x=chosen.next.x;p.z=chosen.next.z;
   v.set(moveX*speed,0,moveZ*speed);
   turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
@@ -1062,10 +1071,19 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const mixedX=tx*(1-blend)+sideX*blend,mixedZ=tz*(1-blend)+sideZ*blend;
  const mixedLength=Math.hypot(mixedX,mixedZ)||1;
  let direction={x:mixedX/mixedLength,z:mixedZ/mixedLength};
+ const fovEpisodeActive=(ud.screenHorizontalFov??30)>30.5;
+ if(!fovEpisodeActive)ud.scpFovDirectionLock=null;
+ const directionLock=fovEpisodeActive?ud.scpFovDirectionLock:null;
+ let directionLocked=false;
+ if(directionLock){
+  const lockedNext={x:p.x+directionLock.x*step,y:p.y,z:p.z+directionLock.z*step};
+  if(scpCandidateSegmentClear(p,lockedNext,obstacles,.62,obj)){direction={x:directionLock.x,z:directionLock.z};directionLocked=true;}
+  else ud.scpFovDirectionLock=null;
+ }
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
  // Screen visibility selects the current lane only; swept AABB checks remain
  // authoritative. If it is blocked, immediately test alternate clear arcs.
- if(relevant||!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){
+ if(!directionLocked&&(relevant||!scpCandidateSegmentClear(p,next,obstacles,.62,obj))){
   const heading=obj.rotation?.y||0;
   const cameraForward={x:Math.sin(heading),z:Math.cos(heading)};
   const cameraRight={x:Math.cos(heading),z:-Math.sin(heading)};
@@ -1093,6 +1111,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   direction={x:recovery.x,z:recovery.z};next=recovery.next;
   ud.navigationMode='camera-screen-lane-recovery';
  }
+ if(fovEpisodeActive&&!ud.scpFovDirectionLock)ud.scpFovDirectionLock={x:direction.x,z:direction.z};
  p.x=next.x;p.z=next.z;
  v.set(direction.x*speed,0,direction.z*speed);
  turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
