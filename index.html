@@ -991,16 +991,23 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
     const screenSnapshot={screenX:nearbyVisibleSteeringObject.screenX,left:nearbyVisibleSteeringObject.left,right:nearbyVisibleSteeringObject.right,top:nearbyVisibleSteeringObject.top,bottom:nearbyVisibleSteeringObject.bottom,area:nearbyVisibleSteeringObject.area};
     const wantedSide=screenSnapshot.screenX>=0?-1:1;
-    const scoreA=(tangentA.x*rightX+tangentA.z*rightZ)*wantedSide;
-    const preferred=scoreA>=0?tangentA:tangentB;
-    // Choose a route by the obstacle's projected screen-space bounding box,
-    // not by pushing away from its world-space center. Candidate endpoints
-    // must pass physical clearance AND land outside the visible object bounds.
+    // Hybrid vector steering: preserve forward target pursuit while adding
+    // a lateral steering vector chosen from the object's PerspectiveCamera
+    // screen position. Bias grows as the object gets closer/larger.
+    const sideX=rightX*wantedSide,sideZ=rightZ*wantedSide;
+    const proximity=T.MathUtils.clamp(1-nearbyVisibleSteeringObject.distance/9,0,1);
+    const visualWeight=T.MathUtils.clamp(proximity*.62+screenSnapshot.area*1.8,.22,.82);
+    let hybridX=desiredX*(1-visualWeight)+sideX*visualWeight;
+    let hybridZ=desiredZ*(1-visualWeight)+sideZ*visualWeight;
+    const hybridLength=Math.hypot(hybridX,hybridZ)||1;
+    hybridX/=hybridLength;hybridZ/=hybridLength;
+    // Candidate fan is centered on the hybrid vector, then scored for both
+    // screen-side clearance and continued progress toward the target.
     const camera=ud.depthNavigation?.camera;
     let chosen=null,escapeScore=-Infinity;
     for(let i=0;i<72;i++){
      const angle=i*Math.PI/36,c=Math.cos(angle),sn=Math.sin(angle);
-     const dir={x:desiredX*c-desiredZ*sn,z:desiredX*sn+desiredZ*c};
+     const dir={x:hybridX*c-hybridZ*sn,z:hybridX*sn+hybridZ*c};
      let clearDistance=0,screenPathClear=true,screenGap=0,screenSideScore=0;
      // Validate the complete swept route against nearby physical bounds,
      // including objects that are visible before entering the 5-unit collision radius.
@@ -1028,8 +1035,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
       }
      }
      if(clearDistance<1.05||!screenPathClear)continue;
-     const alignment=dir.x*desiredX+dir.z*desiredZ;
-     const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+alignment*1.7;
+     const targetAlignment=dir.x*desiredX+dir.z*desiredZ;
+     const hybridAlignment=dir.x*hybridX+dir.z*hybridZ;
+     const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+hybridAlignment*2.2+targetAlignment*1.4;
      if(score>escapeScore){escapeScore=score;chosen=dir;}
     }
     if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0,screenSnapshot};
