@@ -951,7 +951,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(snapshot){
   const o=snapshot.obstacle,ox=o.x-p.x,oz=o.z-p.z;
   const half=Math.max(o.w||0,o.d||0)*.5;
-  const passed=Math.hypot(ox,oz)>half+1.35;
+  // Release only once the obstacle is behind the saved travel direction,
+  // not merely because it was first detected at a longer distance.
+  const passed=(ox*snapshot.direction.x+oz*snapshot.direction.z)<-(half+0.65);
   if(passed){ud.screenAreaSnapshot=null;snapshot=null}
   else if(now>=snapshot.expiresAt){
    // The timer may renew, but it must never silently return to direct pursuit
