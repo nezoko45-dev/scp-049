@@ -989,7 +989,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(d>.001){
     const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
     const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
-    const wantedSide=nearbyVisibleSteeringObject.screenX>=0?-1:1;
+    const screenSnapshot={screenX:nearbyVisibleSteeringObject.screenX,left:nearbyVisibleSteeringObject.left,right:nearbyVisibleSteeringObject.right,top:nearbyVisibleSteeringObject.top,bottom:nearbyVisibleSteeringObject.bottom,area:nearbyVisibleSteeringObject.area};
+    const wantedSide=screenSnapshot.screenX>=0?-1:1;
     const scoreA=(tangentA.x*rightX+tangentA.z*rightZ)*wantedSide;
     const preferred=scoreA>=0?tangentA:tangentB;
     // Choose a route by the obstacle's projected screen-space bounding box,
@@ -1011,18 +1012,18 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
       const point=new T.Vector3(p.x+dir.x*2.6,p.y+1.25,p.z+dir.z*2.6);
       const projected=point.project(camera);
       if(projected.z< -1||projected.z>1||projected.x< -1||projected.x>1)continue;
-      const overlapsX=projected.x>=nearbyVisibleSteeringObject.left-.06&&projected.x<=nearbyVisibleSteeringObject.right+.06;
-      const overlapsY=projected.y>=nearbyVisibleSteeringObject.bottom-.06&&projected.y<=nearbyVisibleSteeringObject.top+.06;
+      const overlapsX=projected.x>=screenSnapshot.left-.06&&projected.x<=screenSnapshot.right+.06;
+      const overlapsY=projected.y>=screenSnapshot.bottom-.06&&projected.y<=screenSnapshot.top+.06;
       if(overlapsX&&overlapsY)continue;
-      screenGap=projected.x<nearbyVisibleSteeringObject.left?nearbyVisibleSteeringObject.left-projected.x:
-       projected.x>nearbyVisibleSteeringObject.right?projected.x-nearbyVisibleSteeringObject.right:
-       Math.min(Math.abs(projected.y-nearbyVisibleSteeringObject.top),Math.abs(projected.y-nearbyVisibleSteeringObject.bottom))*.55;
+      screenGap=projected.x<screenSnapshot.left?screenSnapshot.left-projected.x:
+       projected.x>screenSnapshot.right?projected.x-screenSnapshot.right:
+       Math.min(Math.abs(projected.y-screenSnapshot.top),Math.abs(projected.y-screenSnapshot.bottom))*.55;
      }
      const alignment=dir.x*desiredX+dir.z*desiredZ;
      const score=screenGap*3+clearDistance*.8+alignment*1.7;
      if(score>escapeScore){escapeScore=score;chosen=dir;}
     }
-    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0};
+    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0,screenSnapshot};
    }
   }
   if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
