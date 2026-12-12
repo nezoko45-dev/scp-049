@@ -628,7 +628,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false}
- const nearby=scp3DNearbyObstacles(p.x,p.z,48),obstacleSet=new Set(nearby);
+ // Include every registered obstacle: a spatial-hash-only query can miss
+ // streamed wall pieces at cell boundaries and permit an NPC to tunnel.
+ const obstacleSet=new Set(scp3DObstacles);
+ for(const item of scp3DNearbyObstacles(p.x,p.z,48))obstacleSet.add(item);
  for(const wall of solid)obstacleSet.add(wall);
  const obstacles=[...obstacleSet],tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles,target);
@@ -640,10 +643,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(relevant&&visible){
   const gapChoice=scpScreenGapDirection(obj,visible,target,obstacles,step);
   if(gapChoice){direction=gapChoice.direction;next=gapChoice.next;ud.navigationMode='screen-space-open-gap';}
-  else if(scpCandidateSegmentClear(p,next,obstacles,.62,obj)){ud.navigationMode='screen-space-direct-clearance';}
+  else if(scpCandidateSegmentClear(p,next,obstacles,.72,obj)){ud.navigationMode='screen-space-direct-clearance';}
   else{v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false}
  }else{
-  if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false}
+  if(!scpCandidateSegmentClear(p,next,obstacles,.72,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false}
   ud.navigationMode='direct-pursuit';
  }
  const previous=ud.navigationVector;
@@ -652,7 +655,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   let vx=previous.x+(direction.x-previous.x)*blend,vz=previous.z+(direction.z-previous.z)*blend;
   const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
   const smoothed={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
-  if(scpCandidateSegmentClear(p,smoothed,obstacles,.62,obj)){direction={x:vx,z:vz};next=smoothed}
+  if(scpCandidateSegmentClear(p,smoothed,obstacles,.72,obj)){direction={x:vx,z:vz};next=smoothed}
  }
  ud.navigationVector={x:direction.x,z:direction.z};
  ud.scpFovDirectionLock=null;ud.survivorFovVectorLock=null;ud.survivorSteerDirection=null;
