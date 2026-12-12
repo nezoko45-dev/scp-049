@@ -971,8 +971,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=stuckNow;
  }
- // Dedicated navigation rays select the clearest forward-progressing corridor.
- if(navigationRay){best=navigationRay;bestScore=targetRay.clear?Infinity:bestScore;}
+ // First use the dedicated target ray. If it is blocked, use the navigation ray fan.
+ if(targetRay.clear&&scpCandidateSegmentClear(p,{x:p.x+desiredX*Math.min(2.6,targetRay.distance),y:p.y,z:p.z+desiredZ*Math.min(2.6,targetRay.distance)},obstacles,.48,obj)){
+  best={x:desiredX,z:desiredZ,clearance:Math.min(2.6,targetRay.distance),section:4};bestScore=Infinity;
+ }else if(navigationRay){best=navigationRay;bestScore=bestScore;}
  // Keep the chosen steering direction locked for the entire time the
  // perspective camera sees an obstacle. If that corridor becomes blocked,
  // immediately choose and lock another clear direction. The old 2–500ms
