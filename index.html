@@ -1118,9 +1118,21 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.navigationMode='camera-screen-lane-recovery';
  }
  if(fovEpisodeActive&&!ud.scpFovDirectionLock)ud.scpFovDirectionLock={x:direction.x,z:direction.z};
+ // Apply persistent vector steering to every non-survivor NPC path too.
+ // Survivors already have their dedicated smoothed orbit vector above.
+ let moveX=direction.x,moveZ=direction.z;
+ const previousVector=ud.navigationVector;
+ if(previousVector&&Number.isFinite(previousVector.x)&&Number.isFinite(previousVector.z)&&!(fovEpisodeActive&&ud.scpFovDirectionLock)){
+  const blend=1-Math.exp(-fd*4.2);
+  let vx=previousVector.x+(moveX-previousVector.x)*blend,vz=previousVector.z+(moveZ-previousVector.z)*blend;
+  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
+  const smoothed={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
+  if(scpCandidateSegmentClear(p,smoothed,obstacles,.62,obj)){moveX=vx;moveZ=vz;next=smoothed;}
+ }
+ ud.navigationVector={x:moveX,z:moveZ};
  p.x=next.x;p.z=next.z;
- v.set(direction.x*speed,0,direction.z*speed);
- turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
+ v.set(moveX*speed,0,moveZ*speed);
+ turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
  ud.navigationMode=steerGoal?'object-screen-opposite-lane':'object-screen-pursuit';
  ud.targetRay=null;ud.raycastGoal=null;
  if(scpRayGizmos)drawSCPSteeringVectors(obj);
