@@ -478,18 +478,23 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
  return true;
 }
 function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
- // Broad phase is supplied by the caller: inspect only nearby registered
- // colliders, rather than rescanning the entire world for every sample.
- const dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(length/.18));
+ // Every proposed movement is checked across the complete swept body path.
+ // The caller supplies a bounds-overlap broad phase containing all nearby
+ // registered colliders, including long walls whose centers are farther away.
+ const dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),steps=Math.max(2,Math.ceil(length/.12));
  for(let i=1;i<=steps;i++){
   const t=i/steps,x=a.x+dx*t,z=a.z+dz*t;
   for(const o of obstacles){
    if(scp3DIsStairTreadObstacle(o))continue;
    const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
    if(a.y+1.9<=bottom||a.y>=top)continue;
-   if(x>=o.x-o.w*.5-radius&&x<=o.x+o.w*.5+radius&&
-      z>=o.z-o.d*.5-radius&&z<=o.z+o.d*.5+radius)return false;
+   const halfW=Math.max(0,o.w||0)*.5+radius,halfD=Math.max(0,o.d||0)*.5+radius;
+   if(Math.abs(x-o.x)<=halfW&&Math.abs(z-o.z)<=halfD)return false;
   }
+  // The live facility collision map is an additional independent guard.
+  // This catches registered wall meshes even if a legacy collider was not
+  // included in the caller's local obstacle list.
+  if(typeof hit==='function'&&hit(x,z,radius))return false;
   if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
  }
  return true;
@@ -689,10 +694,20 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // world-sized Set or scan every wall on every animation frame.
  const cacheNow=performance.now();
  let local=ud.screenGapObstacleCache;
- if(!local||cacheNow-(ud.screenGapObstacleCacheAt||0)>180){
-  const nearby=scp3DNearbyObstacles(p.x,p.z,14),set=new Set(nearby);
-  for(const wall of solid)if(Math.abs(wall.x-p.x)<15&&Math.abs(wall.z-p.z)<15)set.add(wall);
+ if(!local||cacheNow-(ud.screenGapObstacleCacheAt||0)>90||
+    ud.screenGapObstacleSolidCount!==solid.length||
+    ud.screenGapObstacle3DCount!==scp3DObstacles.length){
+  // Include a wall whenever its BOUNDS overlap the local search radius.
+  // Testing only the wall center misses long corridor walls whose center is
+  // outside the radius while one end is directly beside the NPC.
+  const radius=17,nearby=scp3DNearbyObstacles(p.x,p.z,radius),set=new Set(nearby);
+  for(const wall of solid){
+   const halfW=Math.max(0,wall.w||0)*.5,halfD=Math.max(0,wall.d||0)*.5;
+   if(Math.abs(wall.x-p.x)<=radius+halfW&&Math.abs(wall.z-p.z)<=radius+halfD)set.add(wall);
+  }
   local=[...set];ud.screenGapObstacleCache=local;ud.screenGapObstacleCacheAt=cacheNow;
+  ud.screenGapObstacleSolidCount=solid.length;
+  ud.screenGapObstacle3DCount=scp3DObstacles.length;
  }
  const obstacles=local,tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles,target);
