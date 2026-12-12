@@ -453,7 +453,12 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
   if(startsInside){
    const penetration=(x,z)=>Math.min(x-minX,maxX-x,z-minZ,maxZ-z);
    const endInside=b.x>minX&&b.x<maxX&&b.z>minZ&&b.z<maxZ;
-   if(!endInside||penetration(b.x,b.z)<penetration(a.x,a.z)-1e-4)continue;
+   // Never allow a step to enter and exit the far side of a wall in one
+   // movement update. That old "endpoint is outside" exception let an NPC
+   // tunnel straight through a thin wall whenever it started overlapped.
+   // Permit only a small recovery step that stays inside the expanded bounds
+   // while measurably reducing penetration; the next frame rechecks it.
+   if(endInside&&penetration(b.x,b.z)<penetration(a.x,a.z)-1e-4)continue;
    return false;
   }
   let t0=0,t1=1;
@@ -983,7 +988,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // that SAME visible object's bounds before stopping. No rays or path search:
  // both options are short AABB collision checks, while the camera picks the
  // obstacle and the initial side.
- if(!scpCandidateSegmentClear(p,next,obstacles,.48,obj)&&relevant&&steerGoal){
+ if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)&&relevant&&steerGoal){
   const state=ud.visionAvoidance,h=obj.rotation?.y||0;
   if(state){
    const alternateSide=-state.side,right={x:Math.cos(h),z:-Math.sin(h)};
