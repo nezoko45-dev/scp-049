@@ -976,6 +976,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }
  if(!waypoint){
   const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
+  if(!edge&&ud.scpBoundsBlocked){
+   // The target ray is blocked but no safe candidate was found: wait rather
+   // than treating a failed detour as permission to walk through the object.
+   v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='raycast-blocked-no-candidate';
+   ud.raycastWaypoint=null;return false;
+  }
   waypoint=edge||{x:target.position.x,z:target.position.z};
   ud.raycastWaypoint=edge||null;
   ud.raycastWaypointSequence=(ud.raycastWaypointSequence||0)+1;
@@ -2704,9 +2710,12 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   if(blocker)break;
  }
  if(!blocker){
-  if(ud){ud.scpBoundsVisited=[];ud.scpBoundsCandidates=[];ud.scpActiveCandidate=null;ud.scpEdgeRoute=null;}
+  if(ud){ud.scpBoundsBlocked=false;ud.scpBoundsVisited=[];ud.scpBoundsCandidates=[];ud.scpActiveCandidate=null;ud.scpEdgeRoute=null;}
   return null;
  }
+ // A blocker is still in the target corridor. Keep this state separate from
+ // the candidate result so a failed route can never become direct pursuit.
+ if(ud)ud.scpBoundsBlocked=true;
  const sameRoute=ud?.scpEdgeRoute;
  const sameBlocker=sameRoute&&sameRoute.source===blocker.source&&
   Math.abs(sameRoute.minX-(blocker.x-blocker.w/2))<.25&&
@@ -2767,7 +2776,7 @@ function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
   }
  }
  if(!best){
-  if(ud){ud.scpActiveCandidate=null;ud.scpBoundsCandidates=[];ud.scpEdgeRoute=null;}
+  if(ud){ud.scpBoundsBlocked=true;ud.scpActiveCandidate=null;ud.scpBoundsCandidates=[];ud.scpEdgeRoute=null;}
   return null;
  }
  if(ud){
