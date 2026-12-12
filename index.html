@@ -984,30 +984,21 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
  }
  if(!snapshot&&seen){
-  const ox=seen.obstacle.x-p.x,oz=seen.obstacle.z-p.z,od=Math.hypot(ox,oz)||1;
-  const tangentA={x:oz/od,z:-ox/od},tangentB={x:-oz/od,z:ox/od};
+  // Opposite-screen-lane steering: an obstacle on the left selects the
+  // right lane; an obstacle on the right selects the left lane.
   const side=seen.screenX<=0?1:-1;
-  const preferred=side>0?tangentA:tangentB,alternate=side>0?tangentB:tangentA;
-  const makeDirection=sign=>{
-   // Dodge opposite the obstacle's projected screen position.
-   const right={x:Math.cos(obj.rotation.y||0),z:-Math.sin(obj.rotation.y||0)};
-   const side=visible.screenX<=0?1:-1,area=T.MathUtils.clamp(visible.area||0,0,1),blend=.2+area*.22;
-   let x=desired.x*(1-blend)+right.x*side*sign*blend,z=desired.z*(1-blend)+right.z*side*sign*blend;
-   const len=Math.hypot(x,z)||1;return{x:x/len,z:z/len};
-  };
-  // Evaluate both screen-side tangents once, then snapshot the best clear
-  // heading. Do not keep recomputing the tangent as the NPC turns.
-  const options=[{direction:makeDirection(1),side},{direction:makeDirection(-1),side:-side}];
-  let ranked=options.filter(q=>corridorClear(q.direction,.85))
-   .map(q=>({...q,score:q.direction.x*desired.x+q.direction.z*desired.z}));
-  if(!ranked.length){
-   const escape=findCameraEscape(makeDirection(preferred));
-   if(escape&&corridorClear(escape,.85))ranked=[{direction:escape,side,score:escape.x*desired.x+escape.z*desired.z}];
-  }
-  ranked.sort((a,b)=>b.score-a.score);
-  if(ranked.length){
-   const chosen=ranked[0],timerMs=2000+T.MathUtils.clamp(seen.area,0,1)*6000;
-   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction:{x:chosen.direction.x,z:chosen.direction.z},side:chosen.side,
+  const yaw=obj.rotation?.y||0,right={x:Math.cos(yaw),z:-Math.sin(yaw)};
+  const area=T.MathUtils.clamp(seen.area||0,0,1),blend=T.MathUtils.clamp(.2+area*.22,.2,.42);
+  let x=desired.x*(1-blend)+right.x*side*blend;
+  let z=desired.z*(1-blend)+right.z*side*blend;
+  const len=Math.hypot(x,z)||1;
+  const preferred={x:x/len,z:z/len};
+  // Never reverse into a blocked lane: if the opposite lane is obstructed,
+  // use the camera-guided collision-checked escape heading instead.
+  let chosen=corridorClear(preferred,.85)?preferred:findCameraEscape(preferred);
+  if(chosen&&corridorClear(chosen,.85)){
+   const timerMs=2000+area*6000;
+   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction:{x:chosen.x,z:chosen.z},side,
     screenBounds:{left:seen.left,right:seen.right,top:seen.top,bottom:seen.bottom,screenX:seen.screenX,area:seen.area},
     startedAt:now,expiresAt:now+timerMs};
   }
