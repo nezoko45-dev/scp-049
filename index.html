@@ -937,13 +937,15 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.cameraSteeringSnapshot=null;
   ud.cameraAvoidanceDirection=null;
   ud.cameraAvoidanceObject=null;
+  ud.cameraAvoidanceRemainingMs=0;
  }else if(visibleSteeringObject){
-  // When the target is out of view, hold a detour direction while obstacles
-  // remain visible; resnapshot only when the held corridor becomes blocked.
+  // Visible obstacle size refreshes the lock timer (2–500ms). Once the
+  // obstacle leaves view, the timer counts down and releases the lock.
   ud.cameraSteeringAvoiding=true;
   ud.cameraAvoidanceObject=visibleSteeringObject.obstacle;
   const areaRatio=T.MathUtils.clamp(visibleSteeringObject.area/4,0,1);
   ud.cameraAvoidanceDurationMs=2+498*Math.sqrt(areaRatio);
+  ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
   const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
   const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
   if(heldClear){
@@ -954,10 +956,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
   }
  }else{
-  // Target is still out of view: retain the last direction lock even if the
-  // obstacle momentarily leaves the screen.
+  // Keep the last direction only for the remaining size-based visibility time.
   ud.cameraAvoidanceObject=null;
-  if(ud.cameraSteeringSnapshot)ud.cameraSteeringAvoiding=true;
+  ud.cameraAvoidanceRemainingMs=Math.max(0,(ud.cameraAvoidanceRemainingMs||0)-fd*1000);
+  if(ud.cameraAvoidanceRemainingMs<=0){
+   ud.cameraSteeringAvoiding=false;
+   ud.cameraSteeringSnapshot=null;
+   ud.cameraAvoidanceDirection=null;
+  }else if(ud.cameraSteeringSnapshot){
+   ud.cameraSteeringAvoiding=true;
+  }
  }
  // Hold each chosen avoidance direction while its corridor remains clear,
  // even while the original obstacle still blocks the direct route. If that
