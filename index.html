@@ -902,7 +902,8 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
   const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
   let side=visible.screenX>=0?-1:1;
   const testSide=sign=>({x:right.x*sign,z:right.z*sign});
-  const clear=sign=>{const d=testSide(sign),x=obj.position.x+d.x*2.6,z=obj.position.z+d.z*2.6;
+  const steerDistance=1.5+visible.area*5.5;
+  const clear=sign=>{const d=testSide(sign),x=obj.position.x+d.x*steerDistance,z=obj.position.z+d.z*steerDistance;
    return scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj)};
   if(Math.abs(visible.screenX)<.13){const left=clear(-1),rightClear=clear(1);side=left&&!rightClear?-1:rightClear&&!left?1:1}
   if(!clear(side)&&clear(-side))side=-side;
@@ -910,7 +911,7 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
   state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,startedAt:performance.now()};
  }
  // Keep the original world-space direction while the object remains visible.
- const distance=2.6,x=obj.position.x+state.dirX*distance,z=obj.position.z+state.dirZ*distance;
+ const distance=1.5+visible.area*5.5,x=obj.position.x+state.dirX*distance,z=obj.position.z+state.dirZ*distance;
  if(!scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj))return null;
  return {x,z,obstacle:visible.obstacle};
 }
@@ -943,75 +944,40 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- // Finish an active edge candidate before applying target stopping distance.
- if(!ud.raycastWaypoint&&distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
-  v.set(0,0,0);ud.raycastVisited=[];ud.scpBoundsVisited=[];ud.navigationMode='target-reached';return false;
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
+  v.set(0,0,0);ud.navigationMode='target-reached';return false;
  }
- // Raycast straight toward the target. If blocked, walk to one reachable point
- // on the expanded collider edge, then cast again from that new position.
- const movedGoal=Math.hypot(target.position.x-(ud.raycastTarget?.x??target.position.x),target.position.z-(ud.raycastTarget?.z??target.position.z));
- if(movedGoal>1.2&&!ud.raycastWaypoint){
-  ud.raycastTarget={x:target.position.x,z:target.position.z};ud.raycastVisited=[];ud.scpBoundsVisited=[];
- }
- let waypoint=ud.raycastWaypoint;
- // A waypoint is considered complete only when the NPC reaches it. Then
- // discard that waypoint and cast a fresh ray from the new position to find
- // the next clear point on the next blocking object's edge.
- if(waypoint){
-  const waypointDistance=Math.hypot(waypoint.x-p.x,waypoint.z-p.z);
-  const arrivalRadius=Math.max(.32,speed*fd*1.35);
-  if(waypointDistance<=arrivalRadius){
-   // Snap to the committed edge point, then immediately cast again from
-   // that exact position. Retire the old edge-visit history so the next
-   // edge can supply a fresh waypoint instead of exhausting its samples.
-   if(scpBridgeClear(p.x,p.z,waypoint.x,waypoint.z,.48)){
-    p.x=waypoint.x;p.z=waypoint.z;
-   }
-   ud.raycastWaypoint=null;
-   ud.raycastWaypointReached=(ud.raycastWaypointReached||0)+1;
-   // Keep visited edge points for this obstacle so the next cast selects
-   // a different candidate instead of sending the NPC back to the same one.
-   waypoint=null;
-  }
- }
- if(!waypoint){
-  const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
-  if(!edge&&ud.scpBoundsBlocked){
-   // The target ray is blocked but no safe candidate was found: wait rather
-   // than treating a failed detour as permission to walk through the object.
-   v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='raycast-blocked-no-candidate';
-   ud.raycastWaypoint=null;return false;
-  }
-  waypoint=edge||{x:target.position.x,z:target.position.z};
-  ud.raycastWaypoint=edge||null;
-  ud.raycastWaypointSequence=(ud.raycastWaypointSequence||0)+1;
- }
- const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
- const dir={x:wx/wl,z:wz/wl},step=Math.min(speed*fd,wl,1.1);
  const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
- const clear=(x,z)=>scpCandidateSegmentClear(p,{x,y:p.y,z},obstacles,.48,obj);
- let nx=p.x+dir.x*step,nz=p.z+dir.z*step;
- if(!clear(nx,nz)){
-  // The chosen edge may become obstructed as the actor moves. Recast now;
-  // never alternate left/right or fall back to camera-derived steering.
-  const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
-  if(!edge){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='raycast-no-edge';return false}
-  ud.raycastWaypoint=edge;
-  const ex=edge.x-p.x,ez=edge.z-p.z,el=Math.hypot(ex,ez)||1,es=Math.min(speed*fd,el,1.1);
-  nx=p.x+ex/el*es;nz=p.z+ez/el*es;
-  if(!clear(nx,nz)){v.multiplyScalar(Math.exp(-2*fd));ud.navigationMode='raycast-edge-blocked';return false}
-  dir.x=ex/el;dir.z=ez/el;
+ const ray=scpTargetRaycast(obj,target,obstacles);
+ const visible=scpVisionObjectOnScreen(obj,obstacles);
+ let steerGoal=null;
+ if(!ray.clear&&ray.hit&&visible?.obstacle===ray.hit.obstacle){
+  steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,ray.hit.obstacle);
  }
- p.x=nx;p.z=nz;v.set(dir.x*speed,0,dir.z*speed);
- turnSCPTowardMove(obj,dir.x,dir.z,dt,ud);
- ud.navigationMode=ud.raycastWaypoint?'progressive-raycast-edge':'raycast-direct-pursuit';
- ud.raycastTarget={x:target.position.x,z:target.position.z};
- ud.targetRay={x:dir.x,y:dir.z};
- ud.raycastGoal={x:target.position.x,z:target.position.z};
- ud.targetDistance=Math.hypot(waypoint.x-p.x,waypoint.z-p.z);
+ const tx=dx/(distance||1),tz=dz/(distance||1);
+ let dirX=tx,dirZ=tz;
+ if(steerGoal){
+  const sx=steerGoal.x-p.x,sz=steerGoal.z-p.z,sl=Math.hypot(sx,sz)||1;
+  const blend=.18+Math.min(1,visible.area||0)*.62;
+  dirX=tx*(1-blend)+(sx/sl)*blend;
+  dirZ=tz*(1-blend)+(sz/sl)*blend;
+  const length=Math.hypot(dirX,dirZ)||1;dirX/=length;dirZ/=length;
+ }
+ const step=Math.min(speed*fd,distance,1.05),nx=p.x+dirX*step,nz=p.z+dirZ*step;
+ if(!scpCandidateSegmentClear(p,{x:nx,y:p.y,z:nz},obstacles,.48,obj)){
+  // Keep the chosen lane locked, but do not force movement through a closed
+  // corridor. A fresh screen scan on the next frame can choose the other side.
+  v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='screen-lane-blocked';
+  if(ud.visionAvoidance)ud.visionAvoidance.side*=-1;
+  return false;
+ }
+ p.x=nx;p.z=nz;v.set(dirX*speed,0,dirZ*speed);
+ turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
+ ud.navigationMode=steerGoal?'perspective-opposite-lane':'perspective-screen-pursuit';
+ ud.targetRay={x:dirX,y:dirZ};ud.raycastGoal={x:target.position.x,z:target.position.z};
  if(scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
-};
+}
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
 function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
