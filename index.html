@@ -2991,18 +2991,24 @@ function frame(now){
   if(now-lastAutomaticZombieSpawn>28000&&zombies.length<8){lastAutomaticZombieSpawn=now;spawnZombie();}
   if(heatNumbersVisible)refreshHeatNumbers();
   allies.forEach(a=>{if(a.userData.hp<=0){if(!a.userData.respawnAt)a.userData.respawnAt=now+6000;if(now>=a.userData.respawnAt){
-    // Respawn only on loaded, walkable JSON-ground. Random world coordinates
-    // could land outside streamed chunks, leaving the survivor without a route.
+    // Respawn against the live streamed 3D floor/collider data. The old
+    // clipped-nav-region gate could reject every candidate and leave survivors
+    // hidden forever after the external navigation map was removed.
     const playerPos=ctl.getObject().position;
+    const floorY=Math.round((playerPos.y-1.7)/SCP_STORY_HEIGHT)*SCP_STORY_HEIGHT;
     let spawn=null;
-    for(let i=0;i<72&&!spawn;i++){
-     const angle=Math.random()*Math.PI*2,range=5+Math.random()*11;
-     const x=playerPos.x+Math.cos(angle)*range,z=playerPos.z+Math.sin(angle)*range;
-     if(scpGroundPointWalkable(x,z,.12))spawn={x,z};
-    }
-    if(!spawn&&scpGroundPointWalkable(playerPos.x,playerPos.z,.12))spawn={x:playerPos.x+1.1,z:playerPos.z};
-    if(!spawn){a.userData.respawnAt=now+700;a.userData.dead=true;a.visible=false;return;}
-    a.position.set(spawn.x,0,spawn.z);a.userData.gravityVelocity||(a.userData.gravityVelocity=new T.Vector3());a.userData.gravityVelocity.set(0,0,0);a.userData.grounded=true;
+    const trySpawn=(originX,originZ,minRange,maxRange)=>{
+     for(let i=0;i<48&&!spawn;i++){
+      const angle=(i*2.399963229728653)+(Math.random()-.5)*.22;
+      const range=minRange+Math.random()*(maxRange-minRange);
+      const x=originX+Math.cos(angle)*range,z=originZ+Math.sin(angle)*range;
+      if(scp3DPointClear(x,floorY,z,.48)&&!hit(x,z,.48))spawn={x,z,y:floorY};
+     }
+    };
+    trySpawn(playerPos.x,playerPos.z,5,13);
+    if(!spawn)trySpawn(bad.position.x,bad.position.z,7,15);
+    if(!spawn){a.userData.respawnAt=now+1200;a.userData.dead=true;a.visible=false;return;}
+    a.position.set(spawn.x,spawn.y,spawn.z);a.userData.gravityVelocity||(a.userData.gravityVelocity=new T.Vector3());a.userData.gravityVelocity.set(0,0,0);a.userData.grounded=true;
     a.userData.hp=150;a.userData.dead=false;a.userData.visionTargetObj=null;a.visible=true;
     // Clear stale movement state so every respawn starts a fresh beam search.
     a.userData.path=[];a.userData.jsonGroundRoute=null;a.userData.jsonGroundRouteIndex=1;
