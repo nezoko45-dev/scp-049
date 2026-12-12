@@ -852,37 +852,17 @@ function scpTargetOnPerspectiveCamera(observer,target){
 }
 function scpVisionObjectOnScreen(obj,obstacles){
  const ud=obj?.userData,p=obj?.position;
- // Use the actual depth-navigation camera. The old code looked for
- // userData.visionCamera, which is never assigned, so screen detection
- // returned null every time and the screen-position steering never ran.
  if(!p)return null;
- // Reuse the NPC's actual depth-navigation PerspectiveCamera. Create it
- // here as well so screen steering never silently falls back to no camera
- // when movement runs before the first depth scan.
- // Every NPC owns an independent perspective camera for screen-space
- // obstacle detection. Do not borrow a shared/depth camera whose pose may be
- // changed by another scan or another NPC.
  const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new T.PerspectiveCamera(100,48/32,.12,42));
- camera.fov=100;
- camera.aspect=48/32;
- camera.near=.12;
- camera.far=42;
+ camera.fov=100;camera.aspect=48/32;camera.near=.12;camera.far=42;
  camera.position.set(p.x,p.y+1.25,p.z);
  const yaw=obj.rotation?.y||0;
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
- camera.updateProjectionMatrix();
- obj.updateMatrixWorld(true);
- scene.updateMatrixWorld(true);
- camera.updateMatrixWorld(true);
- // Keep observing the same obstacle while its screen bounds remain visible;
- // switching the "dominant" object every frame caused left/right jitter.
+ camera.updateProjectionMatrix();obj.updateMatrixWorld(true);scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const locked=obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
- const candidates=obstacles||scp3DNearbyObstacles(obj.position.x,obj.position.z,24);
+ const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,24);
  const projectObstacle=o=>{
-  const centerWorld=new T.Vector3(o.x,o.y,o.z);
-  // Three.js cameras look down local -Z. Reject objects whose centers are
-  // behind the NPC, even if their projected bounds wrap onto the screen.
-  const centerLocal=camera.worldToLocal(centerWorld.clone());
+  const centerWorld=new T.Vector3(o.x,o.y,o.z),centerLocal=camera.worldToLocal(centerWorld.clone());
   if(centerLocal.z>=-.05)return null;
   const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity,front=false;
@@ -893,25 +873,21 @@ function scpVisionObjectOnScreen(obj,obstacles){
    if(q.z>=-1&&q.z<=1){front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);top=Math.min(top,q.y);bottom=Math.max(bottom,q.y)}
   }
   if(!front||right< -1||left>1||top< -1||bottom>1)return null;
-  const center=centerWorld.project(camera);
-  const screenX=T.MathUtils.clamp((Math.max(-1,left)+Math.min(1,right))*.5,-1,1);
-  const area=Math.max(0,Math.min(1,right)-Math.max(-1,left))*Math.max(0,Math.min(1,bottom)-Math.max(-1,top));
-  const distance=Math.hypot(o.x-obj.position.x,o.z-obj.position.z);
   const screenLeft=T.MathUtils.clamp(left,-1,1),screenRight=T.MathUtils.clamp(right,-1,1);
-  // An obstacle is a steering candidate when its projected bounds intrude
-  // into the forward center lane of this NPC's own camera.
-  const overlapsForwardLane=screenLeft<.78&&screenRight>-.78;
-  return {obstacle:o,screenX,area,distance,centerX:center.x,left:screenLeft,right:screenRight,top:T.MathUtils.clamp(top,-1,1),bottom:T.MathUtils.clamp(bottom,-1,1),overlapsForwardLane};
+  if(screenRight<-.04||screenLeft>.04)return {obstacle:o,screenX:(screenLeft+screenRight)*.5,area:Math.max(0,screenRight-screenLeft)*Math.max(0,Math.min(1,bottom)-Math.max(-1,top)),distance:Math.hypot(o.x-p.x,o.z-p.z),left:screenLeft,right:screenRight,overlapsForwardLane:screenLeft<.78&&screenRight>-.78};
+  return {obstacle:o,screenX:(screenLeft+screenRight)*.5,area:Math.max(0,screenRight-screenLeft)*Math.max(0,Math.min(1,bottom)-Math.max(-1,top)),distance:Math.hypot(o.x-p.x,o.z-p.z),left:screenLeft,right:screenRight,overlapsForwardLane:screenLeft<.78&&screenRight>-.78};
  };
- if(locked){const hit=projectObstacle(locked);if(hit&&hit.overlapsForwardLane)return hit}
- let best=null;
- for(const o of candidates){const hit=projectObstacle(o);if(!hit||!hit.overlapsForwardLane)continue;
-  // Prefer the nearest object occupying the camera's forward lane; screen
-  // bounds, not target-ray alignment, determine which side to steer toward.
+ let best=null,leftBlocked=false,rightBlocked=false;
+ for(const o of candidates){
+  const hit=projectObstacle(o);if(!hit||!hit.overlapsForwardLane)continue;
+  if(hit.left<-.04)leftBlocked=true;
+  if(hit.right>.04)rightBlocked=true;
   const score=hit.distance-Math.min(3,hit.area*10);
+  if(o===locked){best={...hit,score:score-1000};continue}
   if(!best||score<best.score)best={...hit,score};
  }
- return best;
+ if(!best)return null;
+ return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked};
 }
 function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
@@ -919,7 +895,7 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  let state=ud.visionAvoidance;
  if(!state||state.obstacle!==visible.obstacle){
   const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
-  const side=visible.screenX>=0?-1:1,dir={x:right.x*side,z:right.z*side};
+  const side=visible.leftClear&&!visible.rightClear?1:visible.rightClear&&!visible.leftClear?-1:(visible.screenX>=0?-1:1),dir={x:right.x*side,z:right.z*side};
   state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,startedAt:performance.now()};
  }
  const distance=2.2+Math.min(1,visible.area||0)*6.5;
