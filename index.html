@@ -507,18 +507,6 @@ function scpCandidateRayTargets(obj,fallback){
  }
  return pool.filter(t=>t===fallback||t===bad||t===ctl?.getObject()||(t.userData?.hp>0&&!t.userData.dead));
 }
-function scpTargetOnPerspectiveCamera(observer,target){
- const camera=observer?.userData?.visionCamera;
- if(!camera||!observer?.position||!target?.position)return false;
- observer.updateMatrixWorld(true);camera.updateMatrixWorld(true);
- const targetPoint=new T.Vector3(target.position.x,target.position.y+.9,target.position.z);
- const local=camera.worldToLocal(targetPoint.clone());
- if(local.z>=-.05)return false;
- const projected=targetPoint.project(camera);
- // Camera acquisition is based on the target being inside the perspective frame.
- // Obstacles do NOT cancel the target lock; the shared steering fan routes around them.
- return projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
-}
 function scpVisionObjectOnScreen(obj,obstacles,target=null){
  const ud=obj?.userData,p=obj?.position;
  if(!p)return null;
