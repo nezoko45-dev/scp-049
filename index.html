@@ -977,67 +977,45 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // timer must not release the lock while the obstacle remains visible.
  const targetOnCamera=scpTargetOnPerspectiveCamera(obj,target);
  const visibleSteeringObject=scpVisionObjectOnScreen(obj,screenObstacles);
- // Only nearby camera-visible obstacles should trigger or refresh steering.
- // Distant scenery must not make NPCs lock their movement direction.
  const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=9?visibleSteeringObject:null;
+ // Pick one world-space direction for each obstacle, then hold it until
+ // that same obstacle leaves the camera frame. Never re-pick from screenX
+ // while the actor is moving, which caused left/right oscillation.
+ let screenLock=ud.screenPositionSteeringLock;
  if(nearbyVisibleSteeringObject){
-  // The obstacle's horizontal screen coordinate determines which tangent
-  // passes around it; the target vector remains a separate attraction term.
-  const o=nearbyVisibleSteeringObject.obstacle,ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz);
-  if(d>.001){
-   const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
-   const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
-   const side=nearbyVisibleSteeringObject.screenX>=0?-1:1;
-   const scoreA=(tangentA.x*rightX+tangentA.z*rightZ)*side;
-   const scoreB=(tangentB.x*rightX+tangentB.z*rightZ)*side;
-   const tangent=scoreA>=scoreB?tangentA:tangentB;
-   const vx=tangent.x*.78+desiredX*.22,vz=tangent.z*.78+desiredZ*.22,len=Math.hypot(vx,vz)||1;
-   const tx=vx/len,tz=vz/len,look=5;
-   if(scpCandidateSegmentClear(p,{x:p.x+tx*look,y:p.y,z:p.z+tz*look},obstacles,.48,obj)){
-    best={x:tx,z:tz,clearance:look,section:nearbyVisibleSteeringObject.screenX>=0?2:0};
-    bestScore=Infinity;
+  const o=nearbyVisibleSteeringObject.obstacle;
+  if(!screenLock||screenLock.obstacle!==o){
+   const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz);
+   if(d>.001){
+    const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
+    const rightX=Math.cos(obj.rotation.y),rightZ=-Math.sin(obj.rotation.y);
+    const wantedSide=nearbyVisibleSteeringObject.screenX>=0?-1:1;
+    const scoreA=(tangentA.x*rightX+tangentA.z*rightZ)*wantedSide;
+    const preferred=scoreA>=0?tangentA:tangentB;
+    const options=[preferred,{x:-preferred.x,z:-preferred.z}];
+    let chosen=null;
+    for(const dir of options)if(scpCandidateSegmentClear(p,{x:p.x+dir.x*2.6,y:p.y,z:p.z+dir.z*2.6},obstacles,.48,obj)){chosen=dir;break}
+    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0};
    }
   }
- }
- if(targetOnCamera){
-  // Seeing the target means the camera lock is no longer needed: resume
-  // live target pursuit and let the steering fan recalculate each frame.
-  ud.cameraSteeringAvoiding=false;
-  ud.cameraSteeringSnapshot=null;
-  ud.cameraAvoidanceDirection=null;
-  ud.cameraAvoidanceObject=null;
-  ud.cameraAvoidanceRemainingMs=0;
- }else if(nearbyVisibleSteeringObject){
-  // Any nearby obstacle in the perspective camera refreshes a size-based
-  // 2–8 second snapshot window. Keep the saved steering direction after it leaves view until
-  // this countdown expires; seeing the target above releases it immediately.
-  ud.cameraSteeringAvoiding=true;
-  ud.cameraAvoidanceObject=nearbyVisibleSteeringObject.obstacle;
-  // Screen coverage controls the steering window: tiny objects get 2s,
-  // while objects filling the camera view get up to 8s.
-  const screenArea=T.MathUtils.clamp(nearbyVisibleSteeringObject.area/4,0,1);
-  ud.cameraAvoidanceDurationMs=2+screenArea*498;
-  ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
-  const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
-  const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
-  if(heldClear){
-   best={x:held.x,z:held.z,clearance:Math.max(.85,held.clearance||.85),section:held.section};
-   ud.cameraAvoidanceDirection={x:held.x,z:held.z,clearance:best.clearance,section:held.section};
-  }else if(best){
-   ud.cameraAvoidanceDirection={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
-   ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+  if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
+   best={x:screenLock.x,z:screenLock.z,clearance:1.65,section:screenLock.section};
+   bestScore=Infinity;
+   ud.cameraSteeringAvoiding=true;
+   ud.cameraSteeringSnapshot={x:screenLock.x,z:screenLock.z,clearance:1.65,section:screenLock.section};
   }
  }else{
-  // Preserve the last steering snapshot for the remaining visibility timer.
-  ud.cameraAvoidanceObject=null;
-  ud.cameraAvoidanceRemainingMs=Math.max(0,(ud.cameraAvoidanceRemainingMs||0)-fd*1000);
-  if(ud.cameraAvoidanceRemainingMs<=0){
-   ud.cameraSteeringAvoiding=false;
-   ud.cameraSteeringSnapshot=null;
-   ud.cameraAvoidanceDirection=null;
-  }else if(ud.cameraSteeringSnapshot){
-   ud.cameraSteeringAvoiding=true;
-  }
+  ud.screenPositionSteeringLock=null;
+  screenLock=null;
+ }
+ if(targetOnCamera&&!nearbyVisibleSteeringObject){
+  ud.cameraSteeringAvoiding=false;ud.cameraSteeringSnapshot=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceObject=null;ud.cameraAvoidanceRemainingMs=0;
+ }else if(nearbyVisibleSteeringObject){
+  ud.cameraAvoidanceObject=nearbyVisibleSteeringObject.obstacle;
+  ud.cameraAvoidanceRemainingMs=0;
+  if(screenLock){ud.cameraSteeringAvoiding=true;ud.cameraSteeringSnapshot={x:screenLock.x,z:screenLock.z,clearance:1.65,section:screenLock.section};}
+ }else{
+  ud.cameraAvoidanceObject=null;ud.cameraAvoidanceRemainingMs=0;ud.cameraSteeringAvoiding=false;ud.cameraSteeringSnapshot=null;ud.cameraAvoidanceDirection=null;
  }
  // Hold each chosen avoidance direction while its corridor remains clear,
  // even while the original obstacle still blocks the direct route. If that
