@@ -854,13 +854,28 @@ function scpVisionObjectOnScreen(obj,obstacles){
  const ud=obj?.userData,p=obj?.position;
  if(!p)return null;
  const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new T.PerspectiveCamera(100,48/32,.12,42));
- camera.aspect=48/32;const horizontalFov=179;camera.fov=2*Math.atan(Math.tan(T.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;camera.near=.12;camera.far=42;
+ camera.aspect=48/32;camera.near=.12;camera.far=42;
  camera.position.set(p.x,p.y+1.25,p.z);
  const yaw=obj.rotation?.y||0;
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();obj.updateMatrixWorld(true);scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const locked=obj.userData.screenDirectionSnapshot?.obstacle||obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
- const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,24);
+ const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,48);
+ // Adapt horizontal FOV to the nearest object in front: narrow at distance,
+ // gradually widen toward 179 degrees as the NPC approaches.
+ let nearestFront=42;
+ for(const o of candidates){
+  const centerLocal=camera.worldToLocal(new T.Vector3(o.x,o.y,o.z));
+  if(centerLocal.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(o.x-p.x,o.z-p.z));
+ }
+ const proximity=T.MathUtils.clamp((42-nearestFront)/40,0,1);
+ const eased=proximity*proximity*(3-2*proximity);
+ const desiredHorizontalFov=90+89*eased;
+ const previousHorizontalFov=ud.screenHorizontalFov??90;
+ const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14;
+ ud.screenHorizontalFov=horizontalFov;
+ camera.fov=2*Math.atan(Math.tan(T.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const projectObstacle=o=>{
   const centerWorld=new T.Vector3(o.x,o.y,o.z),centerLocal=camera.worldToLocal(centerWorld.clone());
   if(centerLocal.z>=-.05)return null;
