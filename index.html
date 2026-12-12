@@ -930,6 +930,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // timer must not release the lock while the obstacle remains visible.
  const targetOnCamera=scpTargetOnPerspectiveCamera(obj,target);
  const visibleSteeringObject=scpVisionObjectOnScreen(obj,obstacles);
+ // Only nearby camera-visible obstacles should trigger or refresh steering.
+ // Distant scenery must not make NPCs lock their movement direction.
+ const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=9?visibleSteeringObject:null;
  if(targetOnCamera){
   // Seeing the target means the camera lock is no longer needed: resume
   // live target pursuit and let the steering fan recalculate each frame.
@@ -938,12 +941,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.cameraAvoidanceDirection=null;
   ud.cameraAvoidanceObject=null;
   ud.cameraAvoidanceRemainingMs=0;
- }else if(visibleSteeringObject){
+ }else if(nearbyVisibleSteeringObject){
   // Any obstacle in the perspective camera refreshes an 8-second snapshot
   // window. Keep the saved steering direction after it leaves view until
   // this countdown expires; seeing the target above releases it immediately.
   ud.cameraSteeringAvoiding=true;
-  ud.cameraAvoidanceObject=visibleSteeringObject.obstacle;
+  ud.cameraAvoidanceObject=nearbyVisibleSteeringObject.obstacle;
   ud.cameraAvoidanceDurationMs=8000;
   ud.cameraAvoidanceRemainingMs=8000;
   const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
