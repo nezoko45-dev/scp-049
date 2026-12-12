@@ -995,6 +995,34 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     const options=[preferred,{x:-preferred.x,z:-preferred.z}];
     let chosen=null;
     for(const dir of options)if(scpCandidateSegmentClear(p,{x:p.x+dir.x*2.6,y:p.y,z:p.z+dir.z*2.6},obstacles,.48,obj)){chosen=dir;break}
+    // If neither tangent is open, search the entire 360-degree field in
+    // 5-degree steps. Prefer physically clear corridors that also project
+    // into a different, unobstructed screen position from this obstacle.
+    if(!chosen){
+     const camera=ud.depthNavigation?.camera;
+     let escapeScore=-Infinity;
+     for(let i=0;i<72;i++){
+      const angle=i*Math.PI/36,c=Math.cos(angle),sn=Math.sin(angle);
+      const dir={x:desiredX*c-desiredZ*sn,z:desiredX*sn+desiredZ*c};
+      let clearDistance=0;
+      for(const look of [.55,1.05,1.65,2.35,2.6]){
+       if(!scpCandidateSegmentClear(p,{x:p.x+dir.x*look,y:p.y,z:p.z+dir.z*look},obstacles,.48,obj))break;
+       clearDistance=look;
+      }
+      if(clearDistance<1.05)continue;
+      let screenSeparation=0,screenPenalty=0;
+      if(camera){
+       const point=new T.Vector3(p.x+dir.x*2.6,p.y+1.25,p.z+dir.z*2.6);
+       const projected=point.project(camera);
+       if(projected.z< -1||projected.z>1||projected.x< -1||projected.x>1)continue;
+       screenSeparation=Math.min(2,Math.abs(projected.x-nearbyVisibleSteeringObject.screenX));
+       screenPenalty=Math.max(0,Math.abs(projected.x)-.82)*1.5;
+      }
+      const alignment=dir.x*desiredX+dir.z*desiredZ;
+      const score=alignment*2.1+clearDistance*.8+screenSeparation*1.15-screenPenalty;
+      if(score>escapeScore){escapeScore=score;chosen=dir;}
+     }
+    }
     if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0};
    }
   }
