@@ -941,11 +941,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.raycastWaypoint=null;ud.raycastVisited=[];ud.navigationMode='target-reached';return false}
+ // Finish an active edge candidate before applying target stopping distance.
+ if(!ud.raycastWaypoint&&distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){
+  v.set(0,0,0);ud.raycastVisited=[];ud.scpBoundsVisited=[];ud.navigationMode='target-reached';return false;
+ }
  // Raycast straight toward the target. If blocked, walk to one reachable point
  // on the expanded collider edge, then cast again from that new position.
  const movedGoal=Math.hypot(target.position.x-(ud.raycastTarget?.x??target.position.x),target.position.z-(ud.raycastTarget?.z??target.position.z));
- if(movedGoal>1.2){ud.raycastTarget={x:target.position.x,z:target.position.z};ud.raycastWaypoint=null;ud.raycastVisited=[]}
+ if(movedGoal>1.2&&!ud.raycastWaypoint){
+  ud.raycastTarget={x:target.position.x,z:target.position.z};ud.raycastVisited=[];ud.scpBoundsVisited=[];
+ }
  let waypoint=ud.raycastWaypoint;
  if(!waypoint||Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.28){
   const edge=scpRaycastOpenBounds(p.x,p.z,target.position.x,target.position.z,.48,ud);
