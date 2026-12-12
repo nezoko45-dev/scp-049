@@ -879,64 +879,56 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
- let choice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
- let moveX=0,moveZ=0,step=0;
- // Snapshot the chosen camera-section direction and keep following it until
- // actual movement stalls. A blocked snapshot is discarded after 2ms.
- let lock=ud.cameraSteeringSnapshot;
- if(lock){
-  const lockClear=scpCandidateSegmentClear(p,{x:p.x+lock.x*1.35,y:p.y,z:p.z+lock.z*1.35},scp3DNearbyObstacles(p.x,p.z,5),.48,obj);
-  if(lockClear){ud.cameraSnapshotBlockedMs=0;choice={x:lock.x,z:lock.z,clearance:lock.clearance,section:lock.section};}
-  else{
-   ud.cameraSnapshotBlockedMs=(ud.cameraSnapshotBlockedMs||0)+fd*1000;
-   if(ud.cameraSnapshotBlockedMs>=2){ud.cameraSteeringSnapshot=null;ud.cameraSnapshotBlockedMs=0;lock=null;}
-   else choice={x:lock.x,z:lock.z,clearance:lock.clearance,section:lock.section};
+ const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(14,Math.max(5,distance)));
+ const cameraChoice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
+ let best=null,bestScore=-Infinity;
+ // Search a full steering fan in 5-degree increments. Each candidate must
+ // have a collision-free swept corridor; longer clear corridors are preferred.
+ for(let i=0;i<72;i++){
+  const offset=i*Math.PI/36;
+  const c=Math.cos(offset),sn=Math.sin(offset);
+  const x=desiredX*c-desiredZ*sn,z=desiredX*sn+desiredZ*c;
+  let clearDistance=0;
+  for(const look of [0.55,1.05,1.65,2.35]){
+   const end={x:p.x+x*look,y:p.y,z:p.z+z*look};
+   if(!scpCandidateSegmentClear(p,end,obstacles,.48,obj))break;
+   clearDistance=look;
+  }
+  if(clearDistance<.55)continue;
+  const alignment=x*desiredX+z*desiredZ;
+  const score=alignment*3.2+clearDistance*.72-Math.abs(offset)*.16;
+  if(score>bestScore){bestScore=score;best={x,z,clearance:clearDistance,section:i}}
+ }
+ // The depth camera may nominate a direction, but it never overrides a
+ // better collision-checked route or a direction that points away from goal.
+ if(cameraChoice&&!cameraChoice.turnOnly){
+  const cx=cameraChoice.x,cz=cameraChoice.z,alignment=cx*desiredX+cz*desiredZ;
+  const look=Math.min(1.65,Math.max(.55,cameraChoice.clearance||.55));
+  if(alignment>.15&&scpCandidateSegmentClear(p,{x:p.x+cx*look,y:p.y,z:p.z+cz*look},obstacles,.48,obj)){
+   const score=alignment*3.2+look*.72;
+   if(score>bestScore){bestScore=score;best={x:cx,z:cz,clearance:look,section:cameraChoice.section}}
   }
  }
- if(choice&&!choice.turnOnly){
-  step=Math.min(speed*fd,Math.max(0,choice.clearance-.9));
-  if(step>=.001){
-   moveX=choice.x;moveZ=choice.z;
-   if(!lock||!ud.cameraSteeringSnapshot){
-    ud.cameraSteeringSnapshot={x:moveX,z:moveZ,clearance:choice.clearance,section:choice.section};
-   }
-   ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;
-  }
+ if(!best){
+  ud.cameraSteeringSnapshot=null;ud.navigationMode='collision-recovery-no-clear-step';
+  v.multiplyScalar(Math.exp(-2*fd));
+  turnSCPTowardMove(obj,dx,dz,dt,ud);
+  return false;
  }
- if(step<.001){
-  // A failed depth section or a target behind the camera must not produce
-  // rotation-only behavior. Probe a full 360-degree fan with real obstacle
-  // bounds and ground checks, then take the best target-progressing safe step.
-  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
-  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(12,Math.max(4,distance)));
-  let bestScore=-Infinity,bestMove=null;
-  const probe=Math.min(speed*fd,.12);
-  for(let i=0;i<24;i++){
-   const angle=i*Math.PI/12;
-   const x=desiredX*Math.cos(angle)-desiredZ*Math.sin(angle);
-   const z=desiredX*Math.sin(angle)+desiredZ*Math.cos(angle);
-   const nx=p.x+x*probe,nz=p.z+z*probe;
-   if(!scpCandidateSegmentClear(p,{x:nx,y:p.y,z:nz},obstacles,.48,obj))continue;
-   const score=x*desiredX+z*desiredZ-Math.abs(angle)*.0005;
-   if(score>bestScore){bestScore=score;bestMove={x,z}}
-  }
-  if(!bestMove){
-   v.multiplyScalar(Math.exp(-2*fd));
-   turnSCPTowardMove(obj,dx,dz,dt,ud);
-   ud.navigationMode='collision-recovery-no-clear-step';
-   return false;
-  }
-  moveX=bestMove.x;moveZ=bestMove.z;step=probe;
-  ud.navigationMode='collision-safe-360-recovery';
- }
+ const step=Math.min(speed*fd,Math.max(.012,best.clearance-.28));
  const beforeX=p.x,beforeZ=p.z;
- p.x+=moveX*step;p.z+=moveZ*step;v.set(moveX*speed,0,moveZ*speed);
+ p.x+=best.x*step;p.z+=best.z*step;
+ v.set(best.x*speed,0,best.z*speed);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ // Refresh the steering snapshot every frame from the selected safe route;
+ // never keep following a direction whose clearance came from an old scan.
+ ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
  ud.cameraSnapshotStuckMs=moved<.001?(ud.cameraSnapshotStuckMs||0)+fd*1000:0;
- if(ud.cameraSnapshotStuckMs>=2){
-  ud.cameraSteeringSnapshot=null;ud.cameraSnapshotStuckMs=0;ud.cameraSnapshotBlockedMs=0;
- }
- turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
+ if(ud.cameraSnapshotStuckMs>=2){ud.cameraSteeringSnapshot=null;ud.cameraSnapshotStuckMs=0}
+ ud.cameraSnapshotBlockedMs=0;
+ ud.navigationMode='camera-collision-fan-steering';ud.depthSection=best.section;ud.depthClearance=best.clearance;
+ turnSCPTowardMove(obj,best.x,best.z,dt,ud);
  ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;ud.wallBypass=null;ud.wallBypassLastCorner=null;
  return true;
 }
