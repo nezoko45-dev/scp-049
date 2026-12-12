@@ -498,13 +498,26 @@ function scpCandidateRayTargets(obj,fallback){
  const pool=[];
  const add=t=>{if(t&&t.position&&t!==obj&&!pool.some(v=>v===t))pool.push(t)};
  add(fallback);
- // SCP and zombies may choose among every living player/survivor. Survivors
- // pursue SCP-049, while retaining their moving orbit point as an option.
+ // Hunters can consider every living player and survivor; survivors pursue SCP-049.
  if(typeof ctl!=='undefined'&&typeof bad!=='undefined'){
   if(obj===bad||(typeof zombies!=='undefined'&&zombies.includes(obj))){
    add(ctl.getObject());
    if(typeof allies!=='undefined')for(const a of allies)if(a.userData?.hp>0&&!a.userData.dead)add(a);
-  }else if(typeof allies!=='undefined'&&allies.includes(obj)){
+  }else if(typeof allies!=='undefined'&&allies.includes(obj))add(bad);
+ }
+ return pool.filter(t=>t===fallback||t===bad||t===ctl?.getObject()||(t.userData?.hp>0&&!t.userData.dead));
+}
+function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
+ const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
+ if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false}
+ const nearby=scp3DNearbyObstacles(p.x,p.z,48),obstacleSet=new Set(nearby);
+ for(const wall of solid)obstacleSet.add(wall);
+ const obstacles=[...obstacleSet],tx=dx/(distance||1),tz=dz/(distance||1);
+ const visible=scpVisionObjectOnScreen(obj,obstacles,target);
+ const relevant=!!(visible&&visible.overlapsForwardLane&&visible.distance<42);
+ if(typeof allies!=='undefined'&&allies.includes(obj)){
   const step=Math.min(speed*fd,distance,1.05);
   let direction={x:tx,z:tz};
   if(relevant&&visible){
