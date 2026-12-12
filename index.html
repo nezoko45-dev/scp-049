@@ -982,7 +982,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const step=Math.min(speed*fd,distance,1.05);
   const fov=ud.screenHorizontalFov??30;
   let steerX=tx,steerZ=tz,preferredSide=1;
-  if(relevant&&visible?.obstacle){
+  const held=ud.scpFovSteeringHold;
+  if(relevant&&visible?.obstacle&&held?.obstacle===visible.obstacle){steerX=held.x;steerZ=held.z;}
+  else if(relevant&&visible?.obstacle){
    const obstacle=visible.obstacle,ox=p.x-obstacle.x,oz=p.z-obstacle.z;
    const awayLength=Math.hypot(ox,oz)||1,awayX=ox/awayLength,awayZ=oz/awayLength;
    preferredSide=visible.screenX>=0?-1:1;
@@ -996,6 +998,10 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    steerX+=tangentX*strength*.92+awayX*strength*.12;
    steerZ+=tangentZ*strength*.92+awayZ*strength*.12;
   }
+  if(relevant&&visible?.obstacle){
+   const l=Math.hypot(steerX,steerZ)||1;
+   ud.scpFovSteeringHold={obstacle:visible.obstacle,x:steerX/l,z:steerZ/l};
+  }else ud.scpFovSteeringHold=null;
   const steerLength=Math.hypot(steerX,steerZ)||1;
   steerX/=steerLength;steerZ/=steerLength;
   let chosen=null;
