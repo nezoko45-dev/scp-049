@@ -981,63 +981,38 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  else if(ud.visionAvoidance)ud.visionAvoidance=null;
 
  const step=Math.min(speed*fd,distance,1.05);
- // Pursuit remains dominant: screen steering is a small lateral correction,
- // not a replacement destination that pulls the NPC away from its target.
- // The target vector is deliberately refreshed every frame. Only the
- // opposite-side choice is sampled and held for five seconds.
- const snapshot=ud.screenDirectionSnapshot;
- // Keep the chosen screen side for exactly as long as its captured object
- // remains visible. No elapsed-time timeout: visibility ending releases it.
- const snapshotValid=!!(snapshot&&visible&&((snapshot.mode==='center'&&visible.bothWalls)||(snapshot.mode!=='center'&&snapshot.obstacle===visible.obstacle)));
- const makeDirection=(sideX,sideZ,blend)=>{
-  const sideLength=Math.hypot(sideX,sideZ);
-  const sx=sideLength>1e-6?sideX/sideLength:0,sz=sideLength>1e-6?sideZ/sideLength:0;
-  const x=tx*(1-blend)+sx*blend,z=tz*(1-blend)+sz*blend;
-  const length=Math.hypot(x,z)||1;return {x:x/length,z:z/length};
- };
- if(!snapshotValid){
-  const state=ud.visionAvoidance;
-  const sideX=relevant&&state?state.dirX:0,sideZ=relevant&&state?state.dirZ:0;
-  const fovStrength=T.MathUtils.clamp(((visible?.horizontalFov??30)-30)/149,0,1);
-  const capturedBlend=relevant?(visible.bothWalls?.42+.48*fovStrength:.58+.34*fovStrength+Math.min(.08,(visible.area||0)*.08)):0;
-  ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null,mode:relevant&&visible.bothWalls?'center':'side'};
- }
- const activeSnapshot=ud.screenDirectionSnapshot;
- // Recompute pursuit toward the moving target every frame, while preserving
- // the captured opposite-side steering vector and its strength.
- let direction=makeDirection(activeSnapshot.sideX,activeSnapshot.sideZ,activeSnapshot.blend);
+ // Recalculate the opposite-side correction from current camera visibility
+ // every frame. No obstacle identity or direction is retained after visibility changes.
+ const state=relevant?ud.visionAvoidance:null;
+ const fovStrength=T.MathUtils.clamp(((visible?.horizontalFov??30)-30)/149,0,1);
+ const blend=relevant?(visible.bothWalls?.42+.48*fovStrength:.58+.34*fovStrength+Math.min(.08,(visible.area||0)*.08)):0;
+ const sideLength=state?Math.hypot(state.dirX,state.dirZ):0;
+ const sideX=sideLength>1e-6?state.dirX/sideLength:0,sideZ=sideLength>1e-6?state.dirZ/sideLength:0;
+ const mixedX=tx*(1-blend)+sideX*blend,mixedZ=tz*(1-blend)+sideZ*blend;
+ const mixedLength=Math.hypot(mixedX,mixedZ)||1;
+ let direction={x:mixedX/mixedLength,z:mixedZ/mixedLength};
+ const step=Math.min(speed*fd,distance,1.05);
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
- // Keep the originally selected opposite side for this obstacle.
- // Never flip to the other side just because the first movement step is blocked;
- // the locked side remains stable until this obstacle leaves the camera lane.
- // Solid bounds remain the final safety gate. Never move through a wall.
- // If pursuit and both screen-selected sides are blocked, do not freeze:
- // test a small set of camera-relative screen lanes and take the clearest
- // lane that still makes progress toward the target. These are short
- // segment/AABB checks, not raycasts or waypoint/path searches.
+ // Screen visibility selects the current lane only; swept AABB checks remain
+ // authoritative. If it is blocked, immediately test alternate clear arcs.
  if(relevant||!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){
   const heading=obj.rotation?.y||0;
   const cameraForward={x:Math.sin(heading),z:Math.cos(heading)};
   const cameraRight={x:Math.cos(heading),z:-Math.sin(heading)};
-  const lockedSide=activeSnapshot.side||ud.visionAvoidance?.side||1;
-  // First consider forward motion biased toward the already locked side.
-  // Only if that side has no safe step do we consider straight-ahead progress;
-  // never steer around the opposite side of the same obstacle.
+  const preferredSide=state?.side||(visible?(visible.centerX>=0?-1:1):1);
   const fovDegrees=ud.screenHorizontalFov??30;
   const wideTurn=T.MathUtils.clamp((fovDegrees-100)/65,0,1);
   const sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
-  // Narrow and medium views keep ordinary steering arcs; only a genuinely
-  // wide view ramps into sharp, decisive opposite-lane turns.
   const smallArc=.16+sharpTurn*.34,wideArc=.34+sharpTurn*.86,bigArc=.52+sharpTurn*1.12;
-  const laneOffsets=lockedSide<0?[-smallArc,-wideArc,-bigArc,0,smallArc,wideArc,Math.PI]:[smallArc,wideArc,bigArc,0,-smallArc,-wideArc,Math.PI];
+  const laneOffsets=[preferredSide*smallArc,preferredSide*wideArc,preferredSide*bigArc,-preferredSide*smallArc,-preferredSide*wideArc,-preferredSide*bigArc,0,Math.PI];
   let recovery=null,recoveryScore=-Infinity;
   for(let i=0;i<laneOffsets.length;i++){
    const a=laneOffsets[i],x=cameraForward.x*Math.cos(a)+cameraRight.x*Math.sin(a),z=cameraForward.z*Math.cos(a)+cameraRight.z*Math.sin(a);
    const candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
    if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
    const progress=x*tx+z*tz;
-   const sideAlignment=(x*cameraRight.x+z*cameraRight.z)*lockedSide;
-   const score=progress*2.1+sideAlignment*2.2+(i===6?-1.2:0);
+   const sideAlignment=(x*cameraRight.x+z*cameraRight.z)*preferredSide;
+   const score=progress*2.1+sideAlignment*2.2+(i===7?-1.2:0);
    if(score>recoveryScore){recoveryScore=score;recovery={x,z,next:candidate}}
   }
   if(!recovery){
@@ -1046,7 +1021,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    return false;
   }
   direction={x:recovery.x,z:recovery.z};next=recovery.next;
-  ud.navigationMode='camera-screen-lane-stuck-recovery';
+  ud.navigationMode='camera-screen-lane-recovery';
  }
  p.x=next.x;p.z=next.z;
  v.set(direction.x*speed,0,direction.z*speed);
