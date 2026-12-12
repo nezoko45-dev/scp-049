@@ -3241,15 +3241,17 @@ function frame(now){
     if(a.userData.beamGizmoGroup)a.userData.beamGizmoGroup.visible=false;
    }else{a.userData.dead=true;a.visible=false;return;}}
    const dx=bad.position.x-a.position.x,dz=bad.position.z-a.position.z,d=Math.hypot(dx,dz);
-   // Survivors acquire SCP-049 only when he is inside their own perspective-camera view.
+   // Survivors keep SCP-049 as their movement goal even before he enters
+   // their camera frame. Camera visibility records visual acquisition, but
+   // must never replace their goal with their own position (which idles them).
    const seesSCP=scpTargetOnPerspectiveCamera(a,bad);
    if(seesSCP)a.userData.visionTargetObj=bad;
-   const survivorTarget=a.userData.visionTargetObj===bad?bad:null;
+   const survivorTarget=bad;
    // Inside eight units, follow a moving orbit point around SCP-049. The
    // rotating phase and changing radius create continuous multi-directional
    // weaving and strafing while the JSON beam planner handles obstacles.
-   let chaseTarget=survivorTarget||{position:{x:a.position.x,y:a.position.y,z:a.position.z}};
-   if(survivorTarget&&d<=8){
+   let chaseTarget=survivorTarget;
+   if(d<=8){
     const phase=(a.userData.dodgePhase??(a.userData.dodgePhase=Math.random()*Math.PI*2));
     const angle=now*.00115+phase+Math.sin(now*.0021+phase)*.72;
     const radius=3.05+Math.sin(now*.0034+phase*1.7)*.72;
