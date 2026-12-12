@@ -579,20 +579,39 @@ function scpVisionObjectOnScreen(obj,obstacles,target=null){
  for(const o of candidates){const hit=projectObstacle(o);if(hit)hits.push(hit)}
  if(!hits.length)return null;
  const halfFov=T.MathUtils.degToRad((ud.screenHorizontalFov??30)*.5);
- const blocked=hits.map(hit=>{const pad=T.MathUtils.clamp(.62/Math.max(.8,hit.distance)/Math.max(.08,Math.tan(halfFov)),.025,.9);return {left:Math.max(-1,hit.left-pad),right:Math.min(1,hit.right+pad)}}).filter(q=>q.right>q.left).sort((a,b)=>a.left-b.left);
- const merged=[];
- for(const q of blocked){const last=merged[merged.length-1];if(last&&q.left<=last.right+.012)last.right=Math.max(last.right,q.right);else merged.push({...q})}
- const gaps=[];let edge=-1;
- for(const q of merged){if(q.left-edge>.025)gaps.push({left:edge,right:q.left,center:(edge+q.left)*.5,width:q.left-edge});edge=Math.max(edge,q.right)}
- if(1-edge>.025)gaps.push({left:edge,right:1,center:(edge+1)*.5,width:1-edge});
+ // Keep projected obstacles in separate distance layers. A far wall must
+ // never merge with a nearby wall and create a fake screen-space opening.
+ const depthBands=[[0,3.5],[3.5,7],[7,12],[12,20],[20,42]];
+ const layerResults=[];
+ for(const [near,far] of depthBands){
+  const layerHits=hits.filter(h=>h.distance>=near&&h.distance<far);
+  if(!layerHits.length)continue;
+  const blocked=layerHits.map(hit=>{
+   const pad=T.MathUtils.clamp(.68/Math.max(.8,hit.distance)/Math.max(.08,Math.tan(halfFov)),.025,.9);
+   return {left:Math.max(-1,hit.left-pad),right:Math.min(1,hit.right+pad)};
+  }).filter(q=>q.right>q.left).sort((a,b)=>a.left-b.left);
+  const merged=[];
+  for(const q of blocked){const last=merged[merged.length-1];if(last&&q.left<=last.right+.012)last.right=Math.max(last.right,q.right);else merged.push({...q})}
+  const gaps=[];let edge=-1;
+  for(const q of merged){if(q.left-edge>.025)gaps.push({left:edge,right:q.left,center:(edge+q.left)*.5,width:q.left-edge});edge=Math.max(edge,q.right)}
+  if(1-edge>.025)gaps.push({left:edge,right:1,center:(edge+1)*.5,width:1-edge});
+  const centralBlock=merged.some(q=>q.left<.18&&q.right>-.18);
+  layerResults.push({near,far,layerHits,merged,gaps:gaps.filter(g=>g.width>=.055),centralBlock});
+ }
  const targetPoint=target?.position?new T.Vector3(target.position.x,target.position.y+1,target.position.z).project(camera):null;
  const targetScreenX=targetPoint&&targetPoint.z>=-1&&targetPoint.z<=1?T.MathUtils.clamp(targetPoint.x,-1,1):0;
- const usableGaps=gaps.filter(g=>g.width>=.055);
- const best=hits.filter(h=>h.overlapsForwardLane).sort((a,b)=>a.distance-b.distance)[0]||hits.sort((a,b)=>a.distance-b.distance)[0];
- if(!best)return null;
- const bestGap=usableGaps.sort((a,b)=>Math.abs(a.center-targetScreenX)-Math.abs(b.center-targetScreenX))[0]||null;
- const leftBlocked=merged.some(q=>q.left<-.04&&q.right>-.95),rightBlocked=merged.some(q=>q.right>.04&&q.left<.95);
- return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked,bothWalls:leftBlocked&&rightBlocked,gapCenterX:bestGap?.center??0,gaps:usableGaps,targetScreenX,horizontalFov:ud.screenHorizontalFov??30};
+ // Navigate around the nearest depth layer that actually blocks the forward lane.
+ const selectedLayer=layerResults.find(layer=>layer.centralBlock)||layerResults[0];
+ if(!selectedLayer)return null;
+ const usableGaps=selectedLayer.gaps;
+ const best=selectedLayer.layerHits.filter(h=>h.overlapsForwardLane).sort((a,b)=>a.distance-b.distance)[0]||selectedLayer.layerHits[0];
+ const bestGap=usableGaps.slice().sort((a,b)=>{
+  const scoreA=Math.abs(a.center-targetScreenX)-a.width*.18;
+  const scoreB=Math.abs(b.center-targetScreenX)-b.width*.18;
+  return scoreA-scoreB;
+ })[0]||null;
+ const leftBlocked=selectedLayer.merged.some(q=>q.left<-.04&&q.right>-.95),rightBlocked=selectedLayer.merged.some(q=>q.right>.04&&q.left<.95);
+ return {...best,leftBlocked,rightBlocked,leftClear:!leftBlocked,rightClear:!rightBlocked,bothWalls:leftBlocked&&rightBlocked,gapCenterX:bestGap?.center??0,gaps:usableGaps,targetScreenX,horizontalFov:ud.screenHorizontalFov??30,depthLayer:{near:selectedLayer.near,far:selectedLayer.far}};
 }
 function scpScreenGapDirection(obj,visible,target,obstacles,step){
  const p=obj.position,heading=obj.rotation?.y||0,half=T.MathUtils.degToRad((visible?.horizontalFov??30)*.5);
