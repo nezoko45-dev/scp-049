@@ -987,7 +987,22 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   let x=tx*(1-blend)+(goalX/gl)*blend,z=tz*(1-blend)+(goalZ/gl)*blend;
   const length=Math.hypot(x,z)||1;return {x:x/length,z:z/length};
  };
- let direction=steerGoal?makeDirection(steerGoal.x-p.x,steerGoal.z-p.z):{x:tx,z:tz};
+ // Snapshot the chosen steering vector and hold it between refreshes.
+ // This prevents camera bounds and target motion from changing the NPC's
+ // heading every frame. A new snapshot is taken when the viewed obstacle
+ // changes, clears, or the short hold interval expires.
+ const now=performance.now(),snapshot=ud.screenDirectionSnapshot;
+ const snapshotObstacle=relevant?visible.obstacle:null;
+ const snapshotValid=!!(snapshot&&snapshot.obstacle===snapshotObstacle&&now<snapshot.until);
+ let direction;
+ if(snapshotValid){
+  direction={x:snapshot.x,z:snapshot.z};
+ }else{
+  direction=steerGoal?makeDirection(steerGoal.x-p.x,steerGoal.z-p.z):{x:tx,z:tz};
+  const length=Math.hypot(direction.x,direction.z)||1;
+  direction={x:direction.x/length,z:direction.z/length};
+  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:now+(relevant?.85:.45)*1000};
+ }
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
  // If the screen-selected side is physically blocked, try the other side of
  // that SAME visible object's bounds before stopping. No rays or path search:
@@ -1004,6 +1019,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(scpCandidateSegmentClear(p,altNext,obstacles,.62,obj)){
     state.side=alternateSide;state.dirX=alternate.x;state.dirZ=alternate.z;
     steerGoal=alternateGoal;direction=altDir;next=altNext;
+    ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:visible.obstacle,until:performance.now()+850};
     ud.navigationMode='object-screen-opposite-lane-alternate';
    }
   }
@@ -1034,6 +1050,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    return false;
   }
   direction={x:recovery.x,z:recovery.z};next=recovery.next;
+  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:performance.now()+350};
   ud.navigationMode='camera-screen-lane-stuck-recovery';
  }
  p.x=next.x;p.z=next.z;
