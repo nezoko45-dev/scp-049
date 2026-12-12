@@ -950,7 +950,15 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const length=Math.hypot(dirX,dirZ)||1;dirX/=length;dirZ/=length;
  }
  const step=Math.min(speed*fd,distance,1.05);
- p.x+=dirX*step;p.z+=dirZ*step;
+ const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
+ // Screen steering chooses the lane; solid AABB/nav-boundary collision is a
+ // separate safety gate. This is not raycasting and never chooses a route.
+ if(!scpCandidateSegmentClear(p,next,obstacles,.48,obj)){
+  v.multiplyScalar(Math.exp(-8*fd));
+  ud.navigationMode='screen-lane-blocked-by-solid';
+  return false;
+ }
+ p.x=next.x;p.z=next.z;
  v.set(dirX*speed,0,dirZ*speed);
  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
  ud.navigationMode=steerGoal?'object-screen-opposite-lane':'object-screen-pursuit';
