@@ -3353,9 +3353,9 @@ function frame(now){
    // survivor group over successive 11-second target locks.
    const choices=movingPool.filter(t=>t.obj!==scpTarget?.obj);
    const cameraVisiblePool=livingPool.filter(t=>scpTargetOnPerspectiveCamera(bad,t.obj));
-   const visibleMovingChoices=movingChoices.filter(t=>cameraVisiblePool.some(v=>v.obj===t.obj));
+   const visibleMovingChoices=choices.filter(t=>cameraVisiblePool.some(v=>v.obj===t.obj));
    const visibleChoices=visibleMovingChoices.length?visibleMovingChoices:cameraVisiblePool;
-   const movingChoicesInView=visibleChoices.length?visibleChoices:movingChoices;
+   const movingChoicesInView=visibleChoices;
    const held=livingPool.find(t=>t.obj===scpTarget?.obj)||null;
    const nearestSurvivor=livingPool.filter(t=>t.kind==='survivor')
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
