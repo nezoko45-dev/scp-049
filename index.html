@@ -947,6 +947,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // Query a wider neighborhood so long wall segments whose centers are
  // outside the old 24-unit window still participate in collision protection.
  const obstacles=scp3DNearbyObstacles(p.x,p.z,48);
+ const tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
  // Avoid only objects that actually intrude into the NPC-to-target corridor.
  // Merely appearing somewhere in the camera view must never steal pursuit.
@@ -960,7 +961,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  let steerGoal=null;
  if(relevant)steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
  else if(ud.visionAvoidance)ud.visionAvoidance=null;
- const tx=dx/(distance||1),tz=dz/(distance||1);
+
  const step=Math.min(speed*fd,distance,1.05);
  // Pursuit remains dominant: screen steering is a small lateral correction,
  // not a replacement destination that pulls the NPC away from its target.
