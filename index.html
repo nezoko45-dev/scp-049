@@ -2991,6 +2991,16 @@ function respawnPlayer(now){
  document.querySelector('#msg').textContent='PLAYER RESPAWNED';
 }
 function gameover(t){dead=true;active=false;ctl.unlock();document.querySelector('#card').innerHTML='<h1>'+t+'</h1><p>Bossfight ongoing</p><button onclick="location.reload()">RESTART</button>';document.querySelector('#menu').style.display='grid'}
+function scpTargetOnPerspectiveCamera(observer,target){
+ const camera=observer?.userData?.visionCamera;
+ if(!camera||!observer?.position||!target?.position)return false;
+ observer.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+ const targetPoint=new T.Vector3(target.position.x,target.position.y+.9,target.position.z);
+ const local=camera.worldToLocal(targetPoint.clone());
+ if(local.z>=-.05)return false;
+ const projected=targetPoint.project(camera);
+ return projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
+}
 function frame(now){
  requestAnimationFrame(frame);
  let dt=Math.min(.05,(now-last)/1000);last=now;frameDelta=dt;
