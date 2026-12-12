@@ -317,7 +317,10 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
  const p=actorRoot.position,yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
  const dx=targetX-p.x,dz=targetZ-p.z,distance=Math.hypot(dx,dz);
  if(distance<.001)return null;
- const targetAngle=Math.atan2(dx,dz)-yaw;
+ // The depth camera is rotated by yaw+PI to look along the actor's
+ // +Z forward axis. Its screen-right axis is therefore the inverse of the
+ // actor-local X axis.
+ const targetAngle=yaw-Math.atan2(dx,dz);
  const wrapped=Math.atan2(Math.sin(targetAngle),Math.cos(targetAngle));
  if(Math.cos(wrapped)<.12)return {turnOnly:true,dx,dz};
  const cells=scanNineDepthSections(actorRoot,eyeHeight,yaw);
@@ -331,8 +334,8 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
   if(score>bestScore){bestScore=score;best=cell}
  }
  if(!best)return null;
- const wx=Math.sin(yaw)*best.localZ+Math.cos(yaw)*best.localX;
- const wz=Math.cos(yaw)*best.localZ-Math.sin(yaw)*best.localX;
+ const wx=Math.sin(yaw)*best.localZ-Math.cos(yaw)*best.localX;
+ const wz=Math.cos(yaw)*best.localZ+Math.sin(yaw)*best.localX;
  const len=Math.hypot(wx,wz)||1;
  return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
 }
@@ -877,12 +880,39 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
  const choice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
- if(!choice||choice.turnOnly){v.multiplyScalar(Math.exp(-7*fd));if(distance>.001)turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='depth-reorienting';return false}
- const step=Math.min(speed*fd,Math.max(0,choice.clearance-.9));
- if(step<.001){v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='depth-section-blocked';return false}
- p.x+=choice.x*step;p.z+=choice.z*step;v.set(choice.x*speed,0,choice.z*speed);
- turnSCPTowardMove(obj,choice.x,choice.z,dt,ud);
- ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;
+ let moveX=0,moveZ=0,step=0;
+ if(choice&&!choice.turnOnly){
+  step=Math.min(speed*fd,Math.max(0,choice.clearance-.9));
+  if(step>=.001){moveX=choice.x;moveZ=choice.z;ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance}
+ }
+ if(step<.001){
+  // A failed depth section or a target behind the camera must not produce
+  // rotation-only behavior. Probe a full 360-degree fan with real obstacle
+  // bounds and ground checks, then take the best target-progressing safe step.
+  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
+  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(12,Math.max(4,distance)));
+  let bestScore=-Infinity,bestMove=null;
+  const probe=Math.min(speed*fd,.12);
+  for(let i=0;i<24;i++){
+   const angle=i*Math.PI/12;
+   const x=desiredX*Math.cos(angle)-desiredZ*Math.sin(angle);
+   const z=desiredX*Math.sin(angle)+desiredZ*Math.cos(angle);
+   const nx=p.x+x*probe,nz=p.z+z*probe;
+   if(!scpCandidateSegmentClear(p,{x:nx,y:p.y,z:nz},obstacles,.48,obj))continue;
+   const score=x*desiredX+z*desiredZ-Math.abs(angle)*.0005;
+   if(score>bestScore){bestScore=score;bestMove={x,z}}
+  }
+  if(!bestMove){
+   v.multiplyScalar(Math.exp(-2*fd));
+   turnSCPTowardMove(obj,dx,dz,dt,ud);
+   ud.navigationMode='collision-recovery-no-clear-step';
+   return false;
+  }
+  moveX=bestMove.x;moveZ=bestMove.z;step=probe;
+  ud.navigationMode='collision-safe-360-recovery';
+ }
+ p.x+=moveX*step;p.z+=moveZ*step;v.set(moveX*speed,0,moveZ*speed);
+ turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
  ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;ud.wallBypass=null;ud.wallBypassLastCorner=null;
  return true;
 }
