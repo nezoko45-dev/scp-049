@@ -900,7 +900,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // have a collision-free swept corridor; longer clear corridors are preferred.
  for(let i=0;i<72;i++){
   const offset=i*Math.PI/36;
-  const c=Math.cos(offset),sn=Math.sin(offset);
+  const signedOffset=offset>Math.PI?offset-Math.PI*2:offset;
+  const c=Math.cos(signedOffset),sn=Math.sin(signedOffset);
   const x=desiredX*c-desiredZ*sn,z=desiredX*sn+desiredZ*c;
   let clearDistance=0;
   for(const look of [0.55,1.05,1.65,2.35]){
@@ -910,7 +911,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   if(clearDistance<.55)continue;
   const alignment=x*desiredX+z*desiredZ;
-  const score=alignment*3.2+clearDistance*.72-Math.abs(offset)*.16;
+  const score=alignment*3.2+clearDistance*.72-Math.abs(signedOffset)*.16;
   if(score>bestScore){bestScore=score;best={x,z,clearance:clearDistance,section:i}}
  }
  // The depth camera may nominate a direction, but it never overrides a
@@ -963,16 +964,20 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
   if(lockedClear<1.05){
    ud.cameraSteeringAvoiding=true;
-   if(!ud.cameraAvoidanceObject){ud.cameraAvoidanceObject=null;ud.cameraAvoidanceDirection=null;ud.cameraAvoidanceUntil=0;}
+   ud.cameraSteeringSnapshot=null;
   }
  }
  const directRouteClear=scpCandidateSegmentClear(p,{x:p.x+desiredX*1.65,y:p.y,z:p.z+desiredZ*1.65},obstacles,.48,obj);
- if(!ud.cameraSteeringAvoiding&&locked&&lockedClear>=1.05){
+ // A steering snapshot is only a temporary detour around a blocked direct
+ // route. Once the target corridor opens, discard it and aim at the target again.
+ if(directRouteClear&&!ud.cameraSteeringAvoiding){
+  ud.cameraSteeringSnapshot=null;
+ }else if(!ud.cameraSteeringAvoiding&&locked&&lockedClear>=1.05&&!directRouteClear){
   best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
  }else if(ud.cameraSteeringAvoiding){
   if(directRouteClear&&best){
    ud.cameraSteeringAvoiding=false;
-   ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+   ud.cameraSteeringSnapshot=null;
   }else if(locked&&lockedClear>=1.05){
    // The direct route is still blocked, but this steering corridor is clear:
    // keep moving along the same direction instead of changing course every frame.
@@ -995,11 +1000,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  p.x+=best.x*step;p.z+=best.z*step;
  v.set(best.x*speed,0,best.z*speed);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- // Only create a new lock when the avoidance maneuver has finished.
- // While avoiding, directions remain temporary and are rescanned every frame.
- if(!ud.cameraSteeringAvoiding&&!ud.cameraSteeringSnapshot){
-  ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
- }
+ // Do not lock ordinary target pursuit. Snapshot directions are reserved
+ // for active obstacle detours; otherwise the target bearing is recalculated
+ // every frame so the agent can curve toward moving targets.
  ud.cameraSnapshotStuckMs=moved<.001?(ud.cameraSnapshotStuckMs||0)+fd*1000:0;
  if(ud.cameraSnapshotStuckMs>=2){ud.cameraSteeringSnapshot=null;ud.cameraSnapshotStuckMs=0}
  ud.cameraSnapshotBlockedMs=0;
