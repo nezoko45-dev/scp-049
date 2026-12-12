@@ -946,7 +946,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }
  // Query a wider neighborhood so long wall segments whose centers are
  // outside the old 24-unit window still participate in collision protection.
- const obstacles=scp3DNearbyObstacles(p.x,p.z,48);
+ const nearby=scp3DNearbyObstacles(p.x,p.z,48);
+ // The spatial hash is an optimization, not the authoritative collision list.
+ // Include every generated solid wall as well, so a missed/stale spatial-cell
+ // entry can never let an NPC pass through a wall.
+ const obstacleSet=new Set(nearby);
+ for(const wall of solid)obstacleSet.add(wall);
+ const obstacles=[...obstacleSet];
  const tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
  // Avoid only objects that actually intrude into the NPC-to-target corridor.
@@ -985,7 +991,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    const alternateGoal={x:p.x+alternate.x*(2.2+Math.min(1,visible.area||0)*6.5),z:p.z+alternate.z*(2.2+Math.min(1,visible.area||0)*6.5)};
    const altDir=makeDirection(alternateGoal.x-p.x,alternateGoal.z-p.z);
    const altNext={x:p.x+altDir.x*step,y:p.y,z:p.z+altDir.z*step};
-   if(scpCandidateSegmentClear(p,altNext,obstacles,.48,obj)){
+   if(scpCandidateSegmentClear(p,altNext,obstacles,.62,obj)){
     state.side=alternateSide;state.dirX=alternate.x;state.dirZ=alternate.z;
     steerGoal=alternateGoal;direction=altDir;next=altNext;
     ud.navigationMode='object-screen-opposite-lane-alternate';
@@ -993,7 +999,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   }
  }
  // Solid bounds remain the final safety gate. Never move through a wall.
- if(!scpCandidateSegmentClear(p,next,obstacles,.48,obj)){
+ if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){
   v.multiplyScalar(Math.exp(-8*fd));
   ud.navigationMode='screen-lane-blocked-by-solid';
   return false;
