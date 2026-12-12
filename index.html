@@ -487,9 +487,8 @@ function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
    if(scp3DIsStairTreadObstacle(o))continue;
    const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
    if(a.y+1.9<=bottom||a.y>=top)continue;
-   const extra=solid.includes(o)?0:0;
-   if(x>=o.x-o.w*.5-radius+extra&&x<=o.x+o.w*.5+radius-extra&&
-      z>=o.z-o.d*.5-radius+extra&&z<=o.z+o.d*.5+radius-extra)return false;
+   if(x>=o.x-o.w*.5-radius&&x<=o.x+o.w*.5+radius&&
+      z>=o.z-o.d*.5-radius&&z<=o.z+o.d*.5+radius)return false;
   }
   if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
  }
@@ -702,7 +701,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  let direction={x:tx,z:tz},next={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
  if(relevant&&visible){
   let cached=ud.screenGapChoiceCache;
-  if(!cached||cacheNow-(ud.screenGapChoiceAt||0)>100||Math.hypot(cached.originX-p.x,cached.originZ-p.z)>.65){
+  if(!cached||cacheNow-(ud.screenGapChoiceAt||0)>100||Math.hypot((ud.screenGapChoiceOriginX??p.x)-p.x,(ud.screenGapChoiceOriginZ??p.z)-p.z)>.65){
    cached=scpScreenGapDirection(obj,visible,target,obstacles,step);
    ud.screenGapChoiceCache=cached;ud.screenGapChoiceAt=cacheNow;
    ud.screenGapChoiceOriginX=p.x;ud.screenGapChoiceOriginZ=p.z;
