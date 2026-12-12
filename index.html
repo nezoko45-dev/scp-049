@@ -859,7 +859,7 @@ function scpVisionObjectOnScreen(obj,obstacles,target=null){
  const yaw=obj.rotation?.y||0;
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();obj.updateMatrixWorld(true);scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
- const locked=obj.userData.screenDirectionSnapshot?.obstacle||obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
+ const locked=obj.userData.survivorFovVectorLock?.obstacle||obj.userData.screenDirectionSnapshot?.obstacle||obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
  const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,48);
  // FOV follows the nearest forward object, regardless of target-ray clearance.
  let nearestFront=42;
@@ -984,78 +984,54 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // nearest obstacle in the target corridor, scale orbit force and the candidate
  // steering arc with adaptive FOV, then return to direct pursuit when clear.
  if(typeof allies!=='undefined'&&allies.includes(obj)){
-  const step=Math.min(speed*fd,distance,1.05);
-  const fov=ud.screenHorizontalFov??30;
+  const step=Math.min(speed*fd,distance,1.05),fov=ud.screenHorizontalFov??30;
   const fovEpisodeActive=fov>30.5;
-  if(!fovEpisodeActive){ud.scpFovDirectionLock=null;ud.survivorSteerDirection=null;}
-  let steerX=tx,steerZ=tz,preferredSide=1;
-  const held=ud.scpFovSteeringHold;
-  if(relevant&&visible?.obstacle&&held?.obstacle===visible.obstacle){steerX=held.x;steerZ=held.z;}
-  else if(relevant&&visible?.obstacle){
+  if(!fovEpisodeActive){ud.survivorFovVectorLock=null;ud.survivorSteerDirection=null;ud.scpFovDirectionLock=null;}
+  // Camera screen position chooses the initial opposite-side steering vector.
+  let steerX=tx,steerZ=tz;
+  if(relevant&&visible?.obstacle&&!ud.survivorFovVectorLock){
    const obstacle=visible.obstacle,ox=p.x-obstacle.x,oz=p.z-obstacle.z;
    const awayLength=Math.hypot(ox,oz)||1,awayX=ox/awayLength,awayZ=oz/awayLength;
-   preferredSide=visible.screenX>=0?-1:1;
-   const rightX=Math.cos(obj.rotation?.y||0),rightZ=-Math.sin(obj.rotation?.y||0);
-   const desiredSideX=rightX*preferredSide,desiredSideZ=rightZ*preferredSide;
+   const preferredSide=visible.screenX>=0?-1:1,heading=obj.rotation?.y||0;
+   const sideX=Math.cos(heading)*preferredSide,sideZ=-Math.sin(heading)*preferredSide;
    const urgency=T.MathUtils.clamp((42-visible.distance)/38,0,1);
-   const fovScale=fov/30;
-   const strength=urgency*(.65+(visible.area||0)*3.2)*fovScale;
-   // Persistent vector steering follows the opposite screen lane and pushes
-   // away from the obstacle. No tangent force or orbiting behavior.
-   steerX+=desiredSideX*strength*.92+awayX*strength*.35;
-   steerZ+=desiredSideZ*strength*.92+awayZ*strength*.35;
+   const expansion=T.MathUtils.clamp((fov-30)/149.5,0,1),steeringLength=1+expansion*4;
+   const strength=urgency*(.28+(visible.area||0)*.85)*(.75+.65*expansion),reach=strength*steeringLength;
+   steerX+=(sideX*.65+awayX*.35)*reach;steerZ+=(sideZ*.65+awayZ*.35)*reach;
   }
-  if(relevant&&visible?.obstacle){
-   const l=Math.hypot(steerX,steerZ)||1;
-   ud.scpFovSteeringHold={obstacle:visible.obstacle,x:steerX/l,z:steerZ/l};
-  }else ud.scpFovSteeringHold=null;
-  const steerLength=Math.hypot(steerX,steerZ)||1;
-  steerX/=steerLength;steerZ/=steerLength;
-  let chosen=null;
-  const direct={x:p.x+steerX*step,y:p.y,z:p.z+steerZ*step};
-  if(!relevant&&scpCandidateSegmentClear(p,direct,obstacles,.62,obj))chosen={x:steerX,z:steerZ,next:direct};
-  else{
-   const baseYaw=Math.atan2(steerX,steerZ);
-   const arc=T.MathUtils.degToRad(fov);
-   let bestScore=-Infinity;
-   for(let i=0;i<25;i++){
-    const offset=(i-12)*(arc/12),angle=baseYaw+offset;
-    const x=Math.sin(angle),z=Math.cos(angle),candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
-    if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
-    const progress=x*tx+z*tz;
-    const sideAlignment=relevant?(x*Math.cos(obj.rotation?.y||0)-z*Math.sin(obj.rotation?.y||0))*preferredSide:0;
-    const score=progress*3.2+sideAlignment*(.35+(fov/179.5)*1.2)-Math.abs(offset)*.22;
-    if(score>bestScore){bestScore=score;chosen={x,z,next:candidate};}
-   }
-  }
-  const directionLock=fovEpisodeActive?ud.scpFovDirectionLock:null;
-  if(directionLock){
-   const lockedNext={x:p.x+directionLock.x*step,y:p.y,z:p.z+directionLock.z*step};
-   if(scpCandidateSegmentClear(p,lockedNext,obstacles,.62,obj))chosen={x:directionLock.x,z:directionLock.z,next:lockedNext};
-   else ud.scpFovDirectionLock=null;
-  }
-  if(!chosen){
-   v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-vector-temporarily-blocked';return false;
-  }
-  // Smooth the selected orbit direction so tiny frame-to-frame camera/FOV
-  // changes cannot make survivors alternate between neighboring steering lanes.
-  // Keep the previous direction briefly, but immediately accept a new route if
-  // the smoothed step is physically blocked.
+  let length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
   const previous=ud.survivorSteerDirection;
-  const blend=1-Math.exp(-Math.max(0,fd)*5.5);
-  let moveX=chosen.x,moveZ=chosen.z;
-  if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)){
-   let sx=previous.x+(chosen.x-previous.x)*blend,sz=previous.z+(chosen.z-previous.z)*blend;
-   const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
-   const smoothed={x:p.x+sx*step,y:p.y,z:p.z+sz*step};
-   if(scpCandidateSegmentClear(p,smoothed,obstacles,.62,obj)){moveX=sx;moveZ=sz;chosen.next=smoothed;}
+  if(!ud.survivorFovVectorLock&&relevant&&previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)){
+   const blend=1-Math.exp(-fd*5.5);
+   let sx=previous.x+(steerX-previous.x)*blend,sz=previous.z+(steerZ-previous.z)*blend;
+   const sl=Math.hypot(sx,sz)||1;steerX=sx/sl;steerZ=sz/sl;
   }
-  ud.survivorSteerDirection||(ud.survivorSteerDirection={x:moveX,z:moveZ});
-  ud.survivorSteerDirection.x=moveX;ud.survivorSteerDirection.z=moveZ;
-  if(fovEpisodeActive&&!ud.scpFovDirectionLock)ud.scpFovDirectionLock={x:moveX,z:moveZ};
-  p.x=chosen.next.x;p.z=chosen.next.z;
-  v.set(moveX*speed,0,moveZ*speed);
-  turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
+  const targetYaw=Math.atan2(tx,tz),expansion=T.MathUtils.clamp((fov-30)/149.5,0,1);
+  const wideTurn=expansion*expansion*(3-2*expansion);
+  const steeringArc=Math.min(T.MathUtils.degToRad(30+149.5*wideTurn),T.MathUtils.degToRad(65));
+  let vectorYaw=Math.atan2(steerX,steerZ);
+  const delta=Math.atan2(Math.sin(vectorYaw-targetYaw),Math.cos(vectorYaw-targetYaw));
+  vectorYaw=targetYaw+T.MathUtils.clamp(delta,-steeringArc,steeringArc);
+  if(fovEpisodeActive&&relevant&&visible?.obstacle&&!ud.survivorFovVectorLock){
+   ud.survivorFovVectorLock={x:Math.sin(vectorYaw),z:Math.cos(vectorYaw),obstacle:visible.obstacle};
+  }
+  if(fovEpisodeActive&&ud.survivorFovVectorLock)vectorYaw=Math.atan2(ud.survivorFovVectorLock.x,ud.survivorFovVectorLock.z);
+  const baseX=Math.sin(vectorYaw),baseZ=Math.cos(vectorYaw);
+  ud.survivorSteerDirection={x:baseX,z:baseZ};
+  let chosen=null,bestScore=-Infinity;
+  const candidateCount=fovEpisodeActive?25:1;
+  for(let i=0;i<candidateCount;i++){
+   const offset=candidateCount===1?0:(i-12)*(steeringArc/12),angle=vectorYaw+offset;
+   const x=Math.sin(angle),z=Math.cos(angle),candidate={x:p.x+x*step,y:p.y,z:p.z+z*step};
+   if(!scpCandidateSegmentClear(p,candidate,obstacles,.62,obj))continue;
+   const progress=x*tx+z*tz,alignment=x*baseX+z*baseZ;
+   const turnDelta=Math.atan2(Math.sin(angle-(obj.rotation?.y||targetYaw)),Math.cos(angle-(obj.rotation?.y||targetYaw)));
+   const score=alignment*.65+progress*2.8-Math.abs(offset)*.16-Math.abs(turnDelta)*.38;
+   if(score>bestScore){bestScore=score;chosen={x,z,next:candidate};}
+  }
+  if(!chosen){v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-vector-temporarily-blocked';return false;}
+  p.x=chosen.next.x;p.z=chosen.next.z;v.set(chosen.x*speed,0,chosen.z*speed);
+  turnSCPTowardMove(obj,chosen.x,chosen.z,dt,ud);
   ud.navigationMode=relevant?'survivor-fov-vector-steering':'survivor-direct-target-pursuit';
   ud.targetRay=null;ud.raycastGoal=null;
   if(scpRayGizmos)drawSCPSteeringVectors(obj);
