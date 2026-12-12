@@ -1006,7 +1006,6 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
     hybridX/=hybridLength;hybridZ/=hybridLength;
     // Candidate fan is centered on the hybrid vector, then scored for both
     // screen-side clearance and continued progress toward the target.
-    const camera=ud.depthNavigation?.camera;
     // Score routes into the 3x3 camera grid first. Once a grid section wins,
     // candidates from every other section are discarded completely.
     const sectionChoices=Array.from({length:9},()=>({dir:null,score:-Infinity,clearance:0}));
