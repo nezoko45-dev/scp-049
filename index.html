@@ -509,7 +509,7 @@ function scpCandidateRayTargets(obj,fallback){
   let direction={x:tx,z:tz};
   if(relevant&&visible){
    const camera=obj.userData.screenSteeringCamera,half=T.MathUtils.degToRad((visible.horizontalFov||100)*.5);
-   const screenX=visible.bothWalls?visible.gapCenterX:(visible.centerX>=0?-.35:.35);
+   const screenX=visible.bothWalls?visible.gapCenterX:(visible.screenX>=0?-.35:.35);
    const yaw=(obj.rotation?.y||0)+Math.atan(screenX*Math.tan(half));
    direction={x:Math.sin(yaw),z:Math.cos(yaw)};
   }
@@ -540,11 +540,13 @@ function scpCandidateRayTargets(obj,fallback){
  const state=relevant?ud.visionAvoidance:null;
  const fovStrength=T.MathUtils.clamp(((visible?.horizontalFov??30)-30)/149,0,1);
  const blend=relevant?(visible.bothWalls?.42+.48*fovStrength:.58+.34*fovStrength+Math.min(.08,(visible.area||0)*.08)):0;
- const sideLength=state?Math.hypot(state.dirX,state.dirZ):0;
- const sideX=sideLength>1e-6?state.dirX/sideLength:0,sideZ=sideLength>1e-6?state.dirZ/sideLength:0;
- const mixedX=tx*(1-blend)+sideX*blend,mixedZ=tz*(1-blend)+sideZ*blend;
- const mixedLength=Math.hypot(mixedX,mixedZ)||1;
- let direction={x:mixedX/mixedLength,z:mixedZ/mixedLength};
+ let direction={x:tx,z:tz};
+ if(relevant&&visible){
+  const half=T.MathUtils.degToRad((visible.horizontalFov||100)*.5);
+  const screenX=visible.bothWalls?visible.gapCenterX:(visible.screenX>=0?-.38:.38);
+  const gapYaw=(obj.rotation?.y||0)+Math.atan(screenX*Math.tan(half));
+  direction={x:Math.sin(gapYaw),z:Math.cos(gapYaw)};
+ }
  const fovEpisodeActive=(ud.screenHorizontalFov??30)>30.5;
  if(!fovEpisodeActive)ud.scpFovDirectionLock=null;
  const directionLock=fovEpisodeActive?ud.scpFovDirectionLock:null;
