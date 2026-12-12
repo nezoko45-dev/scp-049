@@ -632,13 +632,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  for(const wall of solid)obstacleSet.add(wall);
  const obstacles=[...obstacleSet],tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles,target);
- const relevant=!!(visible&&visible.overlapsForwardLane&&visible.distance<42);
+ // Only enter gap-steering when a projected obstacle actually intrudes
+ // into the central travel corridor; side-of-screen scenery must not idle NPCs.
+ const relevant=!!(visible&&visible.distance<16&&visible.overlapsForwardLane&&Math.abs(visible.screenX)<.42);
  const step=Math.min(speed*fd,distance,1.05);
  let direction={x:tx,z:tz},next={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
  if(relevant&&visible){
   const gapChoice=scpScreenGapDirection(obj,visible,target,obstacles,step);
-  if(!gapChoice){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false}
-  direction=gapChoice.direction;next=gapChoice.next;ud.navigationMode='screen-space-open-gap';
+  if(gapChoice){direction=gapChoice.direction;next=gapChoice.next;ud.navigationMode='screen-space-open-gap';}
+  else if(scpCandidateSegmentClear(p,next,obstacles,.62,obj)){ud.navigationMode='screen-space-direct-clearance';}
+  else{v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false}
  }else{
   if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false}
   ud.navigationMode='direct-pursuit';
@@ -656,7 +659,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  p.x=next.x;p.z=next.z;v.set(direction.x*speed,0,direction.z*speed);
  turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
  ud.targetRay=null;ud.raycastGoal=null;
- if(scpRayGizmos)drawSCPSteeringVectors(obj);
+ if(typeof scpRayGizmos!=='undefined'&&scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
