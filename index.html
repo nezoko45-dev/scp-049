@@ -1043,7 +1043,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
      const score=screenSideScore*8+screenGap*2.5+clearDistance*.8+hybridAlignment*2.2+targetAlignment*1.4;
      if(score>escapeScore){escapeScore=score;chosen=dir;}
     }
-    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,x:chosen.x,z:chosen.z,section:wantedSide<0?2:0,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
+    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,section:wantedSide<0?2:0,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
    }
   }
   if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
@@ -1102,6 +1102,30 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
   }else{
    ud.cameraSteeringSnapshot=null;
+  }
+ }
+ // The screen-area timer is a real direction lock: while it is running,
+ // keep the exact chosen heading instead of letting the 8-sector scan or
+ // depth-camera choice replace it. Only abandon it early if its corridor
+ // becomes physically blocked; otherwise re-steer when the timer expires.
+ const timerDirectionLock=ud.screenPositionSteeringLock;
+ if(timerDirectionLock&&timerDirectionLock.obstacle===nearbyVisibleSteeringObject?.obstacle&&performance.now()<timerDirectionLock.expiresAt){
+  let timerLockClear=0;
+  for(const look of [.55,1.05,1.65]){
+   if(!scpCandidateSegmentClear(p,{x:p.x+timerDirectionLock.x*look,y:p.y,z:p.z+timerDirectionLock.z*look},obstacles,.48,obj))break;
+   timerLockClear=look;
+  }
+  if(timerLockClear>=1.05){
+   best={x:timerDirectionLock.x,z:timerDirectionLock.z,clearance:timerLockClear,section:timerDirectionLock.section};
+   bestScore=Infinity;
+   ud.cameraSteeringAvoiding=true;
+   ud.cameraSteeringSnapshot={x:timerDirectionLock.x,z:timerDirectionLock.z,clearance:timerLockClear,section:timerDirectionLock.section};
+   ud.navigationMode='screen-area-direction-locked';
+  }else{
+   // Safety wins over the timer: release only when the selected corridor is blocked.
+   ud.screenPositionSteeringLock=null;
+   ud.cameraSteeringSnapshot=null;
+   ud.cameraSteeringAvoiding=false;
   }
  }
  if(!best){
