@@ -1023,8 +1023,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   // First consider forward motion biased toward the already locked side.
   // Only if that side has no safe step do we consider straight-ahead progress;
   // never steer around the opposite side of the same obstacle.
-  const fovArc=T.MathUtils.clamp(((ud.screenHorizontalFov??30)-30)/149,0,1);
-  const smallArc=.16+fovArc*.32,wideArc=.34+fovArc*.96,bigArc=.52+fovArc*1.18;
+  const fovDegrees=ud.screenHorizontalFov??30;
+  const wideTurn=T.MathUtils.clamp((fovDegrees-100)/65,0,1);
+  const sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
+  // Narrow and medium views keep ordinary steering arcs; only a genuinely
+  // wide view ramps into sharp, decisive opposite-lane turns.
+  const smallArc=.16+sharpTurn*.34,wideArc=.34+sharpTurn*.86,bigArc=.52+sharpTurn*1.12;
   const laneOffsets=lockedSide<0?[-smallArc,-wideArc,-bigArc,0,smallArc,wideArc,Math.PI]:[smallArc,wideArc,bigArc,0,-smallArc,-wideArc,Math.PI];
   let recovery=null,recoveryScore=-Infinity;
   for(let i=0;i<laneOffsets.length;i++){
