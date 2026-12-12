@@ -861,17 +861,16 @@ function scpVisionObjectOnScreen(obj,obstacles,target=null){
  camera.updateProjectionMatrix();obj.updateMatrixWorld(true);scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const locked=obj.userData.screenDirectionSnapshot?.obstacle||obj.userData.screenPositionSteeringLock?.obstacle||obj.userData.visionAvoidance?.obstacle;
  const candidates=obstacles||scp3DNearbyObstacles(p.x,p.z,48);
- // Widen FOV only while the direct target ray actually hits an obstacle.
+ // FOV follows the nearest forward object, regardless of target-ray clearance.
  let nearestFront=42;
  for(const o of candidates){
   const centerLocal=camera.worldToLocal(new T.Vector3(o.x,o.y,o.z));
   if(centerLocal.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(o.x-p.x,o.z-p.z));
  }
- const pathBlocked=!!(target&&scpTargetRaycast(obj,target,candidates).hit);
  const proximity=T.MathUtils.clamp((42-nearestFront)/40,0,1),eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=pathBlocked?30+149.5*eased:30;
+ const desiredHorizontalFov=30+149.5*eased;
  const previousHorizontalFov=ud.screenHorizontalFov??30;
- const horizontalFov=pathBlocked?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.22:30;
+ const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.22;
  ud.screenHorizontalFov=horizontalFov;
  camera.fov=2*Math.atan(Math.tan(T.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
