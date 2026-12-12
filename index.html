@@ -3331,8 +3331,11 @@ function frame(now){
   // Moving targets receive priority when selecting a new target, but movement
   // is never a prerequisite for keeping or chasing the selected target.
   if(!scpTarget||now>=scpTargetUntil){
+   // Choose among all living players and survivors, not a single fixed victim.
+   // Prefer moving victims, but randomize the selection so SCP can pursue the
+   // survivor group over successive 11-second target locks.
    const choices=movingPool.filter(t=>t.obj!==scpTarget?.obj);
-   const ranked=choices.sort((a,b)=>(b.moveSpeed*2-b.distance*.035)-(a.moveSpeed*2-a.distance*.035));
+   const movingChoices=choices.length?choices:movingPool;
    const held=livingPool.find(t=>t.obj===scpTarget?.obj)||null;
    const nearestSurvivor=livingPool.filter(t=>t.kind==='survivor')
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
@@ -3340,8 +3343,8 @@ function frame(now){
    const nearest=livingPool
     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-bad.position.x,t.obj.position.z-bad.position.z),moveSpeed:0}))
     .sort((a,b)=>a.distance-b.distance)[0]||null;
-   // Moving victims still win; if nobody moves, hunt the nearest survivor.
-   const pick=ranked[0]||nearestSurvivor||held||nearest;
+   // Moving victims take priority; if nobody moves, hunt the nearest survivor.
+   const pick=movingChoices.length?movingChoices[Math.floor(Math.random()*movingChoices.length)]:nearestSurvivor||held||nearest;
    if(pick){scpTarget={kind:pick.kind,obj:pick.obj,index:pick.index};scpTargetUntil=now+11000}
    else{scpTarget=null;scpTargetUntil=0}
   }
