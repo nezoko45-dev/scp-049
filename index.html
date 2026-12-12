@@ -948,29 +948,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const screenObstacles=scp3DNearbyObstacles(p.x,p.z,24);
  const targetRay=scpTargetRaycast(obj,target,screenObstacles);
  const navigationRay=scpNavigationRaycast(obj,desiredX,desiredZ,obstacles,.48);
- // If movement stalls, stop trusting the old heading and choose the clearest
- // forward-facing camera section that also passes the physical collision test.
- const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:performance.now()});
- const stuckNow=performance.now();
- if(stuckNow-stuckSample.at>=650){
-  const progress=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
-  if(progress<.12&&distance>.9){
-   const cells=scanNineDepthSections(obj,1.35,obj.rotation.y)||[];
-   let escape=null,escapeScore=-Infinity;
-   for(const cell of cells){
-    if(cell.distance<1.05)continue;
-    const wx=Math.sin(obj.rotation.y)*cell.localZ-Math.cos(obj.rotation.y)*cell.localX;
-    const wz=Math.cos(obj.rotation.y)*cell.localZ+Math.sin(obj.rotation.y)*cell.localX;
-    const len=Math.hypot(wx,wz)||1,x=wx/len,z=wz/len;
-    const alignment=x*desiredX+z*desiredZ;
-    if(alignment<-.35||!scpCandidateSegmentClear(p,{x:p.x+x*.9,y:p.y,z:p.z+z*.9},obstacles,.48,obj))continue;
-    const score=Math.min(cell.distance,12)*.7+alignment*2;
-    if(score>escapeScore){escapeScore=score;escape={x,z,clearance:Math.min(cell.distance,2.35),section:cell.row*3+cell.col};}
-   }
-   if(escape){best=escape;bestScore=escapeScore;ud.cameraSteeringSnapshot={...escape};ud.cameraSteeringAvoiding=true;ud.navigationMode='stuck-camera-clear-section';}
-  }
-  stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=stuckNow;
- }
+ // Removed the competing periodic stuck-camera scan: it overwrote the saved heading.
  // First use the dedicated target ray. If it is blocked, use the navigation ray fan.
  if(targetRay.clear&&scpCandidateSegmentClear(p,{x:p.x+desiredX*Math.min(2.6,targetRay.distance),y:p.y,z:p.z+desiredZ*Math.min(2.6,targetRay.distance)},obstacles,.48,obj)){
   best={x:desiredX,z:desiredZ,clearance:Math.min(2.6,targetRay.distance),section:4};bestScore=Infinity;
@@ -1159,11 +1137,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  p.x+=best.x*step;p.z+=best.z*step;
  v.set(best.x*speed,0,best.z*speed);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- // Do not lock ordinary target pursuit. Snapshot directions are reserved
- // for active obstacle detours; otherwise the target bearing is recalculated
- // every frame so the agent can curve toward moving targets.
- ud.cameraSnapshotStuckMs=moved<.001?(ud.cameraSnapshotStuckMs||0)+fd*1000:0;
- if(ud.cameraSnapshotStuckMs>=2&&targetOnCamera){ud.cameraSteeringSnapshot=null;ud.cameraSnapshotStuckMs=0}
+ // Keep the captured heading; do not expire it using a millisecond movement timer.
+ ud.cameraSnapshotStuckMs=0;
  ud.cameraSnapshotBlockedMs=0;
  ud.navigationMode='camera-collision-fan-steering';ud.depthSection=best.section;ud.depthClearance=best.clearance;
  turnSCPTowardMove(obj,best.x,best.z,dt,ud);
