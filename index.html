@@ -1533,7 +1533,7 @@ function makeFacilityChunk(cx,cz){
  let lamp=new T.PointLight(0x8cb8d2,2.2,16);lamp.position.set(cx+20,3,cz+20);scene.add(lamp);/* Local grid backend disabled: JSON score map is authoritative. */
  // Scored steering reads the streamed AABB obstacle map directly; no navmesh rebuild.
 }
-let backendGridSyncAt=0,backendGridOnline=false;async function syncGridBackend(now){if(now-backendGridSyncAt<250)return;backendGridSyncAt=now;try{let r=await fetch('http://127.0.0.1:8766/map.json?refresh='+now,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);let g=await r.json();if(!g.grid||!g.width||!g.height)throw Error('Invalid grid');const changed=!navData||navData.width!==g.width||navData.height!==g.height||navData.origin?.x!==g.origin?.x||navData.origin?.z!==g.origin?.z;navData=g;navReady=true;backendGridOnline=true;if(changed){navPath=[];navPathAt=0;allies.forEach(a=>{a.userData.path=[];a.userData.pathIndex=0});zombies.forEach(z=>{z.userData.path=[];z.userData.pathIndex=0});}document.querySelector('#head').textContent='LAST SHIFT / GRID EXE ONLINE · AI USING LIVE GRID';}catch(e){backendGridOnline=false;document.querySelector('#head').textContent='LAST SHIFT / GRID EXE OFFLINE · AI USING FALLBACK';}}
+
 let lastFacilityStreamAt=0;
 function streamFacility(now){
  if(now-lastFacilityStreamAt<250)return;lastFacilityStreamAt=now;
@@ -1868,7 +1868,7 @@ function exeGridClear(x,z,r=.4){if(!navReady||!navData?.grid)return false;for(co
 function moveAIOnExeGrid(obj,dx,dz,r=.4){let moved=false,nx=obj.position.x+dx,nz=obj.position.z+dz;if(exeGridClear(nx,obj.position.z,r)&&!hit(nx,obj.position.z,r)){obj.position.x=nx;moved=true}if(exeGridClear(obj.position.x,nz,r)&&!hit(obj.position.x,nz,r)){obj.position.z=nz;moved=true}return moved}
 // AI obstruction recovery: select a nearby open coordinate from facility-navdata.json.
 function relocateAIToJSONCell(obj,x=obj.position.x,z=obj.position.z){const q=nearestOpen(x,z);if(!q)return false;const cs=navData.cellSize||1;obj.position.x=navData.origin.x+(q.x+.5)*cs;obj.position.z=navData.origin.z+(q.z+.5)*cs;return true}
-async function refreshLiveGrid(){try{const r=await fetch('http://127.0.0.1:8766/map.json?ai='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error('map fetch');const g=await r.json();if(!g.grid||!g.width||!g.height||!g.origin||!g.cellSize)throw Error('bad map');navData=g;navReady=true;backendGridOnline=true;return true}catch(e){backendGridOnline=false;return false}}
+
 // Cell-snapped AI: agents travel between cell centers; JSON 1=open, 0=blocked.
 let frameDelta=0;// Reliable grid navigation: BFS finds a connected walkable route; movement follows cell centers.
 function gridRoute(from,to){
