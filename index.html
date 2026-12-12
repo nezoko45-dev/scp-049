@@ -998,13 +998,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    preferredSide=visible.screenX>=0?-1:1;
    const rightX=Math.cos(obj.rotation?.y||0),rightZ=-Math.sin(obj.rotation?.y||0);
    const desiredSideX=rightX*preferredSide,desiredSideZ=rightZ*preferredSide;
-   let tangentX=-awayZ,tangentZ=awayX;
-   if(tangentX*desiredSideX+tangentZ*desiredSideZ<0){tangentX=-tangentX;tangentZ=-tangentZ;}
    const urgency=T.MathUtils.clamp((42-visible.distance)/38,0,1);
    const fovScale=fov/30;
    const strength=urgency*(.65+(visible.area||0)*3.2)*fovScale;
-   steerX+=tangentX*strength*.92+awayX*strength*.12;
-   steerZ+=tangentZ*strength*.92+awayZ*strength*.12;
+   // Persistent vector steering follows the opposite screen lane and pushes
+   // away from the obstacle. No tangent force or orbiting behavior.
+   steerX+=desiredSideX*strength*.92+awayX*strength*.35;
+   steerZ+=desiredSideZ*strength*.92+awayZ*strength*.35;
   }
   if(relevant&&visible?.obstacle){
    const l=Math.hypot(steerX,steerZ)||1;
@@ -1036,7 +1036,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    else ud.scpFovDirectionLock=null;
   }
   if(!chosen){
-   v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-orbit-temporarily-blocked';return false;
+   v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='survivor-vector-temporarily-blocked';return false;
   }
   // Smooth the selected orbit direction so tiny frame-to-frame camera/FOV
   // changes cannot make survivors alternate between neighboring steering lanes.
@@ -1057,7 +1057,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   p.x=chosen.next.x;p.z=chosen.next.z;
   v.set(moveX*speed,0,moveZ*speed);
   turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
-  ud.navigationMode=relevant?'survivor-fov-orbit-steering':'survivor-direct-target-pursuit';
+  ud.navigationMode=relevant?'survivor-fov-vector-steering':'survivor-direct-target-pursuit';
   ud.targetRay=null;ud.raycastGoal=null;
   if(scpRayGizmos)drawSCPSteeringVectors(obj);
   return step>.0001;
