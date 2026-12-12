@@ -825,19 +825,9 @@ function scpTargetOnPerspectiveCamera(observer,target){
  const local=camera.worldToLocal(targetPoint.clone());
  if(local.z>=-.05)return false;
  const projected=targetPoint.project(camera);
- if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)return false;
- // Reject targets hidden behind solid facility geometry, not merely outside the frame.
- const obstacles=scp3DNearbyObstacles(observer.position.x,observer.position.z,Math.hypot(target.position.x-observer.position.x,target.position.z-observer.position.z));
- const from={x:observer.position.x,y:observer.position.y+.9,z:observer.position.z};
- const to={x:target.position.x,y:target.position.y+.9,z:target.position.z};
- for(const o of obstacles){
-  const minY=o.y-o.h*.5,maxY=o.y+o.h*.5;
-  if(from.y<minY||from.y>maxY)continue;
-  const dx=to.x-from.x,dz=to.z-from.z;let t0=0,t1=1;
-  const clip=(p,q)=>{if(Math.abs(p)<1e-9)return q>=0;const t=q/p;if(p<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
-  if(clip(-dx,from.x-o.minX)&&clip(dx,o.maxX-from.x)&&clip(-dz,from.z-o.minZ)&&clip(dz,o.maxZ-from.z)&&t0<t1-.015)return false;
- }
- return true;
+ // Camera acquisition is based on the target being inside the perspective frame.
+ // Obstacles do NOT cancel the target lock; the shared steering fan routes around them.
+ return projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
 }
 function scpVisionObjectOnScreen(obj,obstacles){
  const camera=obj?.userData?.visionCamera;if(!camera||!obj?.position)return null;
@@ -3239,7 +3229,7 @@ function frame(now){
     if(!spawn&&scpGroundPointWalkable(playerPos.x,playerPos.z,.12))spawn={x:playerPos.x+1.1,z:playerPos.z};
     if(!spawn){a.userData.respawnAt=now+700;a.userData.dead=true;a.visible=false;return;}
     a.position.set(spawn.x,0,spawn.z);a.userData.gravityVelocity||(a.userData.gravityVelocity=new T.Vector3());a.userData.gravityVelocity.set(0,0,0);a.userData.grounded=true;
-    a.userData.hp=150;a.userData.dead=false;a.visible=true;
+    a.userData.hp=150;a.userData.dead=false;a.userData.visionTargetObj=null;a.visible=true;
     // Clear stale movement state so every respawn starts a fresh beam search.
     a.userData.path=[];a.userData.jsonGroundRoute=null;a.userData.jsonGroundRouteIndex=1;
     a.userData.jsonGroundRouteAt=0;a.userData.jsonGroundRouteRevision=-1;
@@ -3253,11 +3243,13 @@ function frame(now){
    const dx=bad.position.x-a.position.x,dz=bad.position.z-a.position.z,d=Math.hypot(dx,dz);
    // Survivors acquire SCP-049 only when he is inside their own perspective-camera view.
    const seesSCP=scpTargetOnPerspectiveCamera(a,bad);
+   if(seesSCP)a.userData.visionTargetObj=bad;
+   const survivorTarget=a.userData.visionTargetObj===bad?bad:null;
    // Inside eight units, follow a moving orbit point around SCP-049. The
    // rotating phase and changing radius create continuous multi-directional
    // weaving and strafing while the JSON beam planner handles obstacles.
-   let chaseTarget=seesSCP?bad:{position:{x:a.position.x,y:a.position.y,z:a.position.z}};
-   if(seesSCP&&d<=8){
+   let chaseTarget=survivorTarget||{position:{x:a.position.x,y:a.position.y,z:a.position.z}};
+   if(survivorTarget&&d<=8){
     const phase=(a.userData.dodgePhase??(a.userData.dodgePhase=Math.random()*Math.PI*2));
     const angle=now*.00115+phase+Math.sin(now*.0021+phase)*.72;
     const radius=3.05+Math.sin(now*.0034+phase*1.7)*.72;
