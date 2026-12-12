@@ -910,22 +910,27 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    if(score>bestScore){bestScore=score;best={x:cx,z:cz,clearance:look,section:cameraChoice.section}}
   }
  }
- // Hold the previous steering snapshot while its corridor remains clear.
- // At the same time the 72-way fan above keeps scanning for replacement routes.
- // The instant an object blocks the locked corridor, switch to the newly scanned
- // clear direction and snapshot that direction for the next frame.
+ // A locked direction is held until its corridor is obstructed. When blocked,
+ // enter an active avoidance maneuver: keep choosing fresh safe directions,
+ // but do not lock any of them yet. Finish the maneuver only after the direct
+ // route toward the target is clear again, then snapshot the post-avoidance
+ // direction for the next movement segment.
  const locked=ud.cameraSteeringSnapshot;
+ let lockedClear=0;
  if(locked){
-  let lockedClear=0;
   for(const look of [.55,1.05,1.65]){
    if(!scpCandidateSegmentClear(p,{x:p.x+locked.x*look,y:p.y,z:p.z+locked.z*look},obstacles,.48,obj))break;
    lockedClear=look;
   }
-  if(lockedClear>=1.05){
-   best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
-  }else if(best){
+  if(lockedClear<1.05)ud.cameraSteeringAvoiding=true;
+ }
+ const directRouteClear=scpCandidateSegmentClear(p,{x:p.x+desiredX*1.65,y:p.y,z:p.z+desiredZ*1.65},obstacles,.48,obj);
+ if(!ud.cameraSteeringAvoiding&&locked&&lockedClear>=1.05){
+  best={x:locked.x,z:locked.z,clearance:lockedClear,section:locked.section};
+ }else if(ud.cameraSteeringAvoiding){
+  if(directRouteClear&&best){
+   ud.cameraSteeringAvoiding=false;
    ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
-   ud.cameraSnapshotBlockedMs=0;
   }else{
    ud.cameraSteeringSnapshot=null;
   }
@@ -941,9 +946,11 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  p.x+=best.x*step;p.z+=best.z*step;
  v.set(best.x*speed,0,best.z*speed);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- // Refresh the steering snapshot every frame from the selected safe route;
- // never keep following a direction whose clearance came from an old scan.
- ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+ // Only create a new lock when the avoidance maneuver has finished.
+ // While avoiding, directions remain temporary and are rescanned every frame.
+ if(!ud.cameraSteeringAvoiding&&!ud.cameraSteeringSnapshot){
+  ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
+ }
  ud.cameraSnapshotStuckMs=moved<.001?(ud.cameraSnapshotStuckMs||0)+fd*1000:0;
  if(ud.cameraSnapshotStuckMs>=2){ud.cameraSteeringSnapshot=null;ud.cameraSnapshotStuckMs=0}
  ud.cameraSnapshotBlockedMs=0;
