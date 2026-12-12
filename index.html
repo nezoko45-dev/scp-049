@@ -2326,11 +2326,22 @@ function drawSCPSteeringVectors(obj){
   g.setAttribute('position',new T.Float32BufferAttribute([p.x,1.55,p.z,p.x+x*length,1.55,p.z+z*length],3));
   viz.add(new T.Line(g,new T.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:.95})));
  };
- // Each NPC owns its own target ray and current edge-waypoint ray.
+ // Target ray: green when direct pursuit is clear, red when an obstacle
+ // forced the NPC to navigate around it.
  if(ud.raycastGoal){
   const gx=ud.raycastGoal.x-p.x,gz=ud.raycastGoal.z-p.z,gl=Math.hypot(gx,gz)||1;
   addRay(gx/gl,gz/gl,Math.min(30,gl),ud.raycastWaypoint?0xff3030:0x39ff75);
  }
+ // Navigation rays: draw a ray from this NPC to every reachable candidate
+ // sampled along the blocking object's expanded edges. The chosen candidate
+ // is cyan; the other viable edge candidates are orange.
+ const candidates=Array.isArray(ud.scpBoundsCandidates)?ud.scpBoundsCandidates:[];
+ for(let i=0;i<candidates.length;i++){
+  const candidate=candidates[i],cx=candidate.x-p.x,cz=candidate.z-p.z,cl=Math.hypot(cx,cz);
+  if(cl>.02)addRay(cx/cl,cz/cl,cl,i===(ud.scpBoundsCandidateIndex||0)?0x00e5ff:0xffa21a);
+ }
+ // Current committed waypoint is bright green so its navigation ray remains
+ // visible even after the candidate set is refreshed.
  if(ud.raycastWaypoint){
   const wx=ud.raycastWaypoint.x-p.x,wz=ud.raycastWaypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
   addRay(wx/wl,wz/wl,Math.min(30,wl),0x39ff75);
