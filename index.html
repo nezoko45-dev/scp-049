@@ -939,13 +939,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ud.cameraAvoidanceObject=null;
   ud.cameraAvoidanceRemainingMs=0;
  }else if(visibleSteeringObject){
-  // Visible obstacle size refreshes the lock timer (2–500ms). Once the
-  // obstacle leaves view, the timer counts down and releases the lock.
+  // Any obstacle in the perspective camera refreshes an 8-second snapshot
+  // window. Keep the saved steering direction after it leaves view until
+  // this countdown expires; seeing the target above releases it immediately.
   ud.cameraSteeringAvoiding=true;
   ud.cameraAvoidanceObject=visibleSteeringObject.obstacle;
-  const areaRatio=T.MathUtils.clamp(visibleSteeringObject.area/4,0,1);
-  ud.cameraAvoidanceDurationMs=2+498*Math.sqrt(areaRatio);
-  ud.cameraAvoidanceRemainingMs=ud.cameraAvoidanceDurationMs;
+  ud.cameraAvoidanceDurationMs=8000;
+  ud.cameraAvoidanceRemainingMs=8000;
   const held=ud.cameraAvoidanceDirection||ud.cameraSteeringSnapshot;
   const heldClear=held&&scpCandidateSegmentClear(p,{x:p.x+held.x*.85,y:p.y,z:p.z+held.z*.85},obstacles,.48,obj);
   if(heldClear){
@@ -956,7 +956,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    ud.cameraSteeringSnapshot={x:best.x,z:best.z,clearance:best.clearance,section:best.section};
   }
  }else{
-  // Keep the last direction only for the remaining size-based visibility time.
+  // Preserve the last steering snapshot for the remainder of the 8-second window.
   ud.cameraAvoidanceObject=null;
   ud.cameraAvoidanceRemainingMs=Math.max(0,(ud.cameraAvoidanceRemainingMs||0)-fd*1000);
   if(ud.cameraAvoidanceRemainingMs<=0){
