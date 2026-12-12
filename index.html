@@ -989,7 +989,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(nearbyVisibleSteeringObject){
   const o=nearbyVisibleSteeringObject.obstacle;
   const screenAreaTimerMs=2000+T.MathUtils.clamp(nearbyVisibleSteeringObject.area,0,1)*6000;
-  if(!screenLock||screenLock.obstacle!==o||performance.now()>=screenLock.expiresAt){
+  if(!screenLock||screenLock.obstacle!==o){
    const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz);
    if(d>.001){
     const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
@@ -1049,7 +1049,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
      const candidate=sectionChoices[section];
      if(candidate.score>escapeScore){escapeScore=candidate.score;chosen=candidate.dir;chosenScreenSection=section;}
     }
-    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,section:chosenScreenSection,screenSection:chosenScreenSection,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:performance.now()+screenAreaTimerMs};
+    if(chosen)screenLock=ud.screenPositionSteeringLock={obstacle:o,x:chosen.x,z:chosen.z,side:wantedSide,section:chosenScreenSection,screenSection:chosenScreenSection,screenSnapshot,durationMs:screenAreaTimerMs,expiresAt:Number.POSITIVE_INFINITY};
    }
   }
   if(screenLock&&screenLock.obstacle===o&&scpCandidateSegmentClear(p,{x:p.x+screenLock.x*1.65,y:p.y,z:p.z+screenLock.z*1.65},obstacles,.48,obj)){
@@ -1110,12 +1110,11 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    ud.cameraSteeringSnapshot=null;
   }
  }
- // The screen-area timer is a real direction lock: while it is running,
- // keep the exact chosen heading instead of letting the 8-sector scan or
- // depth-camera choice replace it. Only abandon it early if its corridor
- // becomes physically blocked; otherwise re-steer when the timer expires.
+ // Stable obstacle lock: keep the exact chosen heading for this same obstacle
+ // until it leaves the camera frame or its corridor becomes physically blocked.
+ // Do not expire/re-pick by timer; that caused periodic left/right jitter.
  const timerDirectionLock=ud.screenPositionSteeringLock;
- if(timerDirectionLock&&timerDirectionLock.obstacle===nearbyVisibleSteeringObject?.obstacle&&performance.now()<timerDirectionLock.expiresAt){
+ if(timerDirectionLock&&timerDirectionLock.obstacle===nearbyVisibleSteeringObject?.obstacle){
   let timerLockClear=0;
   for(const look of [.55,1.05,1.65]){
    if(!scpCandidateSegmentClear(p,{x:p.x+timerDirectionLock.x*look,y:p.y,z:p.z+timerDirectionLock.z*look},obstacles,.48,obj))break;
