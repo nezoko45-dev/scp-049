@@ -686,26 +686,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false}
- // Build a tight local broad-phase list once per NPC. Do not allocate a
- // world-sized Set or scan every wall on every animation frame.
+ // Refresh nearby colliders every movement update. A time-based cache can
+ // miss a newly streamed wall or a collider that changed as an NPC approached.
+ // The spatial hash keeps this query local instead of scanning the whole map.
  const cacheNow=performance.now();
- let local=ud.screenGapObstacleCache;
- if(!local||cacheNow-(ud.screenGapObstacleCacheAt||0)>180||
-    ud.screenGapObstacleSolidCount!==solid.length||
-    ud.screenGapObstacle3DCount!==scp3DObstacles.length){
-  // Include a wall whenever its BOUNDS overlap the local search radius.
-  // Testing only the wall center misses long corridor walls whose center is
-  // outside the radius while one end is directly beside the NPC.
-  const radius=17,nearby=scp3DNearbyObstacles(p.x,p.z,radius),set=new Set(nearby);
-  for(const wall of solid){
-   const halfW=Math.max(0,wall.w||0)*.5,halfD=Math.max(0,wall.d||0)*.5;
-   if(Math.abs(wall.x-p.x)<=radius+halfW&&Math.abs(wall.z-p.z)<=radius+halfD)set.add(wall);
-  }
-  local=[...set];ud.screenGapObstacleCache=local;ud.screenGapObstacleCacheAt=cacheNow;
-  ud.screenGapObstacleSolidCount=solid.length;
-  ud.screenGapObstacle3DCount=scp3DObstacles.length;
- }
- const obstacles=local,tx=dx/(distance||1),tz=dz/(distance||1);
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,19);
+ ud.screenGapObstacleCache=obstacles;ud.screenGapObstacleCacheAt=cacheNow;
+ const tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles,target);
  const relevant=!!(visible&&visible.distance<16&&visible.overlapsForwardLane&&Math.abs(visible.screenX)<.42);
  const step=Math.min(speed*fd,distance,1.05);
@@ -733,15 +720,20 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const smoothed={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
   if(scpNPCMovementSweepClear(p,smoothed,obstacles,.68,obj)){direction={x:vx,z:vz};next=smoothed}
  }
- // Final safety gate: no steering mode (including screen-space gaps and
- // smoothed momentum) may write a position that intersects a wall collider.
+ // Final safety gate: if a cached screen-space choice is now blocked,
+ // recompute the opening against this frame's collider set. Never fall back
+ // to direct pursuit when an avoidance direction fails its collision check.
  if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){
-  const direct={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
-  if(scpNPCMovementSweepClear(p,direct,obstacles,.68,obj)){
-   direction={x:tx,z:tz};next=direct;ud.navigationMode='collision-guard-direct';
+  const freshVisible=scpVisionObjectOnScreen(obj,obstacles,target);
+  const freshGap=freshVisible&&scpScreenGapDirection(obj,freshVisible,target,obstacles,step);
+  if(freshGap&&scpNPCMovementSweepClear(p,freshGap.next,obstacles,.68,obj)){
+   direction=freshGap.direction;next=freshGap.next;
+   ud.navigationMode='collision-guard-recomputed-screen-gap';
   }else{
    v.multiplyScalar(Math.exp(-7*fd));
-   ud.navigationMode='collision-guard-stop';
+   ud.navigationVector=null;
+   ud.screenGapChoiceCache=null;
+   ud.navigationMode='collision-guard-stop-no-safe-gap';
    return false;
   }
  }
