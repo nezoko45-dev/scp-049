@@ -854,7 +854,7 @@ function scpVisionObjectOnScreen(obj,obstacles){
  const ud=obj?.userData,p=obj?.position;
  if(!p)return null;
  const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new T.PerspectiveCamera(100,48/32,.12,42));
- camera.fov=100;camera.aspect=48/32;camera.near=.12;camera.far=42;
+ camera.fov=179;camera.aspect=48/32;camera.near=.12;camera.far=42;
  camera.position.set(p.x,p.y+1.25,p.z);
  const yaw=obj.rotation?.y||0;
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
