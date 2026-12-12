@@ -892,28 +892,15 @@ function scpVisionObjectOnScreen(obj,obstacles){
 }
 function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const ud=obj.userData||(obj.userData={}),visible=scpVisionObjectOnScreen(obj,obstacles);
- // Vision is an avoidance cue, not a roaming command: only steer away when
- // the object on camera is also the object blocking the route to the target.
- if(!visible||!blockingObstacle||visible.obstacle!==blockingObstacle){ud.visionAvoidance=null;return null}
+ if(!visible){ud.visionAvoidance=null;return null}
  let state=ud.visionAvoidance;
  if(!state||state.obstacle!==visible.obstacle){
-  // Choose a world-space escape direction once. Never rotate this direction
-  // with the NPC: doing so creates a feedback loop and circular movement.
   const h=obj.rotation.y||0,right={x:Math.cos(h),z:-Math.sin(h)};
-  let side=visible.screenX>=0?-1:1;
-  const testSide=sign=>({x:right.x*sign,z:right.z*sign});
-  const steerDistance=1.5+visible.area*5.5;
-  const clear=sign=>{const d=testSide(sign),x=obj.position.x+d.x*steerDistance,z=obj.position.z+d.z*steerDistance;
-   return scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj)};
-  if(Math.abs(visible.screenX)<.13){const left=clear(-1),rightClear=clear(1);side=left&&!rightClear?-1:rightClear&&!left?1:1}
-  if(!clear(side)&&clear(-side))side=-side;
-  const dir=testSide(side);
+  const side=visible.screenX>=0?-1:1,dir={x:right.x*side,z:right.z*side};
   state=ud.visionAvoidance={obstacle:visible.obstacle,side,dirX:dir.x,dirZ:dir.z,startedAt:performance.now()};
  }
- // Keep the original world-space direction while the object remains visible.
- const distance=1.5+visible.area*5.5,x=obj.position.x+state.dirX*distance,z=obj.position.z+state.dirZ*distance;
- if(!scpCandidateSegmentClear(obj.position,{x,y:obj.position.y,z},obstacles,.58,obj))return null;
- return {x,z,obstacle:visible.obstacle};
+ const distance=2.2+Math.min(1,visible.area||0)*6.5;
+ return {x:obj.position.x+state.dirX*distance,z:obj.position.z+state.dirZ*distance,obstacle:visible.obstacle};
 }
 // Dedicated target ray: reports the first registered solid between the agent and its goal.
 function scpTargetRaycast(obj,target,obstacles){
@@ -948,39 +935,26 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   v.set(0,0,0);ud.navigationMode='target-reached';return false;
  }
  const obstacles=scp3DNearbyObstacles(p.x,p.z,24);
- const ray=scpTargetRaycast(obj,target,obstacles);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
+ const relevant=visible&&visible.distance<distance+1.5&&Math.abs(visible.screenX)<.92;
  let steerGoal=null;
- // Screen obstacles must interrupt pursuit even when the thin target ray misses
- // their bounds. In particular, do not let the target-pursuit vector override
- // a visible object occupying the forward screen lane.
- const screenBlocksRoute=!!visible&&visible.distance<distance&&Math.abs(visible.screenX)<.78;
- if(visible&&(!ray.clear||screenBlocksRoute)){
-  steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
- }
+ if(relevant)steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
+ else if(ud.visionAvoidance)ud.visionAvoidance=null;
  const tx=dx/(distance||1),tz=dz/(distance||1);
  let dirX=tx,dirZ=tz;
  if(steerGoal){
   const sx=steerGoal.x-p.x,sz=steerGoal.z-p.z,sl=Math.hypot(sx,sz)||1;
-  // Give the escape lane priority; a weak blend still lets target pursuit
-  // pull SCP straight back into the obstacle on the next movement step.
-  const blend=.72+Math.min(1,visible.area||0)*.25;
+  const blend=.82+Math.min(1,visible.area||0)*.17;
   dirX=tx*(1-blend)+(sx/sl)*blend;
   dirZ=tz*(1-blend)+(sz/sl)*blend;
   const length=Math.hypot(dirX,dirZ)||1;dirX/=length;dirZ/=length;
  }
- const step=Math.min(speed*fd,distance,1.05),nx=p.x+dirX*step,nz=p.z+dirZ*step;
- if(!scpCandidateSegmentClear(p,{x:nx,y:p.y,z:nz},obstacles,.48,obj)){
-  // Keep the chosen lane locked, but do not force movement through a closed
-  // corridor. A fresh screen scan on the next frame can choose the other side.
-  v.multiplyScalar(Math.exp(-3*fd));ud.navigationMode='screen-lane-blocked';
-  if(ud.visionAvoidance)ud.visionAvoidance.side*=-1;
-  return false;
- }
- p.x=nx;p.z=nz;v.set(dirX*speed,0,dirZ*speed);
+ const step=Math.min(speed*fd,distance,1.05);
+ p.x+=dirX*step;p.z+=dirZ*step;
+ v.set(dirX*speed,0,dirZ*speed);
  turnSCPTowardMove(obj,dirX,dirZ,dt,ud);
- ud.navigationMode=steerGoal?'perspective-opposite-lane':'perspective-screen-pursuit';
- ud.targetRay={x:dirX,y:dirZ};ud.raycastGoal={x:target.position.x,z:target.position.z};
+ ud.navigationMode=steerGoal?'object-screen-opposite-lane':'object-screen-pursuit';
+ ud.targetRay=null;ud.raycastGoal=null;
  if(scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
 }
