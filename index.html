@@ -994,37 +994,35 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    let x=t.x*.9+desired.x*.16,z=t.z*.9+desired.z*.16;
    const len=Math.hypot(x,z)||1;return{x:x/len,z:z/len};
   };
-  let direction=makeDirection(preferred),chosenSide=side;
-  if(!corridorClear(direction)){direction=makeDirection(alternate);chosenSide=-side}
-  if(!corridorClear(direction))direction=findCameraEscape(direction)||direction;
-  if(corridorClear(direction,.85)){
-   const timerMs=2000+T.MathUtils.clamp(seen.area,0,1)*6000;
-   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction,side:chosenSide,
+  // Evaluate both screen-side tangents once, then snapshot the best clear
+  // heading. Do not keep recomputing the tangent as the NPC turns.
+  const options=[{direction:makeDirection(preferred),side},{direction:makeDirection(alternate),side:-side}];
+  let ranked=options.filter(q=>corridorClear(q.direction,.85))
+   .map(q=>({...q,score:q.direction.x*desired.x+q.direction.z*desired.z}));
+  if(!ranked.length){
+   const escape=findCameraEscape(makeDirection(preferred));
+   if(escape&&corridorClear(escape,.85))ranked=[{direction:escape,side,score:escape.x*desired.x+escape.z*desired.z}];
+  }
+  ranked.sort((a,b)=>b.score-a.score);
+  if(ranked.length){
+   const chosen=ranked[0],timerMs=2000+T.MathUtils.clamp(seen.area,0,1)*6000;
+   snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction:{x:chosen.direction.x,z:chosen.direction.z},side:chosen.side,
     screenBounds:{left:seen.left,right:seen.right,top:seen.top,bottom:seen.bottom,screenX:seen.screenX,area:seen.area},
     startedAt:now,expiresAt:now+timerMs};
   }
  }
  let direction=snapshot?snapshot.direction:desired;
  if(snapshot&&!corridorClear(direction,.85)){
-  const o=snapshot.obstacle,ox=o.x-p.x,oz=o.z-p.z,od=Math.hypot(ox,oz)||1;
-  const alternate=snapshot.side>0?{x:-oz/od,z:ox/od}:{x:oz/od,z:-ox/od};
-  if(corridorClear(alternate,.85)){
-   // Persist the fallback so it cannot flip back and forth next frame.
-   snapshot.direction=alternate;direction=alternate;snapshot.side*=-1;
-   // A blocked corridor breaks the old lock and starts a fresh screen-area
-   // timer for the newly clear direction.
+  // The saved heading is blocked: choose one camera-guided clear heading,
+  // save it immediately, and keep it fixed until its renewed timer expires
+  // or another obstacle blocks it.
+  const escape=findCameraEscape(direction);
+  if(escape&&corridorClear(escape,.85)){
+   snapshot.direction={x:escape.x,z:escape.z};direction=snapshot.direction;
    snapshot.startedAt=now;
    snapshot.expiresAt=now+2000+T.MathUtils.clamp(snapshot.screenBounds?.area||0,0,1)*6000;
   }else{
-   // Try the direct tangent on the other side, then hold still rather than
-   // walking into the captured obstacle.
-   const other={x:-direction.x,z:-direction.z};
-   if(corridorClear(other,.85)){snapshot.direction=other;direction=other;snapshot.side*=-1;snapshot.startedAt=now;snapshot.expiresAt=now+2000+T.MathUtils.clamp(snapshot.screenBounds?.area||0,0,1)*6000}
-   else{
-    const escape=findCameraEscape(direction);
-    if(escape){snapshot.direction=escape;direction=escape}
-    else{v.multiplyScalar(Math.exp(-1.2*fd));ud.navigationMode='camera-no-clear-step';return false}
-   }
+   v.multiplyScalar(Math.exp(-1.2*fd));ud.navigationMode='camera-no-clear-step';return false;
   }
  }else if(!snapshot&&!corridorClear(direction,.85)){
   const escape=findCameraEscape(direction);
