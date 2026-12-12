@@ -904,7 +904,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
- const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(.9,Math.max(.9,distance)));
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,1.9);
  const cameraChoice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
  // If movement stalls, stop trusting the old heading and choose the clearest
  // forward-facing camera section that also passes the physical collision test.
@@ -966,7 +966,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const visibleSteeringObject=scpVisionObjectOnScreen(obj,obstacles);
  // Only nearby camera-visible obstacles should trigger or refresh steering.
  // Distant scenery must not make NPCs lock their movement direction.
- const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=.9?visibleSteeringObject:null;
+ const nearbyVisibleSteeringObject=visibleSteeringObject&&visibleSteeringObject.distance<=1.9?visibleSteeringObject:null;
  if(nearbyVisibleSteeringObject){
   // The obstacle's horizontal screen coordinate determines which tangent
   // passes around it; the target vector remains a separate attraction term.
@@ -979,7 +979,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    const scoreB=(tangentB.x*rightX+tangentB.z*rightZ)*side;
    const tangent=scoreA>=scoreB?tangentA:tangentB;
    const vx=tangent.x*.78+desiredX*.22,vz=tangent.z*.78+desiredZ*.22,len=Math.hypot(vx,vz)||1;
-   const tx=vx/len,tz=vz/len,look=.9;
+   const tx=vx/len,tz=vz/len,look=1.9;
    if(scpCandidateSegmentClear(p,{x:p.x+tx*look,y:p.y,z:p.z+tz*look},obstacles,.48,obj)){
     best={x:tx,z:tz,clearance:look,section:nearbyVisibleSteeringObject.screenX>=0?2:0};
     bestScore=Infinity;
