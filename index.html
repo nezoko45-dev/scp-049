@@ -981,31 +981,26 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const step=Math.min(speed*fd,distance,1.05);
  // Pursuit remains dominant: screen steering is a small lateral correction,
  // not a replacement destination that pulls the NPC away from its target.
- const blend=relevant?.24+Math.min(.22,(visible.area||0)*.22):0;
- const makeDirection=(goalX,goalZ)=>{
-  const gl=Math.hypot(goalX,goalZ)||1;
-  let x=tx*(1-blend)+(goalX/gl)*blend,z=tz*(1-blend)+(goalZ/gl)*blend;
+ // The target vector is deliberately refreshed every frame. Only the
+ // opposite-side choice is sampled and held for five seconds.
+ const now=performance.now(),snapshot=ud.screenDirectionSnapshot;
+ const snapshotValid=!!(snapshot&&now<snapshot.until);
+ const makeDirection=(sideX,sideZ,blend)=>{
+  const sideLength=Math.hypot(sideX,sideZ);
+  const sx=sideLength>1e-6?sideX/sideLength:0,sz=sideLength>1e-6?sideZ/sideLength:0;
+  const x=tx*(1-blend)+sx*blend,z=tz*(1-blend)+sz*blend;
   const length=Math.hypot(x,z)||1;return {x:x/length,z:z/length};
  };
- // Snapshot the chosen steering vector and hold it between refreshes.
- // This prevents camera bounds and target motion from changing the NPC's
- // heading every frame. A new snapshot is taken when the viewed obstacle
- // changes, clears, or the short hold interval expires.
- const now=performance.now(),snapshot=ud.screenDirectionSnapshot;
- const snapshotObstacle=relevant?visible.obstacle:null;
- // Sample the camera's current screen objects once every five seconds.
- // Hold that captured opposite-side direction for the full interval even if
- // another object moves into view between samples.
- const snapshotValid=!!(snapshot&&now<snapshot.until);
- let direction;
- if(snapshotValid){
-  direction={x:snapshot.x,z:snapshot.z};
- }else{
-  direction=steerGoal?makeDirection(steerGoal.x-p.x,steerGoal.z-p.z):{x:tx,z:tz};
-  const length=Math.hypot(direction.x,direction.z)||1;
-  direction={x:direction.x/length,z:direction.z/length};
-  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:now+5000};
+ if(!snapshotValid){
+  const state=ud.visionAvoidance;
+  const sideX=relevant&&state?state.dirX:0,sideZ=relevant&&state?state.dirZ:0;
+  const capturedBlend=relevant?.24+Math.min(.22,(visible.area||0)*.22):0;
+  ud.screenDirectionSnapshot={sideX,sideZ,blend:capturedBlend,side:relevant&&state?state.side:0,obstacle:relevant?visible.obstacle:null,until:now+5000};
  }
+ const activeSnapshot=ud.screenDirectionSnapshot;
+ // Recompute pursuit toward the moving target every frame, while preserving
+ // the captured opposite-side steering vector and its strength.
+ let direction=makeDirection(activeSnapshot.sideX,activeSnapshot.sideZ,activeSnapshot.blend);
  let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
  // Keep the originally selected opposite side for this obstacle.
  // Never flip to the other side just because the first movement step is blocked;
@@ -1019,7 +1014,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const heading=obj.rotation?.y||0;
   const cameraForward={x:Math.sin(heading),z:Math.cos(heading)};
   const cameraRight={x:Math.cos(heading),z:-Math.sin(heading)};
-  const lockedSide=ud.visionAvoidance?.side||1;
+  const lockedSide=activeSnapshot.side||ud.visionAvoidance?.side||1;
   // First consider forward motion biased toward the already locked side.
   // Only if that side has no safe step do we consider straight-ahead progress;
   // never steer around the opposite side of the same obstacle.
@@ -1040,7 +1035,6 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
    return false;
   }
   direction={x:recovery.x,z:recovery.z};next=recovery.next;
-  ud.screenDirectionSnapshot={x:direction.x,z:direction.z,obstacle:snapshotObstacle,until:performance.now()+5000};
   ud.navigationMode='camera-screen-lane-stuck-recovery';
  }
  p.x=next.x;p.z=next.z;
