@@ -418,11 +418,14 @@ let scpRayGizmosVisible=false;
 const scpCandidateRayObjects=new Set();
 const scpCandidateRayMaterial=new T.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.9});
 function setSCPCandidateRayGizmosVisible(visible){
- // G no longer reveals route-connection lines.
- scpRayGizmosVisible=false;
+ // G displays the active target ray and the current edge waypoint ray.
+ scpRayGizmosVisible=!!visible;
+ scpRayGizmos=scpRayGizmosVisible;
+ scpSteeringViz.visible=scpRayGizmosVisible;
  for(const line of scpCandidateRayObjects)line.visible=false;
  for(const line of scpSpinRayObjects)line.visible=false;
  if(scpChainViz)scpChainViz.visible=false;
+ if(typeof rayHUD!=='undefined')rayHUD.textContent=scpRayGizmosVisible?'PROGRESSIVE RAYCAST GIZMOS · ON':'PROGRESSIVE RAYCAST GIZMOS · OFF';
 }
 function scp3DIsStairTreadObstacle(o){
  // Generated stair treads are low, narrow 4x0.5x1 blocks laid along
@@ -969,6 +972,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  turnSCPTowardMove(obj,dir.x,dir.z,dt,ud);
  ud.navigationMode=ud.raycastWaypoint?'progressive-raycast-edge':'raycast-direct-pursuit';
  ud.raycastTarget={x:target.position.x,z:target.position.z};
+ ud.targetRay={x:dir.x,y:dir.z};
+ if(scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
 };
  let snapshot=ud.screenAreaSnapshot||null;
