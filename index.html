@@ -633,45 +633,28 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const obstacles=[...obstacleSet],tx=dx/(distance||1),tz=dz/(distance||1);
  const visible=scpVisionObjectOnScreen(obj,obstacles,target);
  const relevant=!!(visible&&visible.overlapsForwardLane&&visible.distance<42);
- if(typeof allies!=='undefined'&&allies.includes(obj)){
-  const step=Math.min(speed*fd,distance,1.05);
-  let direction={x:tx,z:tz};
- let screenGapChoice=null;
- if(relevant&&visible){screenGapChoice=scpScreenGapDirection(obj,visible,target,obstacles,step);if(screenGapChoice)direction=screenGapChoice.direction;}
- const fovEpisodeActive=(ud.screenHorizontalFov??30)>30.5;
- if(!fovEpisodeActive)ud.scpFovDirectionLock=null;
- const directionLock=fovEpisodeActive?ud.scpFovDirectionLock:null;
- let directionLocked=false;
- if(directionLock){
-  const lockedNext={x:p.x+directionLock.x*step,y:p.y,z:p.z+directionLock.z*step};
-  if(scpCandidateSegmentClear(p,lockedNext,obstacles,.62,obj)){direction={x:directionLock.x,z:directionLock.z};directionLocked=true;}
-  else ud.scpFovDirectionLock=null;
+ const step=Math.min(speed*fd,distance,1.05);
+ let direction={x:tx,z:tz},next={x:p.x+tx*step,y:p.y,z:p.z+tz*step};
+ if(relevant&&visible){
+  const gapChoice=scpScreenGapDirection(obj,visible,target,obstacles,step);
+  if(!gapChoice){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false}
+  direction=gapChoice.direction;next=gapChoice.next;ud.navigationMode='screen-space-open-gap';
+ }else{
+  if(!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false}
+  ud.navigationMode='direct-pursuit';
  }
- let next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
- // Screen visibility selects the current lane only; swept AABB checks remain
- // authoritative. If it is blocked, immediately test alternate clear arcs.
- if(!directionLocked){
-  if(relevant&&visible&&!screenGapChoice){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='screen-space-no-clear-gap';return false;}
-  if(!relevant&&!scpCandidateSegmentClear(p,next,obstacles,.62,obj)){v.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='direct-route-blocked-no-visible-gap';return false;}
-  if(screenGapChoice){next=screenGapChoice.next;direction=screenGapChoice.direction;ud.navigationMode='screen-space-open-gap';}
- }
- ud.scpFovDirectionLock=null;
- // Apply persistent vector steering to every non-survivor NPC path too.
- // Survivors already have their dedicated smoothed orbit vector above.
- let moveX=direction.x,moveZ=direction.z;
- const previousVector=ud.navigationVector;
- if(previousVector&&Number.isFinite(previousVector.x)&&Number.isFinite(previousVector.z)&&!(fovEpisodeActive&&ud.scpFovDirectionLock)){
+ const previous=ud.navigationVector;
+ if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)){
   const blend=1-Math.exp(-fd*4.2);
-  let vx=previousVector.x+(moveX-previousVector.x)*blend,vz=previousVector.z+(moveZ-previousVector.z)*blend;
+  let vx=previous.x+(direction.x-previous.x)*blend,vz=previous.z+(direction.z-previous.z)*blend;
   const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
   const smoothed={x:p.x+vx*step,y:p.y,z:p.z+vz*step};
-  if(scpCandidateSegmentClear(p,smoothed,obstacles,.62,obj)){moveX=vx;moveZ=vz;next=smoothed;}
+  if(scpCandidateSegmentClear(p,smoothed,obstacles,.62,obj)){direction={x:vx,z:vz};next=smoothed}
  }
- ud.navigationVector={x:moveX,z:moveZ};
- p.x=next.x;p.z=next.z;
- v.set(moveX*speed,0,moveZ*speed);
- turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
- ud.navigationMode=steerGoal?'object-screen-opposite-lane':'object-screen-pursuit';
+ ud.navigationVector={x:direction.x,z:direction.z};
+ ud.scpFovDirectionLock=null;ud.survivorFovVectorLock=null;ud.survivorSteerDirection=null;
+ p.x=next.x;p.z=next.z;v.set(direction.x*speed,0,direction.z*speed);
+ turnSCPTowardMove(obj,direction.x,direction.z,dt,ud);
  ud.targetRay=null;ud.raycastGoal=null;
  if(scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
