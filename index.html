@@ -1000,18 +1000,44 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const preferred={x:x/len,z:z/len};
   // Never reverse into a blocked lane: if the opposite lane is obstructed,
   // use the camera-guided collision-checked escape heading instead.
-  let chosen=corridorClear(preferred,.85)?preferred:findCameraEscape(preferred);
+  // If a visible obstacle blocks the direct chase corridor, calculate a
+  // collision-carved polygon route around it instead of guessing a side.
+  let dodgePath=null,dodgeIndex=1,chosen=null;
+  if(scpClippedNavRegions?.length&&scpClippedNavInside(p.x,p.z)&&scpClippedNavInside(target.position.x,target.position.z)){
+   dodgePath=scpClippedPortalPath(p.x,p.z,target.position.x,target.position.z);
+   if(dodgePath?.length>1){
+    const waypoint=dodgePath[1],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
+    chosen={x:wx/wl,z:wz/wl};
+   }
+  }
+  if(!chosen)chosen=corridorClear(preferred,.85)?preferred:findCameraEscape(preferred);
   if(chosen&&corridorClear(chosen,.85)){
-   // Start at 8 seconds, then add time in direct proportion to the
-   // obstacle's full projected screen area. Do not clamp the timer area.
+   // Start at 8 seconds, then add time in direct proportion to projected
+   // screen area. The path itself follows validated walkable portals.
    const timerSeconds=8+Math.max(0,Number(seen.area)||0)*6;
    ud.screenAreaTimerDuration=timerSeconds;
    snapshot=ud.screenAreaSnapshot={obstacle:seen.obstacle,direction:{x:chosen.x,z:chosen.z},side,
+    path:dodgePath,pathIndex:dodgeIndex,pathGoal:{x:target.position.x,z:target.position.z},
     screenBounds:{left:seen.left,right:seen.right,top:seen.top,bottom:seen.bottom,screenX:seen.screenX,area:seen.area},
     startedAt:now,expiresAt:now+timerSeconds*1000};
   }
  }
  let direction=snapshot?snapshot.direction:desired;
+ // Follow the obstacle-dodge route one portal waypoint at a time. Replan only
+ // when the target has moved materially; never alternate lanes every frame.
+ if(snapshot?.path?.length>1){
+  const movedGoal=Math.hypot(target.position.x-(snapshot.pathGoal?.x??target.position.x),target.position.z-(snapshot.pathGoal?.z??target.position.z));
+  if(movedGoal>1.2&&scpClippedNavInside(p.x,p.z)&&scpClippedNavInside(target.position.x,target.position.z)){
+   const replanned=scpClippedPortalPath(p.x,p.z,target.position.x,target.position.z);
+   if(replanned?.length>1){snapshot.path=replanned;snapshot.pathIndex=1;snapshot.pathGoal={x:target.position.x,z:target.position.z}}
+  }
+  let pi=snapshot.pathIndex||1;
+  while(pi<snapshot.path.length-1&&Math.hypot(snapshot.path[pi].x-p.x,snapshot.path[pi].z-p.z)<.32)pi++;
+  snapshot.pathIndex=pi;
+  const wp=snapshot.path[pi],wx=wp.x-p.x,wz=wp.z-p.z,wl=Math.hypot(wx,wz);
+  if(wl>.025)direction={x:wx/wl,z:wz/wl};
+  else if(pi>=snapshot.path.length-1)snapshot.path=null;
+ }
  if(snapshot&&!corridorClear(direction,.85)){
   // The saved heading is blocked: choose one camera-guided clear heading,
   // save it immediately, and keep it fixed until its renewed timer expires
