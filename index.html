@@ -951,14 +951,20 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const ray=scpTargetRaycast(obj,target,obstacles);
  const visible=scpVisionObjectOnScreen(obj,obstacles);
  let steerGoal=null;
- if(!ray.clear&&ray.hit&&visible?.obstacle===ray.hit.obstacle){
-  steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,ray.hit.obstacle);
+ // Screen obstacles must interrupt pursuit even when the thin target ray misses
+ // their bounds. In particular, do not let the target-pursuit vector override
+ // a visible object occupying the forward screen lane.
+ const screenBlocksRoute=!!visible&&visible.distance<distance&&Math.abs(visible.screenX)<.78;
+ if(visible&&(!ray.clear||screenBlocksRoute)){
+  steerGoal=scpVisionSteeringGoal(obj,obstacles,fd,speed,visible.obstacle);
  }
  const tx=dx/(distance||1),tz=dz/(distance||1);
  let dirX=tx,dirZ=tz;
  if(steerGoal){
   const sx=steerGoal.x-p.x,sz=steerGoal.z-p.z,sl=Math.hypot(sx,sz)||1;
-  const blend=.18+Math.min(1,visible.area||0)*.62;
+  // Give the escape lane priority; a weak blend still lets target pursuit
+  // pull SCP straight back into the obstacle on the next movement step.
+  const blend=.72+Math.min(1,visible.area||0)*.25;
   dirX=tx*(1-blend)+(sx/sl)*blend;
   dirZ=tz*(1-blend)+(sz/sl)*blend;
   const length=Math.hypot(dirX,dirZ)||1;dirX/=length;dirZ/=length;
