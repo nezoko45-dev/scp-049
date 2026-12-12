@@ -879,11 +879,29 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='depth-target-reached';return false}
- const choice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
+ let choice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
  let moveX=0,moveZ=0,step=0;
+ // Snapshot the chosen camera-section direction and keep following it until
+ // actual movement stalls. A blocked snapshot is discarded after 2ms.
+ let lock=ud.cameraSteeringSnapshot;
+ if(lock){
+  const lockClear=scpCandidateSegmentClear(p,{x:p.x+lock.x*1.35,y:p.y,z:p.z+lock.z*1.35},scp3DNearbyObstacles(p.x,p.z,5),.48,obj);
+  if(lockClear){ud.cameraSnapshotBlockedMs=0;choice={x:lock.x,z:lock.z,clearance:lock.clearance,section:lock.section};}
+  else{
+   ud.cameraSnapshotBlockedMs=(ud.cameraSnapshotBlockedMs||0)+fd*1000;
+   if(ud.cameraSnapshotBlockedMs>=2){ud.cameraSteeringSnapshot=null;ud.cameraSnapshotBlockedMs=0;lock=null;}
+   else choice={x:lock.x,z:lock.z,clearance:lock.clearance,section:lock.section};
+  }
+ }
  if(choice&&!choice.turnOnly){
   step=Math.min(speed*fd,Math.max(0,choice.clearance-.9));
-  if(step>=.001){moveX=choice.x;moveZ=choice.z;ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance}
+  if(step>=.001){
+   moveX=choice.x;moveZ=choice.z;
+   if(!lock||!ud.cameraSteeringSnapshot){
+    ud.cameraSteeringSnapshot={x:moveX,z:moveZ,clearance:choice.clearance,section:choice.section};
+   }
+   ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;
+  }
  }
  if(step<.001){
   // A failed depth section or a target behind the camera must not produce
@@ -911,7 +929,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   moveX=bestMove.x;moveZ=bestMove.z;step=probe;
   ud.navigationMode='collision-safe-360-recovery';
  }
+ const beforeX=p.x,beforeZ=p.z;
  p.x+=moveX*step;p.z+=moveZ*step;v.set(moveX*speed,0,moveZ*speed);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ ud.cameraSnapshotStuckMs=moved<.001?(ud.cameraSnapshotStuckMs||0)+fd*1000:0;
+ if(ud.cameraSnapshotStuckMs>=2){
+  ud.cameraSteeringSnapshot=null;ud.cameraSnapshotStuckMs=0;ud.cameraSnapshotBlockedMs=0;
+ }
  turnSCPTowardMove(obj,moveX,moveZ,dt,ud);
  ud.targetRay=null;ud.wallGuidanceRay=null;ud.wallTouchedObject=null;ud.wallBypass=null;ud.wallBypassLastCorner=null;
  return true;
