@@ -906,6 +906,29 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const desiredX=dx/(distance||1),desiredZ=dz/(distance||1);
  const obstacles=scp3DNearbyObstacles(p.x,p.z,Math.min(14,Math.max(5,distance)));
  const cameraChoice=chooseNineDepthDirection(obj,target.position.x,target.position.z,1.35,obj.rotation.y);
+ // If movement stalls, stop trusting the old heading and choose the clearest
+ // forward-facing camera section that also passes the physical collision test.
+ const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:performance.now()});
+ const stuckNow=performance.now();
+ if(stuckNow-stuckSample.at>=650){
+  const progress=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
+  if(progress<.12&&distance>.9){
+   const cells=scanNineDepthSections(obj,1.35,obj.rotation.y)||[];
+   let escape=null,escapeScore=-Infinity;
+   for(const cell of cells){
+    if(cell.distance<1.05)continue;
+    const wx=Math.sin(obj.rotation.y)*cell.localZ-Math.cos(obj.rotation.y)*cell.localX;
+    const wz=Math.cos(obj.rotation.y)*cell.localZ+Math.sin(obj.rotation.y)*cell.localX;
+    const len=Math.hypot(wx,wz)||1,x=wx/len,z=wz/len;
+    const alignment=x*desiredX+z*desiredZ;
+    if(alignment<-.35||!scpCandidateSegmentClear(p,{x:p.x+x*.9,y:p.y,z:p.z+z*.9},obstacles,.48,obj))continue;
+    const score=Math.min(cell.distance,12)*.7+alignment*2;
+    if(score>escapeScore){escapeScore=score;escape={x,z,clearance:Math.min(cell.distance,2.35),section:cell.row*3+cell.col};}
+   }
+   if(escape){best=escape;bestScore=escapeScore;ud.cameraSteeringSnapshot={...escape};ud.cameraSteeringAvoiding=true;ud.navigationMode='stuck-camera-clear-section';}
+  }
+  stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=stuckNow;
+ }
  let best=null,bestScore=-Infinity;
  // Search a full steering fan in 5-degree increments. Each candidate must
  // have a collision-free swept corridor; longer clear corridors are preferred.
