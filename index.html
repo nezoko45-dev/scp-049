@@ -491,10 +491,6 @@ function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
    const halfW=Math.max(0,o.w||0)*.5+radius,halfD=Math.max(0,o.d||0)*.5+radius;
    if(Math.abs(x-o.x)<=halfW&&Math.abs(z-o.z)<=halfD)return false;
   }
-  // The live facility collision map is an additional independent guard.
-  // This catches registered wall meshes even if a legacy collider was not
-  // included in the caller's local obstacle list.
-  if(typeof hit==='function'&&hit(x,z,radius))return false;
   if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
  }
  return true;
@@ -694,7 +690,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  // world-sized Set or scan every wall on every animation frame.
  const cacheNow=performance.now();
  let local=ud.screenGapObstacleCache;
- if(!local||cacheNow-(ud.screenGapObstacleCacheAt||0)>90||
+ if(!local||cacheNow-(ud.screenGapObstacleCacheAt||0)>180||
     ud.screenGapObstacleSolidCount!==solid.length||
     ud.screenGapObstacle3DCount!==scp3DObstacles.length){
   // Include a wall whenever its BOUNDS overlap the local search radius.
