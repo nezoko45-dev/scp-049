@@ -3016,17 +3016,22 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // Only scan the 90-degree FOV when an object bound is actually detected.
  const searchHalfArc=bypassActive?0:(fovObstacleDetected?fovHalfAngle:2.5*Math.PI/180);
  let bestAngle=current,bestScore=-Infinity;
+ // Track blockage duration independently for each camera section.
+ const sectionBlockedMs=ud.cameraSectionBlockedMs||(ud.cameraSectionBlockedMs=new Float32Array(49));
  for(let i=0;i<49;i++){
   const angle=searchCenter+((i/48)-.5)*searchHalfArc*2;
   const vx=Math.sin(angle),vz=Math.cos(angle);
   const endX=p.x+vx*lookAhead,endZ=p.z+vz*lookAhead;
-  // Reject any candidate whose immediate swept corridor intersects a solid
-  // AABB. This prevents scoring a direction that points straight into a prop.
-  // Treat each candidate as a forward ray through the obstacle map.
-  // Center rays remain tight; outer rays open with proximity and must have
-  // a clear swept corridor before SCP can commit to them.
+  // A section is abandoned only after its swept corridor remains blocked
+  // for 2ms. Clear sections reset immediately, preventing stale lockouts.
   const rayProbeX=p.x+vx*lookAhead,rayProbeZ=p.z+vz*lookAhead;
-  if(!scpBridgeClear(p.x,p.z,rayProbeX,rayProbeZ,radius))continue;
+  const sectionBlocked=!scpBridgeClear(p.x,p.z,rayProbeX,rayProbeZ,radius);
+  if(sectionBlocked){
+   sectionBlockedMs[i]+=frameDt*1000;
+   if(sectionBlockedMs[i]>=2)continue;
+  }else{
+   sectionBlockedMs[i]=0;
+  }
   const futureDistance=Math.hypot(target.position.x-endX,target.position.z-endZ);
   const progress=goalDistance-futureDistance;
   const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
