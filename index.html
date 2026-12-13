@@ -711,8 +711,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
   mainTimer=Math.max(0,(ud.mainSteeringTimer||0)-fd);
   const visibleCount=projected.length;
   if(visibleCount===0){mainEncounter=false;mainLockedYaw=null;mainTimer=0;ud.mainSteeringLastCount=0;}
-  else if(!mainEncounter){mainEncounter=true;mainTimer=visibleCount*.24;ud.mainSteeringLastCount=visibleCount;}
-  else if(visibleCount>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedYaw)){mainTimer+=(visibleCount-(ud.mainSteeringLastCount||0))*.24;ud.mainSteeringLastCount=visibleCount;}
+  else if(!mainEncounter){mainEncounter=true;mainTimer=visibleCount;ud.mainSteeringLastCount=visibleCount;}
+  else if(visibleCount>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedYaw)){mainTimer+=(visibleCount-(ud.mainSteeringLastCount||0));ud.mainSteeringLastCount=visibleCount;}
   ud.mainSteeringEncounter=mainEncounter;ud.mainSteeringTimer=mainTimer;
   mainLockedYaw=ud.mainSteeringLockedYaw;
   if(mainEncounter&&mainTimer<=0){mainLockedYaw=null;ud.mainSteeringLockedYaw=null;ud.mainSteeringMode='direct-chase';}
