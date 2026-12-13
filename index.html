@@ -726,7 +726,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
   const delta=Math.atan2(Math.sin(mainLockedYaw-heading),Math.cos(mainLockedYaw-heading));
   const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
   evaluate(mainLockedYaw,screenX);
- }else for(let i=0;i<arcSamples;i++){
+ }else if(mainChaser&&mainEncounter&&mainTimer<=0){evaluate(targetYaw,targetScreen);}
+ else for(let i=0;i<arcSamples;i++){
   const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
   const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
   const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
