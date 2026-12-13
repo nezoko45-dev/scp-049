@@ -706,8 +706,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   const persistence=ud.navigationVector?Math.max(-1,Math.min(1,direction.x*ud.navigationVector.x+direction.z*ud.navigationVector.z))*.08:0;
   ranked.push({direction,next,score:angularError*2.4+obstacleCost-clearance*.035-progress*.07-persistence,screenX});
  };
- for(let i=0;i<=32;i++){const screenX=-.96+i*(1.92/32);evaluate(heading+Math.atan(screenX*Math.tan(horizontalHalf)),screenX)}
- if(!ranked.length)for(let i=0;i<24;i++)evaluate(heading+i*Math.PI/12,NaN);
+ const arcObstacleCount=projected.length;
+ const arcDegrees=Math.min(60,arcObstacleCount*5),arcWidth=T.MathUtils.degToRad(arcDegrees);
+ const arcSamples=arcObstacleCount?Math.ceil(arcDegrees/5)*2+1:1;
+ ud.screenSteeringObstacleCount=arcObstacleCount;ud.screenSteeringArcDegrees=arcDegrees;
+ for(let i=0;i<arcSamples;i++){
+  const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
+  const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
+  const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
+  evaluate(yaw,screenX);
+ }
  ranked.sort((a,b)=>a.score-b.score);
  const chosen=ranked[0];
  if(!chosen){ud.navigationVector=null;ud.screenGapChoiceCache=null;v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='perspective-screen-space-no-safe-step';return false}
