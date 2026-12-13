@@ -669,7 +669,7 @@ function scpNavigationRaycast(obj,desiredX,desiredZ,obstacles,radius=.48){
  }
  return best;
 }
-function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
+function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser=false){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
@@ -691,6 +691,18 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   if(Number.isFinite(left)&&right>=-1.1&&left<=1.1&&near<42)projected.push({min:Math.max(-1.1,left),max:Math.min(1.1,right),depth:near});
  }
  const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
+ let mainTimer=0,mainLockedYaw=null,mainEncounter=false;
+ if(mainChaser){
+  mainEncounter=!!ud.mainSteeringEncounter;
+  mainTimer=Math.max(0,(ud.mainSteeringTimer||0)-fd);
+  const visibleCount=projected.length;
+  if(visibleCount===0){mainEncounter=false;mainLockedYaw=null;mainTimer=0;ud.mainSteeringLastCount=0;}
+  else if(!mainEncounter){mainEncounter=true;mainTimer=visibleCount*.24;ud.mainSteeringLastCount=visibleCount;}
+  else if(visibleCount>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedYaw)){mainTimer+=(visibleCount-(ud.mainSteeringLastCount||0))*.24;ud.mainSteeringLastCount=visibleCount;}
+  ud.mainSteeringEncounter=mainEncounter;ud.mainSteeringTimer=mainTimer;
+  mainLockedYaw=ud.mainSteeringLockedYaw;
+  if(mainEncounter&&mainTimer<=0){mainLockedYaw=null;ud.mainSteeringLockedYaw=null;ud.mainSteeringMode='direct-chase';}
+ }
  const targetScreen=T.MathUtils.clamp(Math.tan(T.MathUtils.clamp(targetDelta,-1.48,1.48))/Math.tan(horizontalHalf),-1,1),ranked=[];
  const evaluate=(yaw,screenX)=>{
   const direction={x:Math.sin(yaw),z:Math.cos(yaw)},next={x:p.x+direction.x*step,y:p.y,z:p.z+direction.z*step};
@@ -710,7 +722,11 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  const arcDegrees=arcObstacleCount*5,arcWidth=T.MathUtils.degToRad(arcDegrees);
  const arcSamples=arcObstacleCount?Math.ceil(arcDegrees/5)*2+1:1;
  ud.screenSteeringObstacleCount=arcObstacleCount;ud.screenSteeringArcDegrees=arcDegrees;
- for(let i=0;i<arcSamples;i++){
+ if(mainChaser&&mainEncounter&&mainTimer>0&&Number.isFinite(mainLockedYaw)){
+  const delta=Math.atan2(Math.sin(mainLockedYaw-heading),Math.cos(mainLockedYaw-heading));
+  const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
+  evaluate(mainLockedYaw,screenX);
+ }else for(let i=0;i<arcSamples;i++){
   const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
   const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
   const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
@@ -718,6 +734,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
  }
  ranked.sort((a,b)=>a.score-b.score);
  const chosen=ranked[0];
+ if(mainChaser&&chosen&&mainEncounter&&mainTimer>0&&!Number.isFinite(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=Math.atan2(chosen.direction.x,chosen.direction.z);ud.mainSteeringMode='locked-detour';}
+ if(mainChaser&&mainEncounter&&mainTimer>0&&!chosen){ud.navigationMode='locked-detour-blocked';v.multiplyScalar(Math.exp(-7*fd));return false;}
  if(!chosen){ud.navigationVector=null;ud.screenGapChoiceCache=null;v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='perspective-screen-space-no-safe-step';return false}
  let direction=chosen.direction,next=chosen.next;
  const previous=ud.navigationVector;
@@ -3180,7 +3198,7 @@ function frame(now){
   const targetObj=scpTarget?.obj||null;
   const targetValid=!!(targetObj&&(targetObj===playerObj||(targetObj.userData.hp>0&&!targetObj.userData.dead)));
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPWithCameraVision(bad,targetObj,3.2,dt,1.8);
+  if(targetValid)scpMoved=moveSCPWithCameraVision(bad,targetObj,3.2,dt,1.8,true);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
