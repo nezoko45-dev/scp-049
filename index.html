@@ -737,6 +737,16 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
   const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
   evaluate(yaw,screenX);
  }
+ // If the held ray is no longer usable, search the full projected arc
+ // instead of stopping the survivor/zombie in place.
+ if(mainEncounter&&mainTimer>0&&ranked.length===0){
+  for(let i=0;i<arcSamples;i++){
+   const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
+   const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
+   const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
+   evaluate(yaw,screenX);
+  }
+ }
  ranked.sort((a,b)=>a.score-b.score);
  const chosen=ranked[0];
  if(chosen&&mainEncounter&&mainTimer>0){ud.mainSteeringLockedYaw=Math.atan2(chosen.direction.x,chosen.direction.z);ud.mainSteeringMode='locked-detour';}
