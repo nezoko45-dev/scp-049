@@ -707,7 +707,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25){
   ranked.push({direction,next,score:angularError*2.4+obstacleCost-clearance*.035-progress*.07-persistence,screenX});
  };
  const arcObstacleCount=projected.length;
- const arcDegrees=Math.min(60,arcObstacleCount*5),arcWidth=T.MathUtils.degToRad(arcDegrees);
+ const arcDegrees=arcObstacleCount*5,arcWidth=T.MathUtils.degToRad(arcDegrees);
  const arcSamples=arcObstacleCount?Math.ceil(arcDegrees/5)*2+1:1;
  ud.screenSteeringObstacleCount=arcObstacleCount;ud.screenSteeringArcDegrees=arcDegrees;
  for(let i=0;i<arcSamples;i++){
