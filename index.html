@@ -725,8 +725,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(mainChaser&&mainEncounter&&mainTimer>0&&Number.isFinite(mainLockedYaw)){
   const delta=Math.atan2(Math.sin(mainLockedYaw-heading),Math.cos(mainLockedYaw-heading));
   const screenX=T.MathUtils.clamp(Math.tan(delta)/Math.tan(horizontalHalf),-1,1);
-  evaluate(mainLockedYaw,screenX);
- }else if(mainChaser&&mainEncounter&&mainTimer<=0){evaluate(targetYaw,targetScreen);}
+  const rayChoice=scpNavigationRaycast(obj,Math.sin(mainLockedYaw),Math.cos(mainLockedYaw),obstacles,.68);
+  if(rayChoice){const rayYaw=Math.atan2(rayChoice.x,rayChoice.z);evaluate(rayYaw,screenX);ud.mainSteeringRayDistance=rayChoice.rayDistance;ud.mainSteeringRaySection=rayChoice.section;}
+ }else if(mainChaser&&mainEncounter&&mainTimer<=0){
+  const targetRay=scpTargetRaycast(obj,target,obstacles);ud.mainSteeringTargetRayClear=targetRay.clear;
+  if(targetRay.clear)evaluate(targetYaw,targetScreen);
+  else{const rayChoice=scpNavigationRaycast(obj,dx/(distance||1),dz/(distance||1),obstacles,.68);if(rayChoice)evaluate(Math.atan2(rayChoice.x,rayChoice.z),targetScreen);}
+ }
  else for(let i=0;i<arcSamples;i++){
   const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
   const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
@@ -735,7 +740,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  }
  ranked.sort((a,b)=>a.score-b.score);
  const chosen=ranked[0];
- if(mainChaser&&chosen&&mainEncounter&&mainTimer>0&&!Number.isFinite(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=Math.atan2(chosen.direction.x,chosen.direction.z);ud.mainSteeringMode='locked-detour';}
+ if(mainChaser&&chosen&&mainEncounter&&mainTimer>0){ud.mainSteeringLockedYaw=Math.atan2(chosen.direction.x,chosen.direction.z);ud.mainSteeringMode='locked-detour';}
  if(mainChaser&&mainEncounter&&mainTimer>0&&!chosen){ud.navigationMode='locked-detour-blocked';v.multiplyScalar(Math.exp(-7*fd));return false;}
  if(!chosen){ud.navigationVector=null;ud.screenGapChoiceCache=null;v.multiplyScalar(Math.exp(-7*fd));ud.navigationMode='perspective-screen-space-no-safe-step';return false}
  let direction=chosen.direction,next=chosen.next;
