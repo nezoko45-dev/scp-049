@@ -729,8 +729,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
   if(rayChoice){const rayYaw=Math.atan2(rayChoice.x,rayChoice.z);evaluate(rayYaw,screenX);ud.mainSteeringRayDistance=rayChoice.rayDistance;ud.mainSteeringRaySection=rayChoice.section;}
  }else if(mainChaser&&mainEncounter&&mainTimer<=0){
   const targetRay=scpTargetRaycast(obj,target,obstacles);ud.mainSteeringTargetRayClear=targetRay.clear;
-  if(targetRay.clear)evaluate(targetYaw,targetScreen);
-  else{const rayChoice=scpNavigationRaycast(obj,dx/(distance||1),dz/(distance||1),obstacles,.68);if(rayChoice)evaluate(Math.atan2(rayChoice.x,rayChoice.z),targetScreen);}
+  evaluate(targetYaw,targetScreen);
  }
  else for(let i=0;i<arcSamples;i++){
   const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
