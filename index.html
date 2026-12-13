@@ -459,10 +459,19 @@ function scpCandidateSegmentClear(a,b,obstacles,radius=.58,obj=null){
  return true;
 }
 function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
- // Every proposed movement is checked across the complete swept body path.
- // The caller supplies a bounds-overlap broad phase containing all nearby
- // registered colliders, including long walls whose centers are farther away.
+ // Sweep the complete body path. If an NPC starts overlapped, permit only
+ // motion that steadily reduces its penetration until it clears the solid.
  const dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),steps=Math.max(2,Math.ceil(length/.12));
+ const overlaps=[];
+ for(const o of obstacles){
+  if(scp3DIsStairTreadObstacle(o))continue;
+  const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
+  if(a.y+1.9<=bottom||a.y>=top)continue;
+  const halfW=Math.max(0,o.w||0)*.5+radius,halfD=Math.max(0,o.d||0)*.5+radius;
+  const px=halfW-Math.abs(a.x-o.x),pz=halfD-Math.abs(a.z-o.z);
+  if(px>0&&pz>0)overlaps.push({o,halfW,halfD,penetration:Math.min(px,pz)});
+ }
+ const previous=new Map(overlaps.map(v=>[v.o,v.penetration]));
  for(let i=1;i<=steps;i++){
   const t=i/steps,x=a.x+dx*t,z=a.z+dz*t;
   for(const o of obstacles){
@@ -470,7 +479,12 @@ function scpNPCMovementSweepClear(a,b,obstacles,radius=.68,obj=null){
    const bottom=o.y-o.h*.5,top=o.y+o.h*.5;
    if(a.y+1.9<=bottom||a.y>=top)continue;
    const halfW=Math.max(0,o.w||0)*.5+radius,halfD=Math.max(0,o.d||0)*.5+radius;
-   if(Math.abs(x-o.x)<=halfW&&Math.abs(z-o.z)<=halfD)return false;
+   const px=halfW-Math.abs(x-o.x),pz=halfD-Math.abs(z-o.z);
+   if(px>0&&pz>0){
+    const prior=previous.get(o);
+    if(prior===undefined||Math.min(px,pz)>=prior-1e-4)return false;
+    previous.set(o,Math.min(px,pz));
+   }else if(previous.has(o))previous.delete(o);
   }
   if(obj&&scpVisionWalkableAt(obj,x,z)===false)return false;
  }
