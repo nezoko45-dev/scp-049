@@ -710,7 +710,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y);
  let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
  const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>1.25;
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.48){ud.scpVisibleMeshWaypoint=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null}
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.16){ud.scpVisibleMeshWaypoint=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null}
  if(!waypoint&&(!scan||targetMoved)){
   // Begin at SCP's current navmesh triangle and scan only its connected neighbors.
   let current=scpFindClippedTriangle(p.x,p.z);
@@ -738,7 +738,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    neighbors.sort((a,b)=>Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z)-Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z));
    neighbors.splice(8);
   }
-  scan={neighbors,index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,currentId:current?.id??-1};
+  scan={neighbors,index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,currentId:current?.id??-1,previousTriangleId:ud.scpVisibleMeshLastTriangleId??-1};
   ud.scpVisibleMeshScan=scan;
  }
  scan=ud.scpVisibleMeshScan;
@@ -747,7 +747,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   while(scan.index<scan.neighbors.length&&checked<3){
    const candidate=scan.neighbors[scan.index++];checked++;
    const tri=candidate.tri,x=tri.x,z=tri.z,fromActor=Math.hypot(x-p.x,z-p.z);
-   if(fromActor<.12||fromActor>5.5||!scpClippedNavInside(x,z,tri.level))continue;
+   if(fromActor<.12||fromActor>5.5||!scpClippedNavInside(x,z,tri.level))continue;\n   if(tri.id===scan.previousTriangleId)continue;
    if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.18,tri.level))continue;
    const sample=new T.Vector3(x,tri.level+.08,z);
    // Keep the real perspective camera aimed toward the chase target. Project
@@ -795,11 +795,11 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    if(score<scan.bestScore){scan.bestScore=score;scan.best={x,z,triangleId:tri.id}}
   }
   if(scan.index>=scan.neighbors.length){
-   if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
+   if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshLastTriangleId=scan.currentId;ud.scpVisibleMeshWaypointTriangleId=scan.best.triangleId;ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
    else{
     const fallback=scan.neighbors.find(n=>scpClippedNavSegmentClear(p.x,p.z,n.tri.x,n.tri.z,.14,n.tri.level));
-    if(fallback){waypoint={x:fallback.tri.x,z:fallback.tri.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
-    else{ud.scpVisibleMeshScan=null;ud.navigationMode='perspective-camera-navmesh-no-reachable-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false}
+    if(fallback&&Math.hypot(target.position.x-fallback.tri.x,target.position.z-fallback.tri.z)<Math.hypot(target.position.x-p.x,target.position.z-p.z)-.08){waypoint={x:fallback.tri.x,z:fallback.tri.z};ud.scpVisibleMeshLastTriangleId=scan.currentId;ud.scpVisibleMeshWaypointTriangleId=fallback.tri.id;ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
+    else{ud.scpVisibleMeshScan=null;ud.navigationMode='perspective-camera-navmesh-no-forward-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false}
    }
   }else{
    ud.navigationMode='perspective-camera-scanning-navmesh';
