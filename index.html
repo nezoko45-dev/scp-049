@@ -707,92 +707,100 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68;
  const cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
  cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);
- // A stable forward-view camera discovers which world objects are actually
- // visible. The candidate camera then turns to inspect each generated point.
  const viewCam=ud.candidateViewCamera||(ud.candidateViewCamera=new T.PerspectiveCamera(100,1.5,.12,42));
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
  viewCam.position.set(p.x,p.y+1.25,p.z);viewCam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
- // Keep the inspection camera aimed at the current world-space candidate.
  if(!ud.scpCandidateScan){cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ')}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
- let waypoint=ud.scpCandidateWaypoint;
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;waypoint=null}
- if(direct){waypoint=null;ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null}
- const scanTargetMoved=ud.scpCandidateScan?.done&&Math.hypot(target.position.x-ud.scpCandidateScan.targetX,target.position.z-ud.scpCandidateScan.targetZ)>2;
- if(!direct&&!waypoint&&(!ud.scpCandidateScan||scanTargetMoved)){
-  // Begin a sequential camera scan. Candidates are generated and inspected
-  // one at a time; the best reachable route is retained until the scan ends.
-  ud.scpCandidateWaypoint=null;
-  ud.scpCandidateScan={obstacleIndex:0,angleIndex:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,done:false};
+ let scan=ud.scpCandidateScan,waypoint=ud.scpCandidateWaypoint;
+ const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>2;
+ if(direct){ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;waypoint=null;scan=null}
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){
+  if(scan?.route?.length){
+   scan.route.shift();
+   waypoint=scan.route[0]||null;
+   ud.scpCandidateWaypoint=waypoint;
+   if(!waypoint){ud.scpCandidateScan=null;scan=null}
+  }else{ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;waypoint=null;scan=null}
  }
- const scan=ud.scpCandidateScan;
- if(!direct&&!waypoint&&scan&&!scan.done){
-  let candidate=null;
-  while(scan.obstacleIndex<obstacles.length&&!candidate){
-   const o=obstacles[scan.obstacleIndex];
-   if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05){scan.obstacleIndex++;scan.angleIndex=0;continue}
-   // Only create world-space candidates around objects inside the forward
-   // perspective camera's actual view volume, not every nearby map obstacle.
-   const objectPoint=new T.Vector3(o.x,o.y,o.z).project(viewCam);
-   const objectVisible=objectPoint.z>=-1&&objectPoint.z<=1&&
-    objectPoint.x>=-1.08&&objectPoint.x<=1.08&&objectPoint.y>=-1.08&&objectPoint.y<=1.08;
-   if(!objectVisible){scan.obstacleIndex++;scan.angleIndex=0;continue}
-   const a=scan.angleIndex*Math.PI/8,pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
-   candidate={x:o.x+Math.cos(a)*rx,z:o.z+Math.sin(a)*rz,source:o};
-   scan.angleIndex++;
-   if(scan.angleIndex>=16){scan.angleIndex=0;scan.obstacleIndex++}
+ if(!direct&&!waypoint&&(!scan||targetMoved)){
+  // Sort visible obstacles from nearest to farthest along the chase direction.
+  // Each obstacle receives exactly one candidate; its side alternates to form
+  // a left-right zigzag corridor through the visible environment.
+  const forward={x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
+  const side={x:-forward.z,z:forward.x};
+  const visible=[];
+  for(const o of obstacles){
+   if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+   const center=new T.Vector3(o.x,o.y,o.z),q=center.clone().project(viewCam);
+   if(q.z< -1||q.z>1||Math.abs(q.x)>1.08||Math.abs(q.y)>1.08)continue;
+   const along=(o.x-p.x)*forward.x+(o.z-p.z)*forward.z;
+   if(along<-.25)continue;
+   visible.push({o,along});
   }
-  if(candidate){
-   // A candidate must be inside the original forward-facing world view
-   // BEFORE the inspection camera turns toward it. This prevents the old
-   // tautological test where aiming at a candidate made every candidate
-   // appear visible. Then inspect it with the rotating candidate camera.
+  visible.sort((a,b)=>a.along-b.along);
+  scan={obstacles:visible.map(v=>v.o),obstacleIndex:0,route:[],targetX:target.position.x,targetZ:target.position.z,done:false};
+  ud.scpCandidateScan=scan;ud.scpCandidateWaypoint=null;waypoint=null;
+ }
+ scan=ud.scpCandidateScan;
+ if(!direct&&!waypoint&&scan&&!scan.done){
+  const index=scan.obstacleIndex;
+  if(index<scan.obstacles.length){
+   const o=scan.obstacles[index],forward={x:Math.sin(targetYaw),z:Math.cos(targetYaw)},side={x:-forward.z,z:forward.x};
+   const sign=index%2===0?1:-1;
+   // Project the obstacle's rectangular footprint onto the alternating side axis.
+   const sideExtent=Math.abs(side.x)*o.w*.5+Math.abs(side.z)*o.d*.5;
+   const offset=sideExtent+radius+.42;
+   const candidate={x:o.x+side.x*sign*offset,z:o.z+side.z*sign*offset};
    const worldCandidate=new T.Vector3(candidate.x,p.y+.8,candidate.z);
-   const viewProjection=worldCandidate.clone().project(viewCam);
-   const candidateVisible=viewProjection.z>=-1&&viewProjection.z<=1&&
-    Math.abs(viewProjection.x)<=1&&Math.abs(viewProjection.y)<=1;
+   const projected=worldCandidate.clone().project(viewCam);
+   const visible=projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
    cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);
    ensureSCPCandidateFrustumHelper(obj,cam);
-   const endpoint={x:candidate.x,y:p.y,z:candidate.z};
    const pointClear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj);
-   const approachClear=scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj);
+   const previous=scan.route.length?{x:scan.route[scan.route.length-1].x,y:p.y,z:scan.route[scan.route.length-1].z}:p;
+   const connectionClear=scpCandidateSegmentClear(previous,{x:candidate.x,y:p.y,z:candidate.z},obstacles,radius,obj);
    (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({
-    x:candidate.x,z:candidate.z,visible:candidateVisible,pointClear,approachClear,
-    accepted:candidateVisible&&pointClear&&approachClear,scannedAt:performance.now()
+    x:candidate.x,z:candidate.z,objectIndex:index,side:sign>0?'left':'right',
+    visible,pointClear,connectionClear,accepted:visible&&pointClear&&connectionClear,scannedAt:performance.now()
    });
-   const reachable=candidateVisible&&pointClear&&approachClear;
-   if(reachable){
-    const head=Math.hypot(candidate.x-p.x,candidate.z-p.z);
-    const tail=Math.hypot(target.position.x-candidate.x,target.position.z-candidate.z);
-    const candidateYaw=Math.atan2(candidate.x-p.x,candidate.z-p.z);
-    const angle=Math.atan2(Math.sin(candidateYaw-targetYaw),Math.cos(candidateYaw-targetYaw));
-    const onwardClear=scpCandidateSegmentClear(endpoint,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
-    const score=head+tail*1.08+angle*angle*.18+(onwardClear?0:2.25);
-    if(score<scan.bestScore){scan.bestScore=score;scan.best={x:candidate.x,z:candidate.z,onwardClear}}
-   }
-   ud.navigationMode='camera-scanning-one-candidate';v.set(0,0,0);
+   if(visible&&pointClear&&connectionClear)scan.route.push(candidate);
+   scan.obstacleIndex++;
+   ud.navigationMode=visible&&pointClear&&connectionClear?'camera-zigzag-candidate-accepted':'camera-zigzag-candidate-rejected';
+   v.set(0,0,0);
    return false;
   }
-  // Finish only after every candidate has been inspected individually.
   scan.done=true;
-  if(scan.best){
-   waypoint={x:scan.best.x,z:scan.best.z};
-   ud.scpCandidateWaypoint=waypoint;
-   ud.navigationMode='camera-selected-best-object-candidate';
+  if(scan.route.length){
+   waypoint=scan.route[0];ud.scpCandidateWaypoint=waypoint;
+   ud.navigationMode='camera-zigzag-route-ready';
+  }else{
+   ud.scpCandidateScan=null;scan=null;
   }
  }
  if(!direct&&!waypoint){
-  ud.navigationMode='waiting-for-clear-object-candidate';
-  v.multiplyScalar(Math.exp(-7*fd));return false
+  // No visible, clear candidate chain yet: keep scanning on the next update.
+  if(!ud.scpCandidateScan){
+   ud.navigationMode='waiting-for-visible-clear-candidates';
+   v.multiplyScalar(Math.exp(-7*fd));return false;
+  }
+  if(ud.scpCandidateScan.done){
+   ud.scpCandidateScan=null;
+   ud.navigationMode='no-visible-clear-candidate-chain';
+  }
+  v.multiplyScalar(Math.exp(-7*fd));return false;
  }
  const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
  if(wd<.05){ud.scpCandidateWaypoint=null;return false}
  const step=Math.min(speed*fd,wd,1.05),len=wd||1,mx=wx/len,mz=wz/len,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
- if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;ud.navigationMode='candidate-step-blocked';v.multiplyScalar(Math.exp(-7*fd));return false}
+ if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){
+  ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;ud.navigationMode='candidate-step-blocked';v.multiplyScalar(Math.exp(-7*fd));return false
+ }
  ud.navigationVector={x:mx,z:mz};p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
- ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=obstacles.length;ud.navigationMode=waypoint?'camera-object-candidate-waypoint':'direct-camera-chase';return step>.0001;
+ ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=obstacles.length;
+ ud.navigationMode=waypoint?'camera-zigzag-candidate-follow':'direct-camera-chase';return step>.0001;
 }
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
