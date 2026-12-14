@@ -687,8 +687,14 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),step=Math.min(speed*fd,distance,1.05);
  let steeringYaw=targetYaw;
  if(obj===bad){
-  const udTrail=ud,same=udTrail.cameraTrailGoal&&Math.hypot(udTrail.cameraTrailGoal.x-target.position.x,udTrail.cameraTrailGoal.z-target.position.z)<1.1;
-  if(!udTrail.cameraTrail?.length||(udTrail.cameraTrailDrawn&&!same)){udTrail.cameraTrail=buildSCPBossCameraTrail(obj,target,obstacles,.68);udTrail.cameraTrailIndex=0;udTrail.cameraTrailGoal={x:target.position.x,z:target.position.z};udTrail.cameraTrailRefresh=.22;udTrail.cameraTrailDrawn=false;udTrail.cameraTrailReadyAt=0;}
+  const udTrail=ud;
+  const newTarget=udTrail.cameraTrailTargetRef!==target;
+  if(!udTrail.cameraTrail?.length||newTarget){
+   udTrail.cameraTrail=buildSCPBossCameraTrail(obj,target,obstacles,.68);udTrail.cameraTrailIndex=0;
+   udTrail.cameraTrailGoal={x:target.position.x,z:target.position.z};udTrail.cameraTrailTargetRef=target;
+   udTrail.cameraTrailRefresh=.22;udTrail.cameraTrailDrawn=false;udTrail.cameraTrailReadyAt=0;
+  }
+  if(udTrail.cameraTrail?.length)udTrail.cameraTrail[udTrail.cameraTrail.length-1]={x:target.position.x,z:target.position.z};
   udTrail.cameraTrailRefresh=Math.max(0,(udTrail.cameraTrailRefresh||0)-fd);
   let ti=udTrail.cameraTrailIndex||0;while(ti<udTrail.cameraTrail.length-1&&Math.hypot(udTrail.cameraTrail[ti].x-p.x,udTrail.cameraTrail[ti].z-p.z)<.62)ti++;udTrail.cameraTrailIndex=ti;
   const wp=udTrail.cameraTrail[ti]||{x:target.position.x,z:target.position.z};steeringYaw=Math.atan2(wp.x-p.x,wp.z-p.z);updateSCPBossTrailMonitor(obj,obstacles);if(!udTrail.cameraTrailDrawn){udTrail.cameraTrailReadyAt=udTrail.cameraTrailReadyAt||performance.now()+700;if(performance.now()<udTrail.cameraTrailReadyAt){v.multiplyScalar(Math.exp(-6*fd));return false;}udTrail.cameraTrailDrawn=true;}
