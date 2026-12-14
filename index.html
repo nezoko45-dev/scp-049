@@ -699,6 +699,65 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
  }
  return best?Math.atan2(best.x-p.x,best.z-p.z):goalYaw;
 }
+// SCP-049 scans the already-clipped polygon navigation surface through its
+// forward perspective camera. Obstacle cutouts are absent from the walkable
+// triangles, so only visible, connected floor-mesh samples can become waypoints.
+function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
+ const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05));
+ let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
+ const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>1.5;
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.72){ud.scpVisibleMeshWaypoint=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null}
+ if(!waypoint&&(!scan||targetMoved)){
+  scan={index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z};
+  ud.scpVisibleMeshScan=scan;
+ }
+ scan=ud.scpVisibleMeshScan;
+ if(!waypoint&&scan){
+  let checked=0;
+  while(scan.index<scpClippedNavTriangles.length&&checked<18){
+   const tri=scpClippedNavTriangles[scan.index++];checked++;
+   const x=(tri.points[0].x+tri.points[1].x+tri.points[2].x)/3;
+   const z=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;
+   const dx=x-p.x,dz=z-p.z,fromActor=Math.hypot(dx,dz);
+   if(fromActor<.9||fromActor>22)continue;
+   const sample=new T.Vector3(x,p.y+.08,z),projected=sample.clone().project(viewCam);
+   if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)continue;
+   // A triangle is a valid visible floor patch only if its center and at least
+   // two vertices are in the camera frustum; holes remain excluded by triangulation.
+   let visibleCorners=0;
+   for(const corner of tri.points){
+    const q=new T.Vector3(corner.x,p.y+.08,corner.z).project(viewCam);
+    if(q.z>=-1&&q.z<=1&&Math.abs(q.x)<=1&&Math.abs(q.y)<=1)visibleCorners++;
+   }
+   if(visibleCorners<2||!scpClippedNavInside(x,z))continue;
+   if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.28))continue;
+   const targetDistance=Math.hypot(target.position.x-x,target.position.z-z);
+   const currentTargetDistance=Math.hypot(target.position.x-p.x,target.position.z-p.z);
+   if(targetDistance>currentTargetDistance-.12)continue;
+   const score=fromActor*.72+targetDistance*.9;
+   if(score<scan.bestScore){scan.bestScore=score;scan.best={x,z,triangleId:tri.id}}
+  }
+  cam.lookAt(scan.best?.x??target.position.x,p.y+.8,scan.best?.z??target.position.z);
+  cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
+  ud.navigationMode='camera-scanning-clipped-polygon-mesh';
+  if(scan.index>=scpClippedNavTriangles.length){
+   if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
+   else{ud.scpVisibleMeshScan=null;ud.navigationMode='no-visible-walkable-mesh-patch';ud.velocity?.multiplyScalar(Math.exp(-7*fd));return false}
+  }else{ud.velocity?.multiplyScalar(Math.exp(-7*fd));return false}
+ }
+ waypoint=ud.scpVisibleMeshWaypoint||waypoint;
+ if(!waypoint)return false;
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.05){ud.scpVisibleMeshWaypoint=null;return false}
+ const step=Math.min(speed*fd,distance,1.05),nx=p.x+dx/distance*step,nz=p.z+dz/distance*step;
+ if(!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.24)||!scpNPCMovementSweepClear(p,{x:nx,y:p.y,z:nz},obstacles,radius,obj)){
+  ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null;ud.navigationMode='visible-mesh-step-blocked';ud.velocity?.multiplyScalar(Math.exp(-7*fd));return false
+ }
+ p.x=nx;p.z=nz;const mx=dx/distance,mz=dz/distance;
+ ud.navigationVector={x:mx,z:mz};ud.velocity||(ud.velocity=new T.Vector3());ud.velocity.set(mx*speed,0,mz*speed);
+ turnSCPTowardMove(obj,mx,mz,dt,ud);ud.perspectiveObjectCount=obstacles.length;
+ ud.navigationMode='following-camera-visible-polygon-mesh';return step>.0001;
+}
 function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser=false){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
@@ -714,6 +773,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!ud.scpCandidateScan){cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ')}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
+ if(mainChaser&&!direct&&scpClippedNavTriangles.length)return moveSCPByVisibleClippedMesh(obj,target,speed,fd,obstacles,radius,cam,viewCam);
+ if(direct){ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null}
  let scan=ud.scpCandidateScan,waypoint=ud.scpCandidateWaypoint;
  const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>2;
  if(direct){ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;waypoint=null;scan=null}
