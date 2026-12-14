@@ -704,73 +704,24 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false;}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false;}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),step=Math.min(speed*fd,distance,1.05);
- let steeringYaw=scpVisibleObstacleRingYaw(obj,target,obstacles,.68);
- if(obj===bad){
-  const udTrail=ud;
-  const newTarget=udTrail.cameraTrailTargetRef!==target;
-  if(!udTrail.cameraTrail?.length||newTarget){
-   udTrail.cameraTrail=buildSCPBossCameraTrail(obj,target,obstacles,.68);udTrail.cameraTrailIndex=0;
-   udTrail.cameraTrailGoal={x:target.position.x,z:target.position.z};udTrail.cameraTrailTargetRef=target;
-   udTrail.cameraTrailRefresh=.22;udTrail.cameraTrailDrawn=false;udTrail.cameraTrailReadyAt=0;
-  }
-  if(udTrail.cameraTrail?.length)udTrail.cameraTrail[udTrail.cameraTrail.length-1]={x:target.position.x,z:target.position.z};
-  udTrail.cameraTrailRefresh=Math.max(0,(udTrail.cameraTrailRefresh||0)-fd);
-  let ti=udTrail.cameraTrailIndex||0;while(ti<udTrail.cameraTrail.length-1&&Math.hypot(udTrail.cameraTrail[ti].x-p.x,udTrail.cameraTrail[ti].z-p.z)<.62)ti++;udTrail.cameraTrailIndex=ti;
-  const wp=udTrail.cameraTrail[ti]||{x:target.position.x,z:target.position.z};steeringYaw=Math.atan2(wp.x-p.x,wp.z-p.z);updateSCPBossTrailMonitor(obj,obstacles);if(!udTrail.cameraTrailDrawn){udTrail.cameraTrailReadyAt=udTrail.cameraTrailReadyAt||performance.now()+700;if(performance.now()<udTrail.cameraTrailReadyAt){v.multiplyScalar(Math.exp(-6*fd));return false;}udTrail.cameraTrailDrawn=true;}
- }
- const camera=ud.navigationPerspectiveCamera||(ud.navigationPerspectiveCamera=new T.PerspectiveCamera(100,1.5,.12,42));
- camera.aspect=1.5;camera.fov=100;camera.near=.12;camera.far=42;
- camera.position.set(p.x,p.y+1.25,p.z);camera.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const point=new T.Vector3();let count=0;
- for(const o of obstacles){
-  if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  point.set(o.x,o.y,o.z).project(camera);
-  if(point.z>=-1&&point.z<=1&&Math.abs(point.x)<=1&&Math.abs(point.y)<=1)count++;
- }
- ud.perspectiveObjectCount=count;ud.screenSteeringObstacleCount=count;
- let timer=Math.max(0,(ud.mainSteeringTimer||0)-fd),last=ud.mainSteeringLastCount||0;
- if(count===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedYaw=null;timer=0;last=0;}
- else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;timer=count;last=count;}
- else if(count>last){timer+=count-last;last=count;}
- ud.mainSteeringLastCount=last;ud.mainSteeringTimer=timer;ud.mainSteeringTimeBudget=count;
- const canMove=yaw=>{
-  const d={x:Math.sin(yaw),z:Math.cos(yaw)},next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
-  return scpNPCMovementSweepClear(p,next,obstacles,.68,obj)?d:null;
- };
- let direction=null,lockedYaw=ud.mainSteeringLockedYaw;
- if(obj!==bad&&count>0&&timer>0&&Number.isFinite(lockedYaw)){
-  direction=canMove(lockedYaw);
-  if(!direction){ud.mainSteeringLockedYaw=null;ud.mainSteeringMode='collision-blocked-reselect';}
- }
- if(!direction){
-  const direct=canMove(steeringYaw);
-  if(direct){direction=direct;ud.navigationMode='direct-trail-chase';}
-  else{
-   let best=null,bestScore=-Infinity;
-   for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
-    const yaw=steeringYaw+T.MathUtils.degToRad(degrees),d={x:Math.sin(yaw),z:Math.cos(yaw)},next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
-    if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj))continue;
-    const alignment=(d.x*dx+d.z*dz)/(distance||1),score=alignment*3-Math.abs(degrees)*.002;
-    if(score>bestScore){bestScore=score;best={x:d.x,z:d.z,yaw};}
-   }
-   if(best){direction={x:best.x,z:best.z};ud.navigationMode='collision-detour';}
-  }
-  if(direction&&count>0&&timer>0){ud.mainSteeringLockedYaw=Math.atan2(direction.x,direction.z);ud.mainSteeringMode='locked-collision-detour';}
- }
- if(!direction){ud.navigationMode='no-safe-collision-step';v.multiplyScalar(Math.exp(-7*fd));return false;}
- const previous=ud.navigationVector,blend=previous?1-Math.exp(-fd*5.5):1;
- let mx=previous?previous.x+(direction.x-previous.x)*blend:direction.x;
- let mz=previous?previous.z+(direction.z-previous.z)*blend:direction.z;
- const ml=Math.hypot(mx,mz)||1;mx/=ml;mz/=ml;
- let next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
- if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){mx=direction.x;mz=direction.z;next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};}
- if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){ud.navigationMode='collision-guard-stop';v.multiplyScalar(Math.exp(-7*fd));return false;}
- ud.navigationVector={x:mx,z:mz};p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);
- turnSCPTowardMove(obj,mx,mz,dt,ud);
- ud.navigationMode=count>0&&timer>0?'perspective-object-count-lock':'direct-ray-chase';
- if(typeof scpRayGizmos!=='undefined'&&scpRayGizmos)drawSCPSteeringVectors(obj);
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),step=Math.min(speed*fd,distance-stopDistance,1.05),radius=.68,look=Math.min(3.2,Math.max(1.8,distance));
+ const camera=ud.clearSpaceLookCamera||(ud.clearSpaceLookCamera=new T.PerspectiveCamera(100,1.5,.12,42));
+ camera.aspect=1.5;camera.fov=100;camera.near=.12;camera.far=42;camera.position.set(p.x,p.y+1.25,p.z);
+ const clearAt=yaw=>scpNPCMovementSweepClear(p,{x:p.x+Math.sin(yaw)*look,y:p.y,z:p.z+Math.cos(yaw)*look},obstacles,radius,obj);
+ let scanYaw=Number.isFinite(ud.clearSpaceScanYaw)?ud.clearSpaceScanYaw:targetYaw;
+ if(clearAt(targetYaw)){scanYaw=targetYaw;ud.clearSpaceScanning=false;}
+ else if(!clearAt(scanYaw)){ud.clearSpaceScanning=true;scanYaw+=fd*5.2;if(scanYaw-targetYaw>Math.PI*2)scanYaw=targetYaw;for(let i=0;i<3&&!clearAt(scanYaw);i++)scanYaw+=fd*5.2;}
+ camera.rotation.set(-.12,scanYaw+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ ud.clearSpaceScanYaw=scanYaw;
+ if(!clearAt(scanYaw)){ud.navigationMode='camera-looking-for-clear-space';v.multiplyScalar(Math.exp(-7*fd));return false;}
+ const dir={x:Math.sin(scanYaw),z:Math.cos(scanYaw)},next={x:p.x+dir.x*step,y:p.y,z:p.z+dir.z*step};
+ if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){ud.clearSpaceScanning=true;ud.navigationMode='camera-looking-for-clear-space';v.multiplyScalar(Math.exp(-7*fd));return false;}
+ const previous=ud.navigationVector,blend=previous?1-Math.exp(-fd*6):1;let mx=previous?previous.x+(dir.x-previous.x)*blend:dir.x,mz=previous?previous.z+(dir.z-previous.z)*blend:dir.z;
+ const ml=Math.hypot(mx,mz)||1;mx/=ml;mz/=ml;let moved={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
+ if(!scpNPCMovementSweepClear(p,moved,obstacles,radius,obj)){mx=dir.x;mz=dir.z;moved=next;}
+ if(!scpNPCMovementSweepClear(p,moved,obstacles,radius,obj)){ud.navigationMode='camera-looking-for-clear-space';v.multiplyScalar(Math.exp(-7*fd));return false;}
+ ud.navigationVector={x:mx,z:mz};p.x=moved.x;p.z=moved.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
+ ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=obstacles.length;ud.navigationMode=ud.clearSpaceScanning?'perspective-camera-clear-space-scan':'direct-camera-chase';
  return step>.0001;
 }
 
