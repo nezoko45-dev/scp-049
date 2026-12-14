@@ -733,7 +733,8 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
     neighbors.push({tri:{id:objectCandidateId--,x,z,level:p.y,generated:true,aroundObject:true,objectX:o.x,objectZ:o.z},connected:false,aroundObject:true});
    }
   }
-  neighbors.sort((a,b)=>{\n   if(!!a.aroundObject!==!!b.aroundObject)return a.aroundObject?-1:1;
+  neighbors.sort((a,b)=>{
+   if(!!a.aroundObject!==!!b.aroundObject)return a.aroundObject?-1:1;
    const da=Math.hypot(a.tri.x-p.x,a.tri.z-p.z),db=Math.hypot(b.tri.x-p.x,b.tri.z-p.z);
    const ta=Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z),tb=Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z);
    return (ta+da*.16)-(tb+db*.16);
