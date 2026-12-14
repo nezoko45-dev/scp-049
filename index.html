@@ -705,7 +705,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;return false}
  const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),radius=.68,cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
- cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpNPCMovementSweepClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
  let waypoint=ud.scpCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
@@ -730,7 +730,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const scan=ud.scpCandidateScan;
  if(!direct&&!waypoint&&scan){
   if(scan.index<scan.items.length){
-   const candidate=scan.items[scan.index];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);
+   const candidate=scan.items[scan.index];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
    const view=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam);
    scan.timer+=fd;if(scan.timer>=.12){const endpoint={x:candidate.x,y:p.y,z:candidate.z};if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}
    ud.navigationMode='camera-scanning-object-candidates';v.set(0,0,0);return false;
@@ -1681,6 +1681,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   }
   return ud[key];
  }
+ function ensureSCPCandidateFrustumHelper(obj,camera){const ud=obj.userData||(obj.userData={});if(!camera)return;if(!ud.candidateFrustumHelper){ud.candidateFrustumHelper=new T.CameraHelper(camera);ud.candidateFrustumHelper.name='SCPCandidateCameraFrustum';ud.candidateFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);scene.add(ud.candidateFrustumHelper);scpSensorCameraHelpers.add(ud.candidateFrustumHelper)}ud.candidateFrustumHelper.visible=scpSensorCameraGizmosVisible;ud.candidateFrustumHelper.update();}
  function setSCPSensorCameraGizmosVisible(visible){
   scpSensorCameraGizmosVisible=!!visible;
   for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;
