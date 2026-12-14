@@ -747,8 +747,10 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
     const q=new T.Vector3(corner.x,tri.level+.08,corner.z).project(viewCam);
     if(q.z>=-1&&q.z<=1&&Math.abs(q.x)<=1&&Math.abs(q.y)<=1)visibleCorners++;
    }
-   if(visibleCorners<2||!scpClippedNavInside(x,z))continue;
-   if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.28))continue;
+   if(visibleCorners<2||!scpClippedNavInside(x,z,tri.level))continue;
+   // Frustum inclusion alone is not visibility: reject this navmesh patch if any wall/prop blocks the camera-to-floor ray.
+   if(!scpCameraRayClearToNavPoint(viewCam,sample,obstacles))continue;
+   if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.28,tri.level))continue;
    const targetDistance=Math.hypot(target.position.x-x,target.position.z-z);
    const currentTargetDistance=Math.hypot(target.position.x-p.x,target.position.z-p.z);
    if(targetDistance>currentTargetDistance-.12)continue;
@@ -781,7 +783,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;return false}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68;
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,26),targetYaw=Math.atan2(dx,dz),radius=.68;
  const cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
  cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);
  const viewCam=ud.candidateViewCamera||(ud.candidateViewCamera=new T.PerspectiveCamera(100,1.5,.12,42));
