@@ -729,17 +729,28 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  }
  const scan=ud.scpCandidateScan;
  if(!direct&&!waypoint&&scan){
-  // Validate up to 24 candidates per frame; the former 120ms delay per
-  // candidate could leave survivors stationary for many seconds.
-  const batchEnd=Math.min(scan.items.length,scan.index+8);
-  while(scan.index<batchEnd&&!scan.best){
-   const candidate=scan.items[scan.index++];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
-   const view=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam),endpoint={x:candidate.x,y:p.y,z:candidate.z};
-   if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj))scan.best=candidate;
+  // Actively sweep the candidate camera across the full candidate set:
+  // one candidate per frame keeps each turn visible in the frustum gizmo.
+  // Do not stop at the first clear point; score every clear candidate and
+  // commit only after the camera has completed its scan.
+  if(scan.index<scan.items.length){
+   const candidate=scan.items[scan.index++];
+   cam.lookAt(candidate.x,p.y+.8,candidate.z);
+   cam.updateMatrixWorld(true);
+   ensureSCPCandidateFrustumHelper(obj,cam);
+   const endpoint={x:candidate.x,y:p.y,z:candidate.z};
+   const clear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
+    scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj);
+   if(clear&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;
+   ud.navigationMode='camera-scanning-object-candidates';
+   v.set(0,0,0);
+   return false;
   }
-  if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpCandidateWaypoint=waypoint;ud.scpCandidateScan=null}
-  else if(scan.index>=scan.items.length)ud.scpCandidateScan=null;
-  else{ud.navigationMode='camera-scanning-object-candidates';v.set(0,0,0);return false}
+  if(scan.best){
+   waypoint={x:scan.best.x,z:scan.best.z};
+   ud.scpCandidateWaypoint=waypoint;
+  }
+  ud.scpCandidateScan=null;
  }
  if(!direct&&!waypoint){ud.navigationMode='waiting-for-clear-object-candidate';v.multiplyScalar(Math.exp(-7*fd));return false}
  const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
