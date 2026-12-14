@@ -704,7 +704,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;return false}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),radius=.68,cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68,cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
  cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpNPCMovementSweepClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
  let waypoint=ud.scpCandidateWaypoint;
@@ -720,9 +720,11 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    const pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
    for(let i=0;i<16;i++){
     const a=i*Math.PI/8,x=o.x+Math.cos(a)*rx,z=o.z+Math.sin(a)*rz,c={x,y:p.y,z};
-    const onward={x:x+Math.sin(targetYaw)*1.8,y:p.y,z:z+Math.cos(targetYaw)*1.8};
     const tail=Math.hypot(target.position.x-x,target.position.z-z),head=Math.hypot(x-p.x,z-p.z),yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw));
-    const score=head+tail*1.08+turn*turn*.18+(scpNPCMovementSweepClear(c,onward,obstacles,radius,obj)?-1.2:1.5);
+    // Rank candidates using inexpensive geometry only. The real point-clearance
+    // and swept-path tests happen once, when this candidate is reached by the
+    // camera scan, instead of doing two collision sweeps for every option up front.
+    const score=head+tail*1.08+turn*turn*.18;
     candidates.push({x,z,score});
    }
   }
