@@ -101,7 +101,9 @@ function scpClippedNavBuild(){
    const b=new T.Vector3().fromBufferAttribute(pos,ib).applyMatrix4(floor.matrixWorld);
    const c=new T.Vector3().fromBufferAttribute(pos,ic).applyMatrix4(floor.matrixWorld);
    const normal=new T.Vector3().subVectors(b,a).cross(new T.Vector3().subVectors(c,a)).normalize();
-   if(normal.y<.5)continue;
+   // Render only horizontal triangles at ground level, never wall faces or upper decks.
+   const groundY=(a.y+b.y+c.y)/3;
+   if(normal.y<.5||Math.abs(groundY)>.24||Math.max(Math.abs(a.y-groundY),Math.abs(b.y-groundY),Math.abs(c.y-groundY))>.025)continue;
    const area=Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));if(area<1e-7)continue;
    floorPolys.push([[[a.x,a.z],[b.x,b.z],[c.x,c.z],[a.x,a.z]]]);
   }
@@ -128,19 +130,9 @@ function scpClippedNavBuild(){
  // ShapeUtils/Earcut accepts outer contours plus holes, so obstacle cutouts
  // remain empty instead of being covered by a convex fan or outline-only gizmo.
  const navGroup=new T.Group();navGroup.name='Clipped triangulated walkable navmesh';
- const vertices=[],indices=[],heightCache=new Map();
- const floorRay=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,2000);
- const floorY=(x,z)=>{
-  const key=Math.round(x*1e4)+','+Math.round(z*1e4);
-  if(heightCache.has(key))return heightCache.get(key);
-  let y=.08;
-  if(floorMeshes.length){
-   floorRay.set(new T.Vector3(x,1000,z),new T.Vector3(0,-1,0));
-   const hits=floorRay.intersectObjects(floorMeshes,false);
-   if(hits.length)y=hits[0].point.y+.055;
-  }
-  heightCache.set(key,y);return y;
- };
+ const vertices=[],indices=[];
+ // Ground-floor overlay sits just above the floor top to prevent z-fighting.
+ const floorY=()=>.065;
  for(const poly of regions){
   if(!poly?.length||!poly[0]||poly[0].length<4)continue;
   try{
@@ -150,7 +142,7 @@ function scpClippedNavBuild(){
    if(contour.length<3)continue;
    const faces=T.ShapeUtils.triangulateShape(contour,holes);
    const base=vertices.length/3;
-   for(const p of flat)vertices.push(p.x,floorY(p.x,p.y),p.y);
+   for(const p of flat)vertices.push(p.x,floorY(),p.y);
    for(const face of faces)if(face.length===3)indices.push(base+face[0],base+face[1],base+face[2]);
   }catch(err){console.warn('Skipping invalid clipped nav polygon during triangulation',err)}
  }
