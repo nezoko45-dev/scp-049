@@ -707,7 +707,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   }
   // If clipped triangle links are unavailable, emit real ground-space
   // candidates around SCP. The camera still scans each one before movement.
-  if(!neighbors.length){
+  {
    const base=Math.atan2(target.position.x-p.x,target.position.z-p.z);
    for(let ring=0;ring<3;ring++)for(let side=-3;side<=3;side++){
     const angle=base+side*(Math.PI/8),distance=1.35+ring*1.05,x=p.x+Math.sin(angle)*distance,z=p.z+Math.cos(angle)*distance;
