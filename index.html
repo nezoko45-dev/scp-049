@@ -705,16 +705,35 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    const d=Math.hypot(tri.x-p.x,tri.z-p.z);
    if(d<=6.5&&scpClippedNavSegmentClear(p.x,p.z,tri.x,tri.z,.14,level))neighbors.push({tri,connected:false});
   }
-  // If clipped triangle links are unavailable, emit real ground-space
-  // candidates around SCP. The camera still scans each one before movement.
-  {
-   const base=Math.atan2(target.position.x-p.x,target.position.z-p.z);
-   for(let ring=0;ring<3;ring++)for(let side=-3;side<=3;side++){
-    const angle=base+side*(Math.PI/8),distance=1.35+ring*1.05,x=p.x+Math.sin(angle)*distance,z=p.z+Math.cos(angle)*distance;
-    neighbors.push({tri:{id:-1-ring*8-side,x,z,level:p.y,generated:true},connected:false});
+  // The perspective camera detects visible world objects and creates
+  // multiple ground-space candidates around each object's footprint.
+  // These object-relative candidates are scanned individually before moving.
+  const visibleObjects=[];
+  for(const o of obstacles){
+   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
+   if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+   const center=new T.Vector3(o.x,o.y,o.z),projected=center.clone().project(viewCam);
+   if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1.08||Math.abs(projected.y)>1.08)continue;
+   const dx=o.x-p.x,dz=o.z-p.z,forward=Math.sin(Math.atan2(target.position.x-p.x,target.position.z-p.z))*dx+Math.cos(Math.atan2(target.position.x-p.x,target.position.z-p.z))*dz;
+   if(forward<-.25)continue;
+   visibleObjects.push({o,forward});
+  }
+  visibleObjects.sort((a,b)=>a.forward-b.forward);
+  let objectCandidateId=-100000;
+  for(const entry of visibleObjects){
+   const o=entry.o;
+   const hx=o.w*.5+radius+.38,hz=o.d*.5+radius+.38;
+   const around=[
+    [0,-hz],[hx,-hz],[hx,0],[hx,hz],
+    [0,hz],[-hx,hz],[-hx,0],[-hx,-hz]
+   ];
+   for(const [ox,oz] of around){
+    const x=o.x+ox,z=o.z+oz;
+    if(Math.hypot(x-p.x,z-p.z)<.2)continue;
+    neighbors.push({tri:{id:objectCandidateId--,x,z,level:p.y,generated:true,aroundObject:true,objectX:o.x,objectZ:o.z},connected:false,aroundObject:true});
    }
   }
-  neighbors.sort((a,b)=>{
+  neighbors.sort((a,b)=>{\n   if(!!a.aroundObject!==!!b.aroundObject)return a.aroundObject?-1:1;
    const da=Math.hypot(a.tri.x-p.x,a.tri.z-p.z),db=Math.hypot(b.tri.x-p.x,b.tri.z-p.z);
    const ta=Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z),tb=Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z);
    return (ta+da*.16)-(tb+db*.16);
@@ -766,7 +785,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    }
    const accepted=inView&&navClear&&obstacleClear&&pointClear&&!screenBlocked;
    (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({
-    x,z,triangleId:tri.id,connected:candidate.connected,screenX:screen.x,screenY:screen.y,
+    x,z,triangleId:tri.id,connected:candidate.connected,aroundObject:!!candidate.aroundObject,objectX:tri.objectX??null,objectZ:tri.objectZ??null,screenX:screen.x,screenY:screen.y,
     inView,navClear,obstacleClear,pointClear,screenBlocked,accepted,scannedAt:performance.now()
    });
    ud.navigationMode=accepted?'perspective-camera-candidate-clear':'perspective-camera-candidate-rejected';
