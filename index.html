@@ -750,21 +750,42 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    if(fromActor<.12||fromActor>5.5||!scpClippedNavInside(x,z,tri.level))continue;
    if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.18,tri.level))continue;
    const sample=new T.Vector3(x,tri.level+.08,z);
-   // Physically turn the real THREE.PerspectiveCamera toward this world-space
-   // navmesh candidate, then test it against that camera's actual view frustum.
+   // Keep the real perspective camera aimed toward the chase target. Project
+   // each navmesh triangle center into normalized screen coordinates, then
+   // reject screen positions covered by nearer obstacle silhouettes.
    viewCam.position.set(p.x,p.y+1.25,p.z);
-   viewCam.lookAt(sample);
+   viewCam.lookAt(target.position.x,target.position.y+1,target.position.z);
    viewCam.updateProjectionMatrix();
    viewCam.updateMatrixWorld(true);
    cam.position.copy(viewCam.position);
    cam.quaternion.copy(viewCam.quaternion);
    cam.updateProjectionMatrix();
    cam.updateMatrixWorld(true);
-   const viewProjection=new T.Matrix4().multiplyMatrices(viewCam.projectionMatrix,viewCam.matrixWorldInverse);
-   const frustum=new T.Frustum().setFromProjectionMatrix(viewProjection);
-   const cameraVisible=frustum.containsPoint(sample);
+   const screen=sample.clone().project(viewCam);
+   if(!Number.isFinite(screen.x+screen.y+screen.z)||screen.z< -1||screen.z>1||Math.abs(screen.x)>1||Math.abs(screen.y)>1)continue;
+   const candidateView=viewCam.worldToLocal(sample.clone()),candidateDepth=-candidateView.z;
+   let screenBlocked=false;
+   for(const obstacle of obstacles){
+    const minX=obstacle.x-obstacle.w*.5,maxX=obstacle.x+obstacle.w*.5;
+    const minY=obstacle.y-obstacle.h*.5,maxY=obstacle.y+obstacle.h*.5;
+    const minZ=obstacle.z-obstacle.d*.5,maxZ=obstacle.z+obstacle.d*.5;
+    let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,nearestDepth=Infinity,hasFront=false;
+    for(const ox of [minX,maxX])for(const oy of [minY,maxY])for(const oz of [minZ,maxZ]){
+     const corner=new T.Vector3(ox,oy,oz),local=viewCam.worldToLocal(corner.clone());
+     const depth=-local.z;
+     if(depth<=viewCam.near)continue;
+     const projected=corner.project(viewCam);
+     if(projected.z< -1||projected.z>1)continue;
+     hasFront=true;left=Math.min(left,projected.x);right=Math.max(right,projected.x);
+     bottom=Math.min(bottom,projected.y);top=Math.max(top,projected.y);
+     nearestDepth=Math.min(nearestDepth,depth);
+    }
+    if(hasFront&&screen.x>=left-.012&&screen.x<=right+.012&&screen.y>=bottom-.012&&screen.y<=top+.012&&nearestDepth<candidateDepth-.12){
+     screenBlocked=true;break;
+    }
+   }
    ensureSCPCandidateFrustumHelper(obj,cam);
-   if(!cameraVisible)continue;
+   if(screenBlocked)continue;
    const targetDistance=Math.hypot(target.position.x-x,target.position.z-z);
    const currentTargetDistance=Math.hypot(target.position.x-p.x,target.position.z-p.z);
    if(targetDistance>currentTargetDistance+1.15)continue;
