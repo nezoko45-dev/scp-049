@@ -689,8 +689,8 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
   projected.set(o.x,o.y,o.z).project(cam);
   if(projected.z < -1 || projected.z > 1 || Math.abs(projected.x)>1 || Math.abs(projected.y)>1)continue;
   const pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
-  for(let i=0;i<8;i++){
-   const a=i*Math.PI/4,cx=o.x+Math.cos(a)*rx,cz=o.z+Math.sin(a)*rz;
+  for(let i=0;i<16;i++){
+   const a=i*Math.PI/8,cx=o.x+Math.cos(a)*rx,cz=o.z+Math.sin(a)*rz;
    if(!scpNPCMovementSweepClear(p,{x:cx,y:p.y,z:cz},obstacles,radius,obj))continue;
    const tail=Math.hypot(target.position.x-cx,target.position.z-cz),head=Math.hypot(cx-p.x,cz-p.z);
    const score=head+tail*1.08+(Math.atan2(Math.sin(Math.atan2(cx-p.x,cz-p.z)-goalYaw),Math.cos(Math.atan2(cx-p.x,cz-p.z)-goalYaw))**2)*.18;
