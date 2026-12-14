@@ -705,6 +705,15 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    const d=Math.hypot(tri.x-p.x,tri.z-p.z);
    if(d<=6.5&&scpClippedNavSegmentClear(p.x,p.z,tri.x,tri.z,.14,level))neighbors.push({tri,connected:false});
   }
+  // If clipped triangle links are unavailable, emit real ground-space
+  // candidates around SCP. The camera still scans each one before movement.
+  if(!neighbors.length){
+   const base=Math.atan2(target.position.x-p.x,target.position.z-p.z);
+   for(let ring=0;ring<3;ring++)for(let side=-3;side<=3;side++){
+    const angle=base+side*(Math.PI/8),distance=1.35+ring*1.05,x=p.x+Math.sin(angle)*distance,z=p.z+Math.cos(angle)*distance;
+    neighbors.push({tri:{id:-1-ring*8-side,x,z,level:p.y,generated:true},connected:false});
+   }
+  }
   neighbors.sort((a,b)=>{
    const da=Math.hypot(a.tri.x-p.x,a.tri.z-p.z),db=Math.hypot(b.tri.x-p.x,b.tri.z-p.z);
    const ta=Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z),tb=Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z);
@@ -732,8 +741,8 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    ensureSCPCandidateFrustumHelper(obj,cam);
    const screen=sample.clone().project(viewCam);
    const inView=Number.isFinite(screen.x+screen.y+screen.z)&&screen.z>=-1&&screen.z<=1&&Math.abs(screen.x)<=1&&Math.abs(screen.y)<=1;
-   const onWalkable=fromActor>=.12&&fromActor<=6.5&&scpClippedNavInside(x,z,level);
-   const navClear=onWalkable&&scpClippedNavSegmentClear(p.x,p.z,x,z,.14,level);
+   const onWalkable=fromActor>=.12&&fromActor<=6.5&&(tri.generated||scpClippedNavInside(x,z,level));
+   const navClear=onWalkable&&(tri.generated?scpCandidateSegmentClear(p,{x,y:p.y,z},obstacles,radius,obj):scpClippedNavSegmentClear(p.x,p.z,x,z,.14,level));
    const obstacleClear=navClear&&scpCandidateSegmentClear(p,{x,y:p.y,z},obstacles,radius,obj);
    const pointClear=obstacleClear&&scpCandidatePointClear(x,z,p.y,obstacles,radius,obj);
    let screenBlocked=false;
@@ -777,7 +786,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
  if(wd<.04){ud.scpVisibleMeshWaypoint=null;return false}
  const step=Math.min(speed*fd,wd,1.05),mx=wx/wd,mz=wz/wd;
  const next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
- if(!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,level)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){
+ if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){
   ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshWaypointTriangleId=null;ud.scpVisibleMeshScan=null;
   ud.navigationMode='perspective-camera-candidate-step-blocked';return false;
  }
