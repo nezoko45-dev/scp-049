@@ -692,7 +692,8 @@ function buildSCPBossCameraTrail(obj,target,obstacles,radius=.68){
  }
  blocks.sort((a,b)=>a.t-b.t);
  for(const q of blocks){const o=q.o,corners=[{x:o.x-q.hx,z:o.z-q.hz},{x:o.x-q.hx,z:o.z+q.hz},{x:o.x+q.hx,z:o.z-q.hz},{x:o.x+q.hx,z:o.z+q.hz}].sort((a,b)=>Math.hypot(a.x-from.x,a.z-from.z)-Math.hypot(b.x-from.x,b.z-from.z));
-  const c=corners.find(v=>scpNPCMovementSweepClear({...p,x:from.x,z:from.z},{...p,x:v.x,z:v.z},obstacles,radius,obj)&&scpNPCMovementSweepClear({...p,x:v.x,z:v.z},{...p,x:goal.x,z:goal.z},obstacles,radius,obj));
+  const segmentHitsThis=(a,b)=>{for(let k=1;k<24;k++){const t=k/24,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;if(Math.abs(x-o.x)<q.hx&&Math.abs(z-o.z)<q.hz)return true;}return false;};
+  const c=corners.find(v=>scpNPCMovementSweepClear({...p,x:from.x,z:from.z},{...p,x:v.x,z:v.z},obstacles,radius,obj)&&!segmentHitsThis(v,goal));
   if(c){route.push(c);from=c;}
  }
  route.push(goal);return route;
