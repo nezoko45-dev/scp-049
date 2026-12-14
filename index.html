@@ -707,8 +707,13 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68;
  const cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
  cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);
- // Keep the camera aimed at the current candidate across frames. Reset to the
- // target only when a new scan is about to begin.
+ // A stable forward-view camera discovers which world objects are actually
+ // visible. The candidate camera then turns to inspect each generated point.
+ const viewCam=ud.candidateViewCamera||(ud.candidateViewCamera=new T.PerspectiveCamera(100,1.5,.12,42));
+ viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
+ viewCam.position.set(p.x,p.y+1.25,p.z);viewCam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');
+ viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+ // Keep the inspection camera aimed at the current world-space candidate.
  if(!ud.scpCandidateScan){cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ')}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
@@ -728,8 +733,14 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
   while(scan.obstacleIndex<obstacles.length&&!candidate){
    const o=obstacles[scan.obstacleIndex];
    if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05){scan.obstacleIndex++;scan.angleIndex=0;continue}
+   // Only create world-space candidates around objects inside the forward
+   // perspective camera's actual view volume, not every nearby map obstacle.
+   const objectPoint=new T.Vector3(o.x,o.y,o.z).project(viewCam);
+   const objectVisible=objectPoint.z>=-1&&objectPoint.z<=1&&
+    objectPoint.x>=-1.08&&objectPoint.x<=1.08&&objectPoint.y>=-1.08&&objectPoint.y<=1.08;
+   if(!objectVisible){scan.obstacleIndex++;scan.angleIndex=0;continue}
    const a=scan.angleIndex*Math.PI/8,pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
-   candidate={x:o.x+Math.cos(a)*rx,z:o.z+Math.sin(a)*rz};
+   candidate={x:o.x+Math.cos(a)*rx,z:o.z+Math.sin(a)*rz,source:o};
    scan.angleIndex++;
    if(scan.angleIndex>=16){scan.angleIndex=0;scan.obstacleIndex++}
   }
@@ -737,9 +748,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    // Aim at exactly one candidate this update, then validate its approach.
    cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);
    ensureSCPCandidateFrustumHelper(obj,cam);
+   const projectedCandidate=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam);
+   const candidateInView=projectedCandidate.z>=-1&&projectedCandidate.z<=1&&
+    Math.abs(projectedCandidate.x)<=1&&Math.abs(projectedCandidate.y)<=1;
    (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({x:candidate.x,z:candidate.z});
    const endpoint={x:candidate.x,y:p.y,z:candidate.z};
-   const reachable=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
+   const reachable=candidateInView&&scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
     scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj);
    if(reachable){
     const head=Math.hypot(candidate.x-p.x,candidate.z-p.z);
