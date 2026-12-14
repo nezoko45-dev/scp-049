@@ -262,7 +262,7 @@ function createSCPRenderer(){
 }
 let renderer;
 try{renderer=createSCPRenderer()}catch(err){console.error(err);throw err}
-renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.25));document.body.appendChild(renderer.domElement);
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.0));document.body.appendChild(renderer.domElement);
 const aiDepthTarget=new T.WebGLRenderTarget(48,32,{format:T.RGBAFormat,type:T.UnsignedByteType,depthBuffer:true,stencilBuffer:false});
 const aiDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
 const aiDepthPixels=new Uint8Array(48*32*4);
@@ -1751,7 +1751,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
     continue;
    }
    if(ud.visionCamera){const h=ensureSCPSensorCameraHelper(obj,ud.visionCamera,'vision');if(h){h.visible=scpSensorCameraGizmosVisible;if(scpSensorCameraGizmosVisible)h.update()}}
-   if(ud.slamCamera){const h=ensureSCPSensorCameraHelper(obj,ud.slamCamera,'slam');if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}}
+   if(scpSensorCameraGizmosVisible&&ud.slamCamera){const h=ensureSCPSensorCameraHelper(obj,ud.slamCamera,'slam');if(h){h.visible=true;h.update()}}
   }
  }
  // Shared physical bumper + slam-camera contact sensing for SCP-049, survivors,
