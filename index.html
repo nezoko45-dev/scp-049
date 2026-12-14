@@ -706,30 +706,13 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
 // SCP-049 scans the already-clipped polygon navigation surface through its
 // forward perspective camera. Obstacle cutouts are absent from the walkable
 // triangles, so only visible, connected floor-mesh samples can become waypoints.
-function scpCameraRayClearToNavPoint(camera,point,obstacles){
- const origin=camera.getWorldPosition(new T.Vector3()),delta=point.clone().sub(origin),length=delta.length();if(length<.02)return true;
- const dir=delta.multiplyScalar(1/length);
- for(const o of obstacles){
-  const min={x:o.x-o.w*.5,y:o.y-o.h*.5,z:o.z-o.d*.5},max={x:o.x+o.w*.5,y:o.y+o.h*.5,z:o.z+o.d*.5};
-  let lo=0,hi=length,clear=true;
-  for(const axis of ['x','y','z']){
-   const d=dir[axis],start=origin[axis];
-   if(Math.abs(d)<1e-8){if(start<min[axis]||start>max[axis]){clear=false;break}}
-   else{let a=(min[axis]-start)/d,b=(max[axis]-start)/d;if(a>b){const t=a;a=b;b=t}lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi){clear=false;break}}
-  }
-  if(clear&&hi>.035&&lo<length-.06)return false;
- }
- return true;
-}
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y);
  let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
  const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>1.25;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.48){ud.scpVisibleMeshWaypoint=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null}
  if(!waypoint&&(!scan||targetMoved)){
-  // Start at the triangle under SCP, then inspect only its connected neighbors.
-  // This makes the perspective camera trace the actual navmesh instead of
-  // jumping around an unordered list of distant triangle centroids.
+  // Begin at SCP's current navmesh triangle and scan only its connected neighbors.
   let current=scpFindClippedTriangle(p.x,p.z);
   if(!current||Math.abs(current.level-level)>.2){
    let nearest=null,nearestD=Infinity;
@@ -743,12 +726,9 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   const neighbors=[];
   if(current)for(const link of current.links){
    const tri=scpClippedNavTriangles[link.to];
-   if(!tri||Math.abs(tri.level-level)>.2)continue;
-   if(neighbors.some(n=>n.tri.id===tri.id))continue;
+   if(!tri||Math.abs(tri.level-level)>.2||neighbors.some(n=>n.tri.id===tri.id))continue;
    neighbors.push({tri,portal:link.mid});
   }
-  // Recover if the actor is a little off the triangulated surface or a
-  // polygon seam left its containing triangle without links.
   if(!neighbors.length){
    for(const tri of scpClippedNavTriangles){
     if(Math.abs(tri.level-level)>.2||tri.id===current?.id)continue;
@@ -770,33 +750,38 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    if(fromActor<.12||fromActor>5.5||!scpClippedNavInside(x,z,tri.level))continue;
    if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.18,tri.level))continue;
    const sample=new T.Vector3(x,tri.level+.08,z);
-   // Rotate the perspective camera toward each connected triangle in turn.
-   // The camera's ray test then decides whether that exact navmesh patch is visible.
-   viewCam.lookAt(sample);viewCam.updateMatrixWorld(true);
-   cam.lookAt(sample.x,p.y+.8,sample.z);cam.updateMatrixWorld(true);
-   const projected=sample.clone().project(viewCam);
-   if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1.04||Math.abs(projected.y)>1.04)continue;
-   const cameraVisible=scpCameraRayClearToNavPoint(viewCam,sample,obstacles);
+   // Physically turn the real THREE.PerspectiveCamera toward this world-space
+   // navmesh candidate, then test it against that camera's actual view frustum.
+   viewCam.position.set(p.x,p.y+1.25,p.z);
+   viewCam.lookAt(sample);
+   viewCam.updateProjectionMatrix();
+   viewCam.updateMatrixWorld(true);
+   cam.position.copy(viewCam.position);
+   cam.quaternion.copy(viewCam.quaternion);
+   cam.updateProjectionMatrix();
+   cam.updateMatrixWorld(true);
+   const viewProjection=new T.Matrix4().multiplyMatrices(viewCam.projectionMatrix,viewCam.matrixWorldInverse);
+   const frustum=new T.Frustum().setFromProjectionMatrix(viewProjection);
+   const cameraVisible=frustum.containsPoint(sample);
+   ensureSCPCandidateFrustumHelper(obj,cam);
+   if(!cameraVisible)continue;
    const targetDistance=Math.hypot(target.position.x-x,target.position.z-z);
    const currentTargetDistance=Math.hypot(target.position.x-p.x,target.position.z-p.z);
-   // Permit a short lateral step when it opens the next corridor around a wall.
    if(targetDistance>currentTargetDistance+1.15)continue;
    const heading=Math.atan2(x-p.x,z-p.z),goal=Math.atan2(target.position.x-p.x,target.position.z-p.z);
    const turn=Math.atan2(Math.sin(heading-goal),Math.cos(heading-goal));
-   const score=targetDistance+fromActor*.22+turn*turn*.28+(cameraVisible?0:2.5);
+   const score=targetDistance+fromActor*.22+turn*turn*.28;
    if(score<scan.bestScore){scan.bestScore=score;scan.best={x,z,triangleId:tri.id}}
   }
   if(scan.index>=scan.neighbors.length){
    if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
    else{
-    // Do not freeze when every ray is occluded: follow the closest safe
-    // connected navmesh neighbor while keeping the camera aimed at it.
     const fallback=scan.neighbors.find(n=>scpClippedNavSegmentClear(p.x,p.z,n.tri.x,n.tri.z,.14,n.tri.level));
     if(fallback){waypoint={x:fallback.tri.x,z:fallback.tri.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
-    else{ud.scpVisibleMeshScan=null;ud.navigationMode='camera-traced-navmesh-no-reachable-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false}
+    else{ud.scpVisibleMeshScan=null;ud.navigationMode='perspective-camera-navmesh-no-reachable-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false}
    }
   }else{
-   ud.navigationMode='camera-tracing-connected-navmesh';
+   ud.navigationMode='perspective-camera-scanning-navmesh';
    ensureSCPCandidateFrustumHelper(obj,cam);
    ud.velocity?.multiplyScalar(Math.exp(-5*fd));return false;
   }
@@ -807,12 +792,12 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
  if(distance<.04){ud.scpVisibleMeshWaypoint=null;return false}
  const step=Math.min(speed*fd,distance,.72),nx=p.x+dx/distance*step,nz=p.z+dz/distance*step;
  if(!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.16,p.y)||!scpNPCMovementSweepClear(p,{x:nx,y:p.y,z:nz},obstacles,radius,obj)){
-  ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null;ud.navigationMode='camera-traced-navmesh-step-blocked';ud.velocity?.multiplyScalar(Math.exp(-5*fd));return false
+  ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null;ud.navigationMode='perspective-camera-navmesh-step-blocked';ud.velocity?.multiplyScalar(Math.exp(-5*fd));return false
  }
  p.x=nx;p.z=nz;const mx=dx/distance,mz=dz/distance;
  ud.navigationVector={x:mx,z:mz};ud.velocity||(ud.velocity=new T.Vector3());ud.velocity.set(mx*speed,0,mz*speed);
  turnSCPTowardMove(obj,mx,mz,dt,ud);ud.perspectiveObjectCount=obstacles.length;
- ud.navigationMode='following-camera-traced-connected-navmesh';return step>.0001;
+ ud.navigationMode='following-perspective-camera-traced-navmesh';return step>.0001;
 }
 function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser=false){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
