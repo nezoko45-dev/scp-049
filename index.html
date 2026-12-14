@@ -708,14 +708,14 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
  const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>1.5;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.72){ud.scpVisibleMeshWaypoint=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null}
  if(!waypoint&&(!scan||targetMoved)){
-  scan={index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z};
+  scan={index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,triangles:scpClippedNavTriangles.filter(tri=>{const x=(tri.points[0].x+tri.points[1].x+tri.points[2].x)/3,z=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;return Math.hypot(x-p.x,z-p.z)<=22})};
   ud.scpVisibleMeshScan=scan;
  }
  scan=ud.scpVisibleMeshScan;
  if(!waypoint&&scan){
   let checked=0;
-  while(scan.index<scpClippedNavTriangles.length&&checked<18){
-   const tri=scpClippedNavTriangles[scan.index++];checked++;
+  while(scan.index<scan.triangles.length&&checked<18){
+   const tri=scan.triangles[scan.index++];checked++;
    const x=(tri.points[0].x+tri.points[1].x+tri.points[2].x)/3;
    const z=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;
    const dx=x-p.x,dz=z-p.z,fromActor=Math.hypot(dx,dz);
@@ -740,7 +740,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   cam.lookAt(scan.best?.x??target.position.x,p.y+.8,scan.best?.z??target.position.z);
   cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
   ud.navigationMode='camera-scanning-clipped-polygon-mesh';
-  if(scan.index>=scpClippedNavTriangles.length){
+  if(scan.index>=scan.triangles.length){
    if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
    else{ud.scpVisibleMeshScan=null;ud.navigationMode='no-visible-walkable-mesh-patch';ud.velocity?.multiplyScalar(Math.exp(-7*fd));return false}
   }else{ud.velocity?.multiplyScalar(Math.exp(-7*fd));return false}
