@@ -9,28 +9,19 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 
 // Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
-let scpClippedNavMesh=null;
 let scpClippedNavRegions=[];
 let scpClippedNavLayers=[];
 let scpClippedNavBoundaryEdges=[];
 let scpClippedNavTriangles=[];
 let scpClippedNavSignature='';
 let scpClippedNavRevision=0;
-let scpClippedNavGizmosVisible=true;
-let scpNavGizmoToggle=null;
-function setSCPClippedNavGizmosVisible(visible){
- scpClippedNavGizmosVisible=!!visible;
- if(scpClippedNavMesh)scpClippedNavMesh.visible=scpClippedNavGizmosVisible;
- if(scpNavGizmoToggle)scpNavGizmoToggle.textContent='NAVMESH GIZMOS: '+(scpClippedNavGizmosVisible?'ON':'OFF');
-}
-function toggleSCPClippedNavGizmos(){setSCPClippedNavGizmosVisible(!scpClippedNavGizmosVisible);}
 let scpClippedNavBuildTimer=0,scpClippedNavBuiltSourceCount=-1;
 function scheduleSCPClippedNavBuild(){
  clearTimeout(scpClippedNavBuildTimer);
  scpClippedNavBuildTimer=setTimeout(()=>{
   if(!navMeshes.length)return;
-  if(scpClippedNavBuiltSourceCount===navMeshes.length&&scpClippedNavMesh)return;
-  try{scpClippedNavBuild();scpClippedNavBuiltSourceCount=navMeshes.length;setSCPClippedNavGizmosVisible(scpClippedNavGizmosVisible);console.info('SCP clipped navmesh gizmo built',scpClippedNavTriangles.length,'triangles')}
+  if(scpClippedNavBuiltSourceCount===navMeshes.length)return;
+  try{scpClippedNavBuild();scpClippedNavBuiltSourceCount=navMeshes.length;console.info('SCP candidate walkability data built',scpClippedNavTriangles.length,'triangles')}
   catch(err){console.warn('SCP navmesh gizmo build failed',err)}
  },650);
 }
@@ -128,28 +119,7 @@ function scpClippedNavBuild(){
   const ring=poly[h],ringId=boundaryRingId++,ringCount=ring.length-1;
   for(let i=0;i<ringCount;i++){const a=ring[i],b=ring[i+1],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len,ringId,ringIndex:i,ringCount,level:layer.level})}
  }
- if(scpClippedNavMesh){scene.remove(scpClippedNavMesh);scpClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
- const navGroup=new T.Group();navGroup.name='Three-storey clipped walkable navmesh';
- const vertices=[],indices=[];
- for(const layer of scpClippedNavLayers)for(const poly of layer.regions){
-  if(!poly?.length||!poly[0]||poly[0].length<4)continue;
-  try{
-   const contour=poly[0].slice(0,-1).map(p=>new T.Vector2(p[0],p[1]));
-   const holes=poly.slice(1).filter(r=>r&&r.length>=4).map(r=>r.slice(0,-1).map(p=>new T.Vector2(p[0],p[1])));
-   const flat=[...contour,...holes.flat()];if(contour.length<3)continue;
-   const faces=T.ShapeUtils.triangulateShape(contour,holes),base=vertices.length/3;
-   for(const p of flat)vertices.push(p.x,layer.level+.065,p.y);
-   for(const face of faces)if(face.length===3)indices.push(base+face[0],base+face[1],base+face[2]);
-  }catch(err){console.warn('Skipping invalid clipped nav polygon during triangulation',err)}
- }
- if(indices.length){
-  const navGeo=new T.BufferGeometry();navGeo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));navGeo.setIndex(indices);navGeo.computeVertexNormals();
-  const fill=new T.Mesh(navGeo,new T.MeshBasicMaterial({color:0x25c98b,transparent:true,opacity:.22,side:T.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
-  fill.renderOrder=19;fill.userData.navigationPolygon=true;navGroup.add(fill);
-  const wire=new T.Mesh(navGeo,new T.MeshBasicMaterial({color:0x48efb0,transparent:true,opacity:.88,side:T.DoubleSide,wireframe:true,depthTest:false}));
-  wire.renderOrder=22;wire.userData.navigationTriangleEdges=true;navGroup.add(wire);
- }
- scpClippedNavMesh=navGroup;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
+ // Keep clipped walkability regions and triangle data for candidate validation, without creating a rendered polygon mesh.
  scpClippedNavSignature=String([...clipsByLevel.values()].reduce((n,a)=>n+a.length,0))+':'+scpClippedNavBoundaryEdges.length+':'+scpClippedNavLayers.reduce((n,l)=>n+l.regions.length,0);
  return scpClippedNavLayers;
 }
@@ -1841,7 +1811,6 @@ let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performa
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
  // Camera-frustum gizmos: cyan = forward vision camera, orange = slam/contact camera.
- scpNavGizmoToggle=document.createElement('button');scpNavGizmoToggle.id='navmeshGizmoToggle';scpNavGizmoToggle.textContent='NAVMESH GIZMOS: ON';scpNavGizmoToggle.style.cssText='position:fixed;right:16px;top:64px;z-index:20;pointer-events:auto;padding:10px 14px;background:#062b20;border:2px solid #48efb0;color:#c9ffe9;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(scpNavGizmoToggle);scpNavGizmoToggle.addEventListener('click',()=>toggleSCPClippedNavGizmos());
  let scpSensorCameraGizmosVisible=false;const scpCamToggle=document.createElement('button');scpCamToggle.id='cameraGizmoToggle';scpCamToggle.textContent='CAMERA GIZMOS: OFF';scpCamToggle.style.cssText='position:fixed;right:16px;top:16px;z-index:20;pointer-events:auto;padding:10px 14px;background:#06202b;border:2px solid #00e5ff;color:#bff7ff;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(scpCamToggle);
  const scpSensorCameraHelpers=new Set();
  function ensureSCPSensorCameraHelper(obj,camera,type){
