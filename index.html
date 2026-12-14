@@ -701,30 +701,41 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
 }
 function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser=false){
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
- if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false;}
+ if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';return false;}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),step=Math.min(speed*fd,distance-stopDistance,1.05),radius=.68,look=Math.min(3.2,Math.max(1.8,distance));
- const camera=ud.clearSpaceLookCamera||(ud.clearSpaceLookCamera=new T.PerspectiveCamera(100,1.5,.12,42));
- camera.aspect=1.5;camera.fov=100;camera.near=.12;camera.far=42;camera.position.set(p.x,p.y+1.25,p.z);
- const clearAt=yaw=>scpNPCMovementSweepClear(p,{x:p.x+Math.sin(yaw)*look,y:p.y,z:p.z+Math.cos(yaw)*look},obstacles,radius,obj);
- let scanYaw=Number.isFinite(ud.clearSpaceScanYaw)?ud.clearSpaceScanYaw:targetYaw;
- if(clearAt(targetYaw)){scanYaw=targetYaw;ud.clearSpaceScanning=false;}
- else if(!clearAt(scanYaw)){ud.clearSpaceScanning=true;scanYaw+=fd*5.2;if(scanYaw-targetYaw>Math.PI*2)scanYaw=targetYaw;for(let i=0;i<3&&!clearAt(scanYaw);i++)scanYaw+=fd*5.2;}
- camera.rotation.set(-.12,scanYaw+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- ud.clearSpaceScanYaw=scanYaw;
- if(!clearAt(scanYaw)){ud.navigationMode='camera-looking-for-clear-space';v.multiplyScalar(Math.exp(-7*fd));return false;}
- const dir={x:Math.sin(scanYaw),z:Math.cos(scanYaw)},next={x:p.x+dir.x*step,y:p.y,z:p.z+dir.z*step};
- if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){ud.clearSpaceScanning=true;ud.navigationMode='camera-looking-for-clear-space';v.multiplyScalar(Math.exp(-7*fd));return false;}
- const previous=ud.navigationVector,blend=previous?1-Math.exp(-fd*6):1;let mx=previous?previous.x+(dir.x-previous.x)*blend:dir.x,mz=previous?previous.z+(dir.z-previous.z)*blend:dir.z;
- const ml=Math.hypot(mx,mz)||1;mx/=ml;mz/=ml;let moved={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
- if(!scpNPCMovementSweepClear(p,moved,obstacles,radius,obj)){mx=dir.x;mz=dir.z;moved=next;}
- if(!scpNPCMovementSweepClear(p,moved,obstacles,radius,obj)){ud.navigationMode='camera-looking-for-clear-space';v.multiplyScalar(Math.exp(-7*fd));return false;}
- ud.navigationVector={x:mx,z:mz};p.x=moved.x;p.z=moved.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
- ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=obstacles.length;ud.navigationMode=ud.clearSpaceScanning?'perspective-camera-clear-space-scan':'direct-camera-chase';
- return step>.0001;
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;return false}
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,28),targetYaw=Math.atan2(dx,dz),radius=.68,cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
+ cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const direct=scpNPCMovementSweepClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
+ let waypoint=ud.scpCandidateWaypoint;
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
+ if(direct){waypoint=null;ud.scpCandidateWaypoint=null}
+ if(!direct&&!waypoint){
+  const projected=new T.Vector3(),candidates=[];
+  for(const o of obstacles){
+   if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+   projected.set(o.x,o.y,o.z).project(cam);if(projected.z < -1||projected.z>1||Math.abs(projected.x)>1.08||Math.abs(projected.y)>1.08)continue;
+   const pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
+   for(let i=0;i<16;i++){
+    const a=i*Math.PI/8,x=o.x+Math.cos(a)*rx,z=o.z+Math.sin(a)*rz,c={x,y:p.y,z};
+    if(!scpCandidatePointClear(x,z,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,c,obstacles,radius,obj))continue;
+    const onward={x:x+Math.sin(targetYaw)*1.8,y:p.y,z:z+Math.cos(targetYaw)*1.8};
+    const tail=Math.hypot(target.position.x-x,target.position.z-z),head=Math.hypot(x-p.x,z-p.z),yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw));
+    const score=head+tail*1.08+turn*turn*.18+(scpNPCMovementSweepClear(c,onward,obstacles,radius,obj)?-1.2:1.5);
+    candidates.push({x,z,score});
+   }
+  }
+  candidates.sort((a,b)=>a.score-b.score);ud.scpCandidatePositions=candidates.map(c=>({x:c.x,z:c.z}));
+  if(candidates.length){waypoint={x:candidates[0].x,z:candidates[0].z};ud.scpCandidateWaypoint=waypoint}
+ }
+ if(!direct&&!waypoint){ud.navigationMode='waiting-for-clear-object-candidate';v.multiplyScalar(Math.exp(-7*fd));return false}
+ const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
+ if(wd<.05){ud.scpCandidateWaypoint=null;return false}
+ const step=Math.min(speed*fd,wd,1.05),len=wd||1,mx=wx/len,mz=wz/len,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
+ if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){ud.scpCandidateWaypoint=null;ud.navigationMode='candidate-step-blocked';v.multiplyScalar(Math.exp(-7*fd));return false}
+ ud.navigationVector={x:mx,z:mz};p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
+ ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=obstacles.length;ud.navigationMode=waypoint?'camera-object-candidate-waypoint':'direct-camera-chase';return step>.0001;
 }
-
 const scpGlobalObstacleMap={cell:12,cells:new Map(),sourceCount:-1};
 function rebuildSCPGlobalObstacleMap(){const map=scpGlobalObstacleMap;map.cells.clear();for(const object of navMeshes){object.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(object);if(bounds.isEmpty()||bounds.max.y<.45||bounds.max.x-bounds.min.x>36||bounds.max.z-bounds.min.z>36)continue;const entry={object,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z,source:object}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=navMeshes.length}
 function querySCPGlobalObstacleMap(x,z,radius=30){const map=scpGlobalObstacleMap;if(map.sourceCount!==navMeshes.length)rebuildSCPGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.object))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.object,e)}return [...found.values()]}
