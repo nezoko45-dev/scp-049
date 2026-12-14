@@ -23,6 +23,16 @@ function setSCPClippedNavGizmosVisible(visible){
  if(scpNavGizmoToggle)scpNavGizmoToggle.textContent='NAVMESH GIZMOS: '+(scpClippedNavGizmosVisible?'ON':'OFF');
 }
 function toggleSCPClippedNavGizmos(){setSCPClippedNavGizmosVisible(!scpClippedNavGizmosVisible);}
+let scpClippedNavBuildTimer=0,scpClippedNavBuiltSourceCount=-1;
+function scheduleSCPClippedNavBuild(){
+ clearTimeout(scpClippedNavBuildTimer);
+ scpClippedNavBuildTimer=setTimeout(()=>{
+  if(!navMeshes.length)return;
+  if(scpClippedNavBuiltSourceCount===navMeshes.length&&scpClippedNavMesh)return;
+  try{scpClippedNavBuild();scpClippedNavBuiltSourceCount=navMeshes.length;setSCPClippedNavGizmosVisible(scpClippedNavGizmosVisible);console.info('SCP clipped navmesh gizmo built',scpClippedNavTriangles.length,'triangles')}
+  catch(err){console.warn('SCP navmesh gizmo build failed',err)}
+ },650);
+}
 function scpClippedNavHull(points){
  points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],hi=[];
  for(const p of points){while(lo.length>1&&cross(lo[lo.length-2],lo[lo.length-1],p)<=1e-7)lo.pop();lo.push(p)}
@@ -1644,7 +1654,7 @@ function expandNavToChunk(cx,cz){
 function makeFacilityChunk(cx,cz){
  const key=cx+','+cz;if(facilityChunks.has(key))return;facilityChunks.add(key);expandNavToChunk(cx,cz);
  const floor=new T.Mesh(new T.BoxGeometry(40,.4,40),mats[0]);floor.position.set(cx+20,-.2,cz+20);floor.userData.navigationFloor=true;scene.add(floor);navMeshes.push(floor);addSCPGroundSurface(cx+20,cz+20,40,40,0);
- const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);q.userData.navigationFloor=true;scene.add(q);addSCPGroundSurface(x,z,w,d,level)};
+ const addDeck=(level,x,z,w,d)=>{if(w<.1||d<.1)return;const q=new T.Mesh(new T.BoxGeometry(w,.4,d),mats[0]);q.position.set(x,level-.2,z);q.userData.navigationFloor=true;scene.add(q);navMeshes.push(q);addSCPGroundSurface(x,z,w,d,level)};
  for(const level of [6,12]){
   addDeck(level,cx+20,cz+3.5,40,7);addDeck(level,cx+20,cz+31,40,18);
   addDeck(level,cx+3.5,cz+14,7,14);addDeck(level,cx+28.5,cz+14,23,14);
@@ -1655,7 +1665,7 @@ function makeFacilityChunk(cx,cz){
   B3DWall(cx+29,level+2,cz+8.8,1,4,5.6,1);
   B3DWall(cx+29,level+2,cz+19.2,1,4,5.6,1);
  }
- for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12){const topY=fromY+(i+1)*.5;B3D(x,topY-.25,z0+i+.5,4,.5,1,2);addSCPGroundSurface(x,z0+i+.5,4,1,topY)}}const addLanding=(level,z)=>{const pad=new T.Mesh(new T.BoxGeometry(4.8,.4,3.2),mats[0]);pad.position.set(x,level-.2,z);pad.userData.navigationFloor=true;scene.add(pad);addSCPGroundSurface(x,z,4.8,3.2,level)};addLanding(fromY,z0);addLanding(toY,z0+12);scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
+ for(let flight=0;flight<2;flight++){const fromY=flight*6,toY=(flight+1)*6,x=cx+10,z0=cz+8,points=[];for(let i=0;i<=12;i++){const t=i/12;points.push({x,y:fromY+6*t,z:z0+12*t});if(i<12){const topY=fromY+(i+1)*.5;B3D(x,topY-.25,z0+i+.5,4,.5,1,2);addSCPGroundSurface(x,z0+i+.5,4,1,topY)}}const addLanding=(level,z)=>{const pad=new T.Mesh(new T.BoxGeometry(4.8,.4,3.2),mats[0]);pad.position.set(x,level-.2,z);pad.userData.navigationFloor=true;scene.add(pad);navMeshes.push(pad);addSCPGroundSurface(x,z,4.8,3.2,level)};addLanding(fromY,z0);addLanding(toY,z0+12);scp3DStairs.push({minX:x-2.8,maxX:x+2.8,minY:fromY-.4,maxY:toY+.4,minZ:z0-.6,maxZ:z0+12.6,fromY,toY,points})}
  // Boundary walls; leave openings for connected hallways on each side.
  // Global grid chunks must connect at their shared borders; interior partitions still form the maze.
  const openN=true,openS=true,openW=true,openE=true;
@@ -1668,7 +1678,7 @@ function makeFacilityChunk(cx,cz){
   else{let x=cx+8+Math.random()*24,gap=cz+8+Math.random()*24;wall(x,cz+(gap-cz-4)/2,1,gap-cz-4);wall(x,gap+4+(cz+40-gap-4)/2,1,cz+40-gap-4)}
  }
  scanGeneratedMap(cx,cz,40);
- invalidateGlobalGridChunk(cx,cz);
+ invalidateGlobalGridChunk(cx,cz);scheduleSCPClippedNavBuild();
  // Lamps and props.
  let lamp=new T.PointLight(0x8cb8d2,2.2,16);lamp.position.set(cx+20,3,cz+20);scene.add(lamp);/* Local grid backend disabled: JSON score map is authoritative. */
  // Scored steering reads the streamed AABB obstacle map directly; no navmesh rebuild.
