@@ -703,59 +703,68 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const ud=obj.userData||(obj.userData={}),v=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){v.multiplyScalar(Math.exp(-6*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;return false}
- const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68,cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
- cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
+ if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;return false}
+ const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68;
+ const cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
+ cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);
+ // Keep the camera aimed at the current candidate across frames. Reset to the
+ // target only when a new scan is about to begin.
+ if(!ud.scpCandidateScan){cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ')}
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
  let waypoint=ud.scpCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
  if(direct){waypoint=null;ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null}
- if(!direct&&!waypoint&&!ud.scpCandidateScan){
-  // Start a lazy scan. Do not build, score, or sort the full candidate list.
-  // The camera discovers exactly one candidate on each update.
-  ud.scpCandidatePositions=[];
-  ud.scpCandidateScan={obstacleIndex:0,angleIndex:0,exhausted:false};
+ const scanTargetMoved=ud.scpCandidateScan?.done&&Math.hypot(target.position.x-ud.scpCandidateScan.targetX,target.position.z-ud.scpCandidateScan.targetZ)>2;
+ if(!direct&&!waypoint&&(!ud.scpCandidateScan||scanTargetMoved)){
+  // Begin a sequential camera scan. Candidates are generated and inspected
+  // one at a time; the best reachable route is retained until the scan ends.
+  ud.scpCandidateWaypoint=null;
+  ud.scpCandidateScan={obstacleIndex:0,angleIndex:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,done:false};
  }
  const scan=ud.scpCandidateScan;
- if(!direct&&!waypoint&&scan){
+ if(!direct&&!waypoint&&scan&&!scan.done){
   let candidate=null;
-  // Advance past obstacles that cannot intersect the actor's body, then
-  // generate only the next single candidate for this camera scan step.
   while(scan.obstacleIndex<obstacles.length&&!candidate){
    const o=obstacles[scan.obstacleIndex];
-   if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05){
-    scan.obstacleIndex++;scan.angleIndex=0;continue;
-   }
-   const a=scan.angleIndex*Math.PI/8;
-   const pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
-   const x=o.x+Math.cos(a)*rx,z=o.z+Math.sin(a)*rz;
+   if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05){scan.obstacleIndex++;scan.angleIndex=0;continue}
+   const a=scan.angleIndex*Math.PI/8,pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
+   candidate={x:o.x+Math.cos(a)*rx,z:o.z+Math.sin(a)*rz};
    scan.angleIndex++;
    if(scan.angleIndex>=16){scan.angleIndex=0;scan.obstacleIndex++}
-   candidate={x,z};
   }
   if(candidate){
-   // Physically point the perspective camera at this one candidate, validate
-   // it, then return. The next frame advances to the next candidate if blocked.
-   cam.lookAt(candidate.x,p.y+.8,candidate.z);
-   cam.updateMatrixWorld(true);
+   // Aim at exactly one candidate this update, then validate its approach.
+   cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);
    ensureSCPCandidateFrustumHelper(obj,cam);
-   ud.scpCandidatePositions.push({x:candidate.x,z:candidate.z});
+   (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({x:candidate.x,z:candidate.z});
    const endpoint={x:candidate.x,y:p.y,z:candidate.z};
-   const clear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
+   const reachable=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
     scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj);
-   ud.navigationMode='camera-scanning-one-candidate';
-   v.set(0,0,0);
-   if(clear){
-    waypoint={x:candidate.x,z:candidate.z};
-    ud.scpCandidateWaypoint=waypoint;
-    ud.scpCandidateScan=null;
+   if(reachable){
+    const head=Math.hypot(candidate.x-p.x,candidate.z-p.z);
+    const tail=Math.hypot(target.position.x-candidate.x,target.position.z-candidate.z);
+    const candidateYaw=Math.atan2(candidate.x-p.x,candidate.z-p.z);
+    const angle=Math.atan2(Math.sin(candidateYaw-targetYaw),Math.cos(candidateYaw-targetYaw));
+    const onwardClear=scpCandidateSegmentClear(endpoint,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
+    const score=head+tail*1.08+angle*angle*.18+(onwardClear?0:2.25);
+    if(score<scan.bestScore){scan.bestScore=score;scan.best={x:candidate.x,z:candidate.z,onwardClear}}
    }
+   ud.navigationMode='camera-scanning-one-candidate';v.set(0,0,0);
    return false;
   }
-  // Every candidate has now been individually inspected by the camera.
-  ud.scpCandidateScan=null;
+  // Finish only after every candidate has been inspected individually.
+  scan.done=true;
+  if(scan.best){
+   waypoint={x:scan.best.x,z:scan.best.z};
+   ud.scpCandidateWaypoint=waypoint;
+   ud.navigationMode='camera-selected-best-object-candidate';
+  }
  }
- if(!direct&&!waypoint){ud.navigationMode='waiting-for-clear-object-candidate';v.multiplyScalar(Math.exp(-7*fd));return false}
+ if(!direct&&!waypoint){
+  ud.navigationMode='waiting-for-clear-object-candidate';
+  v.multiplyScalar(Math.exp(-7*fd));return false
+ }
  const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
  if(wd<.05){ud.scpCandidateWaypoint=null;return false}
  const step=Math.min(speed*fd,wd,1.05),len=wd||1,mx=wx/len,mz=wz/len,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
