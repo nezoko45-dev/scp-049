@@ -1667,7 +1667,7 @@ let keys={},active=false,dead=false,time=Infinity,stam=100,noise=0,last=performa
 function nearbySolid(x,z,r=1){return querySCPGlobalObstacleMap(x,z,r+2).map(e=>e.contour)}
 function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.maxX)*.5)<(o.maxX-o.minX)*.5+r&&Math.abs(z-(o.minZ+o.maxZ)*.5)<(o.maxZ-o.minZ)*.5+r)}
  // Camera-frustum gizmos: cyan = forward vision camera, orange = slam/contact camera.
- let scpSensorCameraGizmosVisible=true;
+ let scpSensorCameraGizmosVisible=false;const scpCamToggle=document.createElement('button');scpCamToggle.id='cameraGizmoToggle';scpCamToggle.textContent='CAMERA GIZMOS: OFF';scpCamToggle.style.cssText='position:fixed;right:16px;top:16px;z-index:20;pointer-events:auto;padding:10px 14px;background:#06202b;border:2px solid #00e5ff;color:#bff7ff;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(scpCamToggle);
  const scpSensorCameraHelpers=new Set();
  function ensureSCPSensorCameraHelper(obj,camera,type){
   const ud=obj.userData||(obj.userData={}),key=type==='vision'?'visionCameraHelper':'slamCameraHelper';
@@ -1684,7 +1684,8 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
  function ensureSCPCandidateFrustumHelper(obj,camera){const ud=obj.userData||(obj.userData={});if(!camera)return;if(!ud.candidateFrustumHelper){ud.candidateFrustumHelper=new T.CameraHelper(camera);ud.candidateFrustumHelper.name='SCPCandidateCameraFrustum';ud.candidateFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.candidateFrustumHelper.material.depthTest=false;ud.candidateFrustumHelper.material.transparent=true;ud.candidateFrustumHelper.renderOrder=999;ud.candidateFrustumHelper.frustumCulled=false;scene.add(ud.candidateFrustumHelper);scpSensorCameraHelpers.add(ud.candidateFrustumHelper)}ud.candidateFrustumHelper.visible=scpSensorCameraGizmosVisible;ud.candidateFrustumHelper.update();}
  function setSCPSensorCameraGizmosVisible(visible){
   scpSensorCameraGizmosVisible=!!visible;
-  for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;
+  for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;scpCamToggle.textContent='CAMERA GIZMOS: '+(scpSensorCameraGizmosVisible?'ON':'OFF');
+  scpCamToggle.addEventListener('click',()=>setSCPSensorCameraGizmosVisible(!scpSensorCameraGizmosVisible));
  }
  // Per-agent oriented box sensor. The wireframe is the same volume used by
  // collision sensing: nearby obstacle AABBs are transformed into agent space
