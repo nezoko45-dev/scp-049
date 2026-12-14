@@ -658,31 +658,6 @@ function scpVisionSteeringGoal(obj,obstacles,fd,speed,blockingObstacle){
  const distance=2.2+Math.min(1,visible.area||0)*6.5;
  return {x:obj.position.x+state.dirX*distance,z:obj.position.z+state.dirZ*distance,obstacle:visible.obstacle,centerMode:!!visible.bothWalls};
 }
-// Dedicated target ray: reports the first registered solid between the agent and its goal.
-function scpTargetRaycast(obj,target,obstacles){
- const p=obj.position,tp=target.position,dx=tp.x-p.x,dz=tp.z-p.z,d=Math.hypot(dx,dz)||1,dir={x:dx/d,z:dz/d};let nearest=null;
- for(const o of obstacles){if(o===target||o.object===target)continue;if(p.y+1.15<=o.y-o.h*.5||p.y+.15>=o.y+o.h*.5)continue;
-  const hx=o.w*.5+.08,hz=o.d*.5+.08,minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;let lo=0,hi=d;
-  for(const [origin,delta,min,max] of [[p.x,dir.x,minX,maxX],[p.z,dir.z,minZ,maxZ]]){if(Math.abs(delta)<1e-8){if(origin<min||origin>max){lo=Infinity;break}}else{let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b)[a,b]=[b,a];lo=Math.max(lo,a);hi=Math.min(hi,b)}}
-  if(lo<=hi&&hi>=0&&lo<d&&(!nearest||lo<nearest.distance))nearest={obstacle:o,distance:Math.max(0,lo)};
- }
- return {clear:!nearest,hit:nearest,distance:d,direction:dir};
-}
-// Navigation ray fan: independent rays measure candidate corridors.
-function scpNavigationRaycast(obj,desiredX,desiredZ,obstacles,radius=.48){
- const p=obj.position,base=Math.atan2(desiredX,desiredZ);let best=null,bestScore=-Infinity;
- const offsets=[0,-.22,.22,-.48,.48,-.78,.78,-1.12,1.12,-1.57,1.57,Math.PI];
- for(let i=0;i<offsets.length;i++){const angle=base+offsets[i],x=Math.sin(angle),z=Math.cos(angle);let nearest=6;
-  for(const o of obstacles){if(scp3DIsStairTreadObstacle(o)||p.y+1.25<=o.y-o.h*.5||p.y+.05>=o.y+o.h*.5)continue;
-   const hx=o.w*.5+radius,hz=o.d*.5+radius,minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;let lo=0,hi=nearest;
-   for(const [origin,delta,min,max] of [[p.x,x,minX,maxX],[p.z,z,minZ,maxZ]]){if(Math.abs(delta)<1e-8){if(origin<min||origin>max){lo=Infinity;break}}else{let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b)[a,b]=[b,a];lo=Math.max(lo,a);hi=Math.min(hi,b)}}
-   if(lo<=hi&&hi>=0&&lo<nearest)nearest=Math.max(0,lo);
-  }
-  if(nearest<.52)continue;const alignment=x*desiredX+z*desiredZ,score=alignment*3.4+nearest*.85;
-  if(score>bestScore){bestScore=score;best={x,z,clearance:Math.min(nearest,2.6),section:i,rayDistance:nearest}}
- }
- return best;
-}
 function buildSCPBossCameraTrail(obj,target,obstacles,radius=.68){
  const p=obj.position,goal={x:target.position.x,z:target.position.z},route=[];let from={x:p.x,z:p.z};
  const blocks=[];
@@ -741,27 +716,24 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  let direction=null,lockedYaw=ud.mainSteeringLockedYaw;
  if(obj!==bad&&count>0&&timer>0&&Number.isFinite(lockedYaw)){
   direction=canMove(lockedYaw);
-  if(!direction){ud.mainSteeringLockedYaw=null;ud.mainSteeringMode='ray-blocked-reselect';}
+  if(!direction){ud.mainSteeringLockedYaw=null;ud.mainSteeringMode='collision-blocked-reselect';}
  }
  if(!direction){
   const direct=canMove(steeringYaw);
-  if(direct){direction=direct;ud.navigationMode='direct-ray-chase';}
+  if(direct){direction=direct;ud.navigationMode='direct-trail-chase';}
   else{
    let best=null,bestScore=-Infinity;
    for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
-    const yaw=steeringYaw+T.MathUtils.degToRad(degrees),ray=scpNavigationRaycast(obj,Math.sin(yaw),Math.cos(yaw),obstacles,.68);
-    if(!ray)continue;
-    const d={x:ray.x,z:ray.z},next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
+    const yaw=steeringYaw+T.MathUtils.degToRad(degrees),d={x:Math.sin(yaw),z:Math.cos(yaw)},next={x:p.x+d.x*step,y:p.y,z:p.z+d.z*step};
     if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj))continue;
-    const length=Math.hypot(d.x,d.z)||1,alignment=(d.x*dx+d.z*dz)/(length*(distance||1));
-    const score=alignment*3-Math.abs(degrees)*.002+(ray.rayDistance||0)*.015;
-    if(score>bestScore){bestScore=score;best={x:d.x/length,z:d.z/length,yaw:Math.atan2(d.x,d.z)};}
+    const alignment=(d.x*dx+d.z*dz)/(distance||1),score=alignment*3-Math.abs(degrees)*.002;
+    if(score>bestScore){bestScore=score;best={x:d.x,z:d.z,yaw};}
    }
-   if(best){direction={x:best.x,z:best.z};ud.navigationMode='raycast-detour';}
+   if(best){direction={x:best.x,z:best.z};ud.navigationMode='collision-detour';}
   }
-  if(direction&&count>0&&timer>0){ud.mainSteeringLockedYaw=Math.atan2(direction.x,direction.z);ud.mainSteeringMode='locked-ray-detour';}
+  if(direction&&count>0&&timer>0){ud.mainSteeringLockedYaw=Math.atan2(direction.x,direction.z);ud.mainSteeringMode='locked-collision-detour';}
  }
- if(!direction){ud.navigationMode='raycast-no-safe-step';v.multiplyScalar(Math.exp(-7*fd));return false;}
+ if(!direction){ud.navigationMode='no-safe-collision-step';v.multiplyScalar(Math.exp(-7*fd));return false;}
  const previous=ud.navigationVector,blend=previous?1-Math.exp(-fd*5.5):1;
  let mx=previous?previous.x+(direction.x-previous.x)*blend:direction.x;
  let mz=previous?previous.z+(direction.z-previous.z)*blend:direction.z;
@@ -771,7 +743,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!scpNPCMovementSweepClear(p,next,obstacles,.68,obj)){ud.navigationMode='collision-guard-stop';v.multiplyScalar(Math.exp(-7*fd));return false;}
  ud.navigationVector={x:mx,z:mz};p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);
  turnSCPTowardMove(obj,mx,mz,dt,ud);
- ud.navigationMode=count>0&&timer>0?'perspective-object-count-raycast-lock':'direct-ray-chase';
+ ud.navigationMode=count>0&&timer>0?'perspective-object-count-lock':'direct-ray-chase';
  if(typeof scpRayGizmos!=='undefined'&&scpRayGizmos)drawSCPSteeringVectors(obj);
  return step>.0001;
 }
