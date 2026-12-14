@@ -736,7 +736,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    for(const tri of scpClippedNavTriangles){
     if(Math.abs(tri.level-level)>.2)continue;
     const d=Math.hypot(tri.x-p.x,tri.z-p.z);
-    if(d<nearestD&&d<2.4){nearest=tri;nearestD=d}
+    if(d<nearestD&&d<10){nearest=tri;nearestD=d}
    }
    current=nearest;
   }
@@ -746,6 +746,17 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    if(!tri||Math.abs(tri.level-level)>.2)continue;
    if(neighbors.some(n=>n.tri.id===tri.id))continue;
    neighbors.push({tri,portal:link.mid});
+  }
+  // Recover if the actor is a little off the triangulated surface or a
+  // polygon seam left its containing triangle without links.
+  if(!neighbors.length){
+   for(const tri of scpClippedNavTriangles){
+    if(Math.abs(tri.level-level)>.2||tri.id===current?.id)continue;
+    const d=Math.hypot(tri.x-p.x,tri.z-p.z);
+    if(d<=3.8&&scpClippedNavSegmentClear(p.x,p.z,tri.x,tri.z,.14,tri.level))neighbors.push({tri,portal:{x:tri.x,z:tri.z}});
+   }
+   neighbors.sort((a,b)=>Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z)-Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z));
+   neighbors.splice(8);
   }
   scan={neighbors,index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,currentId:current?.id??-1};
   ud.scpVisibleMeshScan=scan;
@@ -765,19 +776,25 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    cam.lookAt(sample.x,p.y+.8,sample.z);cam.updateMatrixWorld(true);
    const projected=sample.clone().project(viewCam);
    if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1.04||Math.abs(projected.y)>1.04)continue;
-   if(!scpCameraRayClearToNavPoint(viewCam,sample,obstacles))continue;
+   const cameraVisible=scpCameraRayClearToNavPoint(viewCam,sample,obstacles);
    const targetDistance=Math.hypot(target.position.x-x,target.position.z-z);
    const currentTargetDistance=Math.hypot(target.position.x-p.x,target.position.z-p.z);
    // Permit a short lateral step when it opens the next corridor around a wall.
    if(targetDistance>currentTargetDistance+1.15)continue;
    const heading=Math.atan2(x-p.x,z-p.z),goal=Math.atan2(target.position.x-p.x,target.position.z-p.z);
    const turn=Math.atan2(Math.sin(heading-goal),Math.cos(heading-goal));
-   const score=targetDistance+fromActor*.22+turn*turn*.28;
+   const score=targetDistance+fromActor*.22+turn*turn*.28+(cameraVisible?0:2.5);
    if(score<scan.bestScore){scan.bestScore=score;scan.best={x,z,triangleId:tri.id}}
   }
   if(scan.index>=scan.neighbors.length){
    if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
-   else{ud.scpVisibleMeshScan=null;ud.navigationMode='camera-traced-navmesh-no-visible-neighbor';ud.velocity?.multiplyScalar(Math.exp(-5*fd));return false}
+   else{
+    // Do not freeze when every ray is occluded: follow the closest safe
+    // connected navmesh neighbor while keeping the camera aimed at it.
+    const fallback=scan.neighbors.find(n=>scpClippedNavSegmentClear(p.x,p.z,n.tri.x,n.tri.z,.14,n.tri.level));
+    if(fallback){waypoint={x:fallback.tri.x,z:fallback.tri.z};ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
+    else{ud.scpVisibleMeshScan=null;ud.navigationMode='camera-traced-navmesh-no-reachable-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false}
+   }
   }else{
    ud.navigationMode='camera-tracing-connected-navmesh';
    ensureSCPCandidateFrustumHelper(obj,cam);
