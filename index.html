@@ -677,13 +677,13 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
 // forward perspective camera. Obstacle cutouts are absent from the walkable
 // triangles, so only visible, connected floor-mesh samples can become waypoints.
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
- const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y);
+ const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.18){
   ud.scpVisibleMeshLastTriangleId=ud.scpVisibleMeshWaypointTriangleId??ud.scpVisibleMeshLastTriangleId;
   ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshWaypointTriangleId=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null;
  }
- const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>1.25;
+ const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>3.5;
  if(!waypoint&&(!scan||targetMoved)){
   // Build a local list of walkable world-space candidates. Prefer triangles
   // connected to SCP's current triangle, then nearby reachable triangles.
@@ -715,6 +715,9 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
  }
  scan=ud.scpVisibleMeshScan;
  if(!waypoint&&scan){
+  // Hold SCP completely still for the entire scan. No residual velocity or
+  // alternate direct-chase steering is allowed until a candidate is accepted.
+  velocity.set(0,0,0);
   // Rotate the real perspective camera toward exactly one candidate at a
   // time. Only accept a candidate after the camera has examined its view.
   if(scan.index<scan.neighbors.length){
@@ -766,7 +769,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    return false;
   }
   // No route planner or A* fallback: begin a fresh camera scan next update.
-  ud.scpVisibleMeshScan=null;ud.navigationMode='perspective-camera-rescan-no-clear-candidate';
+  ud.scpVisibleMeshScan=null;velocity.set(0,0,0);ud.navigationMode='perspective-camera-rescan-no-clear-candidate';
   return false;
  }
  if(!waypoint)return false;
@@ -800,7 +803,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!ud.scpCandidateScan){cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ')}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
- if(mainChaser&&!direct&&scpClippedNavTriangles.length)return moveSCPByVisibleClippedMesh(obj,target,speed,fd,obstacles,radius,cam,viewCam);
+ if(mainChaser&&scpClippedNavTriangles.length)return moveSCPByVisibleClippedMesh(obj,target,speed,fd,obstacles,radius,cam,viewCam);
  if(direct){ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null}
  let scan=ud.scpCandidateScan,waypoint=ud.scpCandidateWaypoint;
  const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>2;
