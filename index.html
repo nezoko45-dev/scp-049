@@ -747,7 +747,8 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   while(scan.index<scan.neighbors.length&&checked<3){
    const candidate=scan.neighbors[scan.index++];checked++;
    const tri=candidate.tri,x=tri.x,z=tri.z,fromActor=Math.hypot(x-p.x,z-p.z);
-   if(fromActor<.12||fromActor>5.5||!scpClippedNavInside(x,z,tri.level))continue;\n   if(tri.id===scan.previousTriangleId)continue;
+   if(fromActor<.12||fromActor>5.5||!scpClippedNavInside(x,z,tri.level))continue;
+   if(tri.id===scan.previousTriangleId)continue;
    if(!scpClippedNavSegmentClear(p.x,p.z,x,z,.18,tri.level))continue;
    const sample=new T.Vector3(x,tri.level+.08,z);
    // Keep the real perspective camera aimed toward the chase target. Project
@@ -788,8 +789,10 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    if(screenBlocked)continue;
    const targetDistance=Math.hypot(target.position.x-x,target.position.z-z);
    const currentTargetDistance=Math.hypot(target.position.x-p.x,target.position.z-p.z);
-   if(targetDistance>currentTargetDistance+1.15)continue;
+   if(targetDistance>currentTargetDistance-.08)continue;
    const heading=Math.atan2(x-p.x,z-p.z),goal=Math.atan2(target.position.x-p.x,target.position.z-p.z);
+   const forwardProgress=Math.cos(heading-goal);
+   if(forwardProgress<.12)continue;
    const turn=Math.atan2(Math.sin(heading-goal),Math.cos(heading-goal));
    const score=targetDistance+fromActor*.22+turn*turn*.28;
    if(score<scan.bestScore){scan.bestScore=score;scan.best={x,z,triangleId:tri.id}}
