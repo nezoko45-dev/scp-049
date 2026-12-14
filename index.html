@@ -1174,10 +1174,7 @@ function buildSCPBreadcrumbRoute(obj,tx,tz,r=.48){
  ud.breadcrumbTargetX=tx;ud.breadcrumbTargetZ=tz;ud.breadcrumbRouteAt=performance.now();
  ud.breadcrumbRouteBlocked=!complete;return route;
 }
-// Grid-bridge pursuit: adjacent grid nodes are connected only when a
-// Three.js raycast can travel between them without crossing facility geometry.
-const scpBridgeRaycaster=new T.Raycaster();
-const scpBridgeOrigin=new T.Vector3(),scpBridgeDirection=new T.Vector3();
+// Grid-bridge pursuit uses swept AABB collision checks for adjacent nodes.
 const SCP_BRIDGE_STEP=1;
 // One shared, world-coordinate bridge graph for every AI agent. Nodes and
 // edges persist across chunks; new chunk geometry invalidates only its region.
@@ -2423,7 +2420,7 @@ function scpPolygonPath(start,goal){
 // When a portal ray intersects an object's AABB, scan that exact bounds
 // outline for reachable open points. This makes SCP walk around the box rather
 // than repeatedly pushing into its face or abandoning the polygon route.
-function scpRaycastOpenBounds(x,z,tx,tz,r=.48,ud=null){
+function scpFindOpenBoundsDetour(x,z,tx,tz,r=.48,ud=null){
  const dx=tx-x,dz=tz-z,len=Math.hypot(dx,dz);
  if(len<.001)return null;
  // Find the first solid intersecting the target corridor. Keep its source
@@ -2562,7 +2559,7 @@ function moveSCPThroughPolygonPath(obj,path,speed,dt,ud){
   const nx=obj.position.x+(portal.x-obj.position.x)/(d||1)*probe;
   const nz=obj.position.z+(portal.z-obj.position.z)/(d||1)*probe;
   if(!scpBridgeClear(obj.position.x,obj.position.z,nx,nz,.48)){
-   const detour=scpRaycastOpenBounds(obj.position.x,obj.position.z,portal.x,portal.z,.48,ud);
+   const detour=scpFindOpenBoundsDetour(obj.position.x,obj.position.z,portal.x,portal.z,.48,ud);
    if(!detour){ud.scpPolyPath=null;ud.scpPolyPathActive=null;ud.scpPolyPathIndex=0;return false}
    ud.scpBoundsDetour=detour;waypoint=detour;
   }
@@ -2573,7 +2570,7 @@ function moveSCPThroughPolygonPath(obj,path,speed,dt,ud){
  if(!scpBridgeClear(obj.position.x,obj.position.z,nx,nz,.48)){
   // Re-scan the currently blocking bounds outline instead of discarding the
   // polygon route; this can select the opposite corner if the first is closed.
-  const detour=scpRaycastOpenBounds(obj.position.x,obj.position.z,portal.x,portal.z,.48,ud);
+  const detour=scpFindOpenBoundsDetour(obj.position.x,obj.position.z,portal.x,portal.z,.48,ud);
   if(detour){
    ud.scpBoundsDetour=detour;
    const ddx=detour.x-obj.position.x,ddz=detour.z-obj.position.z,dd=Math.hypot(ddx,ddz);
