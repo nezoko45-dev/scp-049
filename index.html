@@ -745,16 +745,24 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    if(scan.angleIndex>=16){scan.angleIndex=0;scan.obstacleIndex++}
   }
   if(candidate){
-   // Aim at exactly one candidate this update, then validate its approach.
+   // A candidate must be inside the original forward-facing world view
+   // BEFORE the inspection camera turns toward it. This prevents the old
+   // tautological test where aiming at a candidate made every candidate
+   // appear visible. Then inspect it with the rotating candidate camera.
+   const worldCandidate=new T.Vector3(candidate.x,p.y+.8,candidate.z);
+   const viewProjection=worldCandidate.clone().project(viewCam);
+   const candidateVisible=viewProjection.z>=-1&&viewProjection.z<=1&&
+    Math.abs(viewProjection.x)<=1&&Math.abs(viewProjection.y)<=1;
    cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);
    ensureSCPCandidateFrustumHelper(obj,cam);
-   const projectedCandidate=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam);
-   const candidateInView=projectedCandidate.z>=-1&&projectedCandidate.z<=1&&
-    Math.abs(projectedCandidate.x)<=1&&Math.abs(projectedCandidate.y)<=1;
-   (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({x:candidate.x,z:candidate.z});
    const endpoint={x:candidate.x,y:p.y,z:candidate.z};
-   const reachable=candidateInView&&scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
-    scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj);
+   const pointClear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj);
+   const approachClear=scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj);
+   (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({
+    x:candidate.x,z:candidate.z,visible:candidateVisible,pointClear,approachClear,
+    accepted:candidateVisible&&pointClear&&approachClear,scannedAt:performance.now()
+   });
+   const reachable=candidateVisible&&pointClear&&approachClear;
    if(reachable){
     const head=Math.hypot(candidate.x-p.x,candidate.z-p.z);
     const tail=Math.hypot(target.position.x-candidate.x,target.position.z-candidate.z);
