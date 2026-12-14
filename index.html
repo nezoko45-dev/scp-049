@@ -729,14 +729,17 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  }
  const scan=ud.scpCandidateScan;
  if(!direct&&!waypoint&&scan){
-  if(scan.index<scan.items.length){
-   const candidate=scan.items[scan.index];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
-   const view=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam);
-   scan.timer+=fd;if(scan.timer>=.12){const endpoint={x:candidate.x,y:p.y,z:candidate.z};if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}
-   ud.navigationMode='camera-scanning-object-candidates';v.set(0,0,0);return false;
+  // Validate up to 24 candidates per frame; the former 120ms delay per
+  // candidate could leave survivors stationary for many seconds.
+  const batchEnd=Math.min(scan.items.length,scan.index+24);
+  while(scan.index<batchEnd&&!scan.best){
+   const candidate=scan.items[scan.index++];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
+   const view=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam),endpoint={x:candidate.x,y:p.y,z:candidate.z};
+   if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj))scan.best=candidate;
   }
-  if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpCandidateWaypoint=waypoint}
-  ud.scpCandidateScan=null;
+  if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpCandidateWaypoint=waypoint;ud.scpCandidateScan=null}
+  else if(scan.index>=scan.items.length)ud.scpCandidateScan=null;
+  else{ud.navigationMode='camera-scanning-object-candidates';v.set(0,0,0);return false}
  }
  if(!direct&&!waypoint){ud.navigationMode='waiting-for-clear-object-candidate';v.multiplyScalar(Math.exp(-7*fd));return false}
  const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
@@ -1730,14 +1733,14 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   for(const obj of agents){
    if(!obj?.userData)continue;
    const ud=obj.userData;
-   if(ud.visionCamera){
-    const h=ensureSCPSensorCameraHelper(obj,ud.visionCamera,'vision');
-    if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}
+   // One visible camera per survivor: the actively scanning candidate camera.
+   // Preserve internal vision/contact sensing without drawing their extra frustums.
+   if(allies.includes(obj)){
+    if(ud.candidateFrustumHelper){ud.candidateFrustumHelper.visible=scpSensorCameraGizmosVisible;ud.candidateFrustumHelper.update()}
+    continue;
    }
-   if(ud.slamCamera){
-    const h=ensureSCPSensorCameraHelper(obj,ud.slamCamera,'slam');
-    if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}
-   }
+   if(ud.visionCamera){const h=ensureSCPSensorCameraHelper(obj,ud.visionCamera,'vision');if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}}
+   if(ud.slamCamera){const h=ensureSCPSensorCameraHelper(obj,ud.slamCamera,'slam');if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}}
   }
  }
  // Shared physical bumper + slam-camera contact sensing for SCP-049, survivors,
