@@ -709,8 +709,8 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const direct=scpNPCMovementSweepClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
  let waypoint=ud.scpCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
- if(direct){waypoint=null;ud.scpCandidateWaypoint=null}
- if(!direct&&!waypoint){
+ if(direct){waypoint=null;ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null}
+ if(!direct&&!waypoint&&!ud.scpCandidateScan){
   const projected=new T.Vector3(),candidates=[];
   for(const o of obstacles){
    if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
@@ -725,8 +725,18 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
     candidates.push({x,z,score});
    }
   }
-  candidates.sort((a,b)=>a.score-b.score);ud.scpCandidatePositions=candidates.map(c=>({x:c.x,z:c.z}));
-  if(candidates.length){waypoint={x:candidates[0].x,z:candidates[0].z};ud.scpCandidateWaypoint=waypoint}
+  candidates.sort((a,b)=>a.score-b.score);ud.scpCandidatePositions=candidates.map(c=>({x:c.x,z:c.z}));ud.scpCandidateScan={items:candidates,index:0,best:null,timer:0};
+ }
+ const scan=ud.scpCandidateScan;
+ if(!direct&&!waypoint&&scan){
+  if(scan.index<scan.items.length){
+   const candidate=scan.items[scan.index];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);
+   const view=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam);
+   scan.timer+=fd;if(scan.timer>=.12){const endpoint={x:candidate.x,y:p.y,z:candidate.z};if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}
+   ud.navigationMode='camera-scanning-object-candidates';v.set(0,0,0);return false;
+  }
+  if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpCandidateWaypoint=waypoint}
+  ud.scpCandidateScan=null;
  }
  if(!direct&&!waypoint){ud.navigationMode='waiting-for-clear-object-candidate';v.multiplyScalar(Math.exp(-7*fd));return false}
  const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
