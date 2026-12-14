@@ -10,7 +10,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 // Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
 let scpClippedNavMesh=null;
-let scpClippedNavRegions=[];
+let scpClippedNavRegions=[];\nlet scpClippedNavLayers=[];
 let scpClippedNavBoundaryEdges=[];
 let scpClippedNavTriangles=[];
 let scpClippedNavSignature='';
@@ -84,14 +84,19 @@ function scpClippedNavFootprint(mesh){
  }
 }
 function scpClippedNavBuild(){
- const clips=[];
- // Only real obstacle meshes are subtracted. Streamed chunk floor meshes are
- // navigation bounds, not obstacles (subtracting them inverted the navmesh).
- for(const source of navMeshes){if(source.userData?.navigationFloor)continue;const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh||m.userData?.navigationFloor)continue;const p=scpClippedNavFootprint(m);if(p)clips.push(p)}}
- // Derive the walkable base from the actual top-facing triangles of the
- // generated floor meshes, not from assumed 40m axis-aligned chunk squares.
+ const levels=[0,6,12],clipsByLevel=new Map(levels.map(y=>[y,[]])),floorPolysByLevel=new Map(levels.map(y=>[y,[]]));
+ // Subtract only obstacles that overlap an agent's body on that storey.
+ for(const source of navMeshes){
+  if(source.userData?.navigationFloor)continue;
+  const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);
+  for(const m of meshes){
+   if(!m?.isMesh||m.userData?.navigationFloor)continue;
+   m.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(m),footprint=scpClippedNavFootprint(m);
+   if(!footprint)continue;
+   for(const level of levels)if(bounds.max.y>level+.05&&bounds.min.y<level+1.95)clipsByLevel.get(level).push(footprint);
+  }
+ }
  const floorMeshes=navMeshes.filter(m=>m?.userData?.navigationFloor&&m.geometry);
- const floorPolys=[];
  for(const floor of floorMeshes){
   floor.updateMatrixWorld(true);const g=floor.geometry,pos=g.attributes.position;if(!pos)continue;
   const idx=g.index,triCount=idx?idx.count/3:pos.count/3;
@@ -101,68 +106,57 @@ function scpClippedNavBuild(){
    const b=new T.Vector3().fromBufferAttribute(pos,ib).applyMatrix4(floor.matrixWorld);
    const c=new T.Vector3().fromBufferAttribute(pos,ic).applyMatrix4(floor.matrixWorld);
    const normal=new T.Vector3().subVectors(b,a).cross(new T.Vector3().subVectors(c,a)).normalize();
-   // Render only horizontal triangles at ground level, never wall faces or upper decks.
-   const groundY=(a.y+b.y+c.y)/3;
-   if(normal.y<.5||Math.abs(groundY)>.24||Math.max(Math.abs(a.y-groundY),Math.abs(b.y-groundY),Math.abs(c.y-groundY))>.025)continue;
+   const meanY=(a.y+b.y+c.y)/3,level=levels.reduce((best,y)=>Math.abs(y-meanY)<Math.abs(best-meanY)?y:best,levels[0]);
+   if(normal.y<.5||Math.abs(meanY-level)>.24||Math.max(Math.abs(a.y-meanY),Math.abs(b.y-meanY),Math.abs(c.y-meanY))>.025)continue;
    const area=Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));if(area<1e-7)continue;
-   floorPolys.push([[[a.x,a.z],[b.x,b.z],[c.x,c.z],[a.x,a.z]]]);
+   floorPolysByLevel.get(level).push([[[a.x,a.z],[b.x,b.z],[c.x,c.z],[a.x,a.z]]]);
   }
  }
- let regions=floorPolys.length?polygonClipping.union(...floorPolys):[];
- if(clips.length&&regions.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
- scpClippedNavRegions=regions;
- scpBuildClippedPortalGraph(regions);scpClippedNavRevision++;
-  // Cache inner-ring edges from obstacle cutouts for contour-following steering.
-  scpClippedNavBoundaryEdges=[];
-  let boundaryRingId=0;
-  for(const poly of regions)for(let h=1;h<poly.length;h++){
-   const ring=poly[h],ringId=boundaryRingId++,ringCount=ring.length-1;
-   for(let i=0;i<ringCount;i++){
-    const a=ring[i],b=ring[i+1],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);
-    if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len,ringId,ringIndex:i,ringCount});
-   }
-  }
- if(scpClippedNavMesh){
-  scene.remove(scpClippedNavMesh);
-  scpClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});
+ scpClippedNavLayers=levels.map(level=>{
+  let regions=floorPolysByLevel.get(level).length?polygonClipping.union(...floorPolysByLevel.get(level)):[];
+  const clips=clipsByLevel.get(level);
+  if(clips.length&&regions.length)regions=polygonClipping.difference(regions,polygonClipping.union(...clips));
+  return {level,regions};
+ });
+ scpClippedNavRegions=scpClippedNavLayers.find(l=>l.level===0)?.regions||[];
+ scpClippedNavTriangles=[];
+ scpClippedNavLayers.forEach((layer,i)=>scpBuildClippedPortalGraph(layer.regions,layer.level,i>0));
+ scpClippedNavRevision++;
+ scpClippedNavBoundaryEdges=[];let boundaryRingId=0;
+ for(const layer of scpClippedNavLayers)for(const poly of layer.regions)for(let h=1;h<poly.length;h++){
+  const ring=poly[h],ringId=boundaryRingId++,ringCount=ring.length-1;
+  for(let i=0;i<ringCount;i++){const a=ring[i],b=ring[i+1],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);if(len>.08)scpClippedNavBoundaryEdges.push({ax:a[0],az:a[1],bx:b[0],bz:b[1],tx:dx/len,tz:dz/len,ringId,ringIndex:i,ringCount,level:layer.level})}
  }
- // Build a real triangulated surface from each clipped polygon.
- // ShapeUtils/Earcut accepts outer contours plus holes, so obstacle cutouts
- // remain empty instead of being covered by a convex fan or outline-only gizmo.
- const navGroup=new T.Group();navGroup.name='Clipped triangulated walkable navmesh';
+ if(scpClippedNavMesh){scene.remove(scpClippedNavMesh);scpClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
+ const navGroup=new T.Group();navGroup.name='Three-storey clipped walkable navmesh';
  const vertices=[],indices=[];
- // Ground-floor overlay sits just above the floor top to prevent z-fighting.
- const floorY=()=>.065;
- for(const poly of regions){
+ for(const layer of scpClippedNavLayers)for(const poly of layer.regions){
   if(!poly?.length||!poly[0]||poly[0].length<4)continue;
   try{
    const contour=poly[0].slice(0,-1).map(p=>new T.Vector2(p[0],p[1]));
    const holes=poly.slice(1).filter(r=>r&&r.length>=4).map(r=>r.slice(0,-1).map(p=>new T.Vector2(p[0],p[1])));
-   const flat=[...contour,...holes.flat()];
-   if(contour.length<3)continue;
-   const faces=T.ShapeUtils.triangulateShape(contour,holes);
-   const base=vertices.length/3;
-   for(const p of flat)vertices.push(p.x,floorY(),p.y);
+   const flat=[...contour,...holes.flat()];if(contour.length<3)continue;
+   const faces=T.ShapeUtils.triangulateShape(contour,holes),base=vertices.length/3;
+   for(const p of flat)vertices.push(p.x,layer.level+.065,p.y);
    for(const face of faces)if(face.length===3)indices.push(base+face[0],base+face[1],base+face[2]);
   }catch(err){console.warn('Skipping invalid clipped nav polygon during triangulation',err)}
  }
  if(indices.length){
-  const navGeo=new T.BufferGeometry();
-  navGeo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-  navGeo.setIndex(indices);navGeo.computeVertexNormals();
+  const navGeo=new T.BufferGeometry();navGeo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));navGeo.setIndex(indices);navGeo.computeVertexNormals();
   const fill=new T.Mesh(navGeo,new T.MeshBasicMaterial({color:0x25c98b,transparent:true,opacity:.22,side:T.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
   fill.renderOrder=19;fill.userData.navigationPolygon=true;navGroup.add(fill);
   const wire=new T.Mesh(navGeo,new T.MeshBasicMaterial({color:0x48efb0,transparent:true,opacity:.88,side:T.DoubleSide,wireframe:true,depthTest:false}));
   wire.renderOrder=22;wire.userData.navigationTriangleEdges=true;navGroup.add(wire);
  }
  scpClippedNavMesh=navGroup;scpClippedNavMesh.visible=scpClippedNavGizmosVisible;scene.add(scpClippedNavMesh);
- scpClippedNavSignature=String(clips.length)+':'+scpClippedNavBoundaryEdges.length+':'+regions.length;return scpClippedNavRegions;
+ scpClippedNavSignature=String([...clipsByLevel.values()].reduce((n,a)=>n+a.length,0))+':'+scpClippedNavBoundaryEdges.length+':'+scpClippedNavLayers.reduce((n,l)=>n+l.regions.length,0);
+ return scpClippedNavLayers;
 }
 
 // Build a portal graph from the exact triangulation of the clipped walkable
 // regions. Triangles are used only to discover a connected corridor; movement
 // is string-pulled across the resulting portals, never steered to triangle centers.
-function scpBuildClippedPortalGraph(regions){
+function scpBuildClippedPortalGraph(regions,level=0,append=false){
  const triangles=[],edges=new Map(),keyPoint=p=>Math.round(p.x*1000)+','+Math.round(p.y*1000);
  for(let ri=0;ri<regions.length;ri++){
   const poly=regions[ri],rings=poly.map(r=>r.slice(0,-1).map(p=>new T.Vector2(p[0],p[1])));
@@ -171,7 +165,7 @@ function scpBuildClippedPortalGraph(regions){
   for(const tri of tris){
    const pts=tri.map(i=>({x:flat[i].x,z:flat[i].y})),area=Math.abs((pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x));
    if(area<1e-5)continue;
-   const node={id:triangles.length,region:ri,points:pts,x:(pts[0].x+pts[1].x+pts[2].x)/3,z:(pts[0].z+pts[1].z+pts[2].z)/3,links:[]};triangles.push(node);
+   const node={id:triangles.length,region:ri,level,points:pts,x:(pts[0].x+pts[1].x+pts[2].x)/3,z:(pts[0].z+pts[1].z+pts[2].z)/3,links:[]};triangles.push(node);
    for(let e=0;e<3;e++){
     const a=pts[e],b=pts[(e+1)%3],ka=keyPoint({x:a.x,y:a.z}),kb=keyPoint({x:b.x,y:b.z}),key=ka<kb?ka+'|'+kb:kb+'|'+ka;
     const entry={node,a,b};let list=edges.get(key);if(!list)edges.set(key,list=[]);list.push(entry);
@@ -182,7 +176,7 @@ function scpBuildClippedPortalGraph(regions){
   const a=list[0],b=list[1],mid={x:(a.a.x+a.b.x)*.5,z:(a.a.z+a.b.z)*.5};
   a.node.links.push({to:b.node.id,a:a.a,b:a.b,mid});b.node.links.push({to:a.node.id,a:a.a,b:a.b,mid});
  }
- scpClippedNavTriangles=triangles;
+ if(append){const offset=scpClippedNavTriangles.length;for(const node of triangles){node.id+=offset;for(const link of node.links)link.to+=offset}for(const list of edges.values())for(const entry of list)entry.node.id+=offset;scpClippedNavTriangles.push(...triangles)}else scpClippedNavTriangles=triangles;
 }
 function scpPointInClippedTriangle(x,z,t){
  const [a,b,c]=t.points,v0x=c.x-a.x,v0z=c.z-a.z,v1x=b.x-a.x,v1z=b.z-a.z,v2x=x-a.x,v2z=z-a.z;
@@ -236,11 +230,12 @@ function moveSCPClippedPortalAI(obj,target,speed,dt,ud){
  turnSCPTowardMove(obj,dx,dz,dt,ud);ud.navigationMode='clipped-polygon-portals';return step>.0001;
 }
 
-function scpClippedNavInside(x,z){
- for(const poly of scpClippedNavRegions){let inside=false;const ring=poly[0];for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))inside=!inside}if(inside){let hole=false;for(let h=1;h<poly.length;h++){const r=poly[h];let hit=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))hit=!hit}if(hit){hole=true;break}}if(!hole)return true}}
+function scpClippedNavInside(x,z,y=0){
+ const layer=scpClippedNavLayers.find(l=>Math.abs(l.level-y)<SCP_STORY_HEIGHT*.5),regions=layer?.regions||scpClippedNavRegions;
+ for(const poly of regions){let inside=false;const ring=poly[0];for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))inside=!inside}if(inside){let hole=false;for(let h=1;h<poly.length;h++){const r=poly[h];let hit=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))hit=!hit}if(hit){hole=true;break}}if(!hole)return true}}
  return false;
 }
-function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
+function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35,y=0){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t,y))return false}return true;}
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);
 // Create WebGL explicitly with conservative settings. Some Chrome/Windows GPU
 // configurations fail when high-performance is requested; retry WebGL2/WebGL
@@ -710,13 +705,28 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
 // SCP-049 scans the already-clipped polygon navigation surface through its
 // forward perspective camera. Obstacle cutouts are absent from the walkable
 // triangles, so only visible, connected floor-mesh samples can become waypoints.
+function scpCameraRayClearToNavPoint(camera,point,obstacles){
+ const origin=camera.getWorldPosition(new T.Vector3()),delta=point.clone().sub(origin),length=delta.length();if(length<.02)return true;
+ const dir=delta.multiplyScalar(1/length);
+ for(const o of obstacles){
+  const min={x:o.x-o.w*.5,y:o.y-o.h*.5,z:o.z-o.d*.5},max={x:o.x+o.w*.5,y:o.y+o.h*.5,z:o.z+o.d*.5};
+  let lo=0,hi=length,clear=true;
+  for(const axis of ['x','y','z']){
+   const d=dir[axis],start=origin[axis];
+   if(Math.abs(d)<1e-8){if(start<min[axis]||start>max[axis]){clear=false;break}}
+   else{let a=(min[axis]-start)/d,b=(max[axis]-start)/d;if(a>b){const t=a;a=b;b=t}lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi){clear=false;break}}
+  }
+  if(clear&&hi>.035&&lo<length-.06)return false;
+ }
+ return true;
+}
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
  const targetMoved=scan&&Math.hypot(target.position.x-scan.targetX,target.position.z-scan.targetZ)>1.5;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.72){ud.scpVisibleMeshWaypoint=null;waypoint=null;scan=null;ud.scpVisibleMeshScan=null}
  if(!waypoint&&(!scan||targetMoved)){
-  scan={index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,triangles:scpClippedNavTriangles.filter(tri=>{const x=(tri.points[0].x+tri.points[1].x+tri.points[2].x)/3,z=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;return Math.hypot(x-p.x,z-p.z)<=22})};
+  scan={index:0,best:null,bestScore:Infinity,targetX:target.position.x,targetZ:target.position.z,triangles:scpClippedNavTriangles.filter(tri=>{if(Math.abs(tri.level-scp3DLevel(p.y))>.2)return false;const x=(tri.points[0].x+tri.points[1].x+tri.points[2].x)/3,z=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;return Math.hypot(x-p.x,z-p.z)<=22})};
   ud.scpVisibleMeshScan=scan;
  }
  scan=ud.scpVisibleMeshScan;
@@ -728,13 +738,13 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    const z=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;
    const dx=x-p.x,dz=z-p.z,fromActor=Math.hypot(dx,dz);
    if(fromActor<.9||fromActor>22)continue;
-   const sample=new T.Vector3(x,p.y+.08,z),projected=sample.clone().project(viewCam);
+   const sample=new T.Vector3(x,tri.level+.08,z),projected=sample.clone().project(viewCam);
    if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)continue;
    // A triangle is a valid visible floor patch only if its center and at least
    // two vertices are in the camera frustum; holes remain excluded by triangulation.
    let visibleCorners=0;
    for(const corner of tri.points){
-    const q=new T.Vector3(corner.x,p.y+.08,corner.z).project(viewCam);
+    const q=new T.Vector3(corner.x,tri.level+.08,corner.z).project(viewCam);
     if(q.z>=-1&&q.z<=1&&Math.abs(q.x)<=1&&Math.abs(q.y)<=1)visibleCorners++;
    }
    if(visibleCorners<2||!scpClippedNavInside(x,z))continue;
@@ -758,7 +768,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.05){ud.scpVisibleMeshWaypoint=null;return false}
  const step=Math.min(speed*fd,distance,1.05),nx=p.x+dx/distance*step,nz=p.z+dz/distance*step;
- if(!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.24)||!scpNPCMovementSweepClear(p,{x:nx,y:p.y,z:nz},obstacles,radius,obj)){
+ if(!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.24,p.y)||!scpNPCMovementSweepClear(p,{x:nx,y:p.y,z:nz},obstacles,radius,obj)){
   ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null;ud.navigationMode='visible-mesh-step-blocked';ud.velocity?.multiplyScalar(Math.exp(-7*fd));return false
  }
  p.x=nx;p.z=nz;const mx=dx/distance,mz=dz/distance;
