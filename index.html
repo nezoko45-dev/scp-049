@@ -713,7 +713,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
  const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
  let waypoint=ud.scpCandidateWaypoint;
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;waypoint=null}
  if(direct){waypoint=null;ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null}
  const scanTargetMoved=ud.scpCandidateScan?.done&&Math.hypot(target.position.x-ud.scpCandidateScan.targetX,target.position.z-ud.scpCandidateScan.targetZ)>2;
  if(!direct&&!waypoint&&(!ud.scpCandidateScan||scanTargetMoved)){
@@ -768,7 +768,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  const destination=waypoint||target.position,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
  if(wd<.05){ud.scpCandidateWaypoint=null;return false}
  const step=Math.min(speed*fd,wd,1.05),len=wd||1,mx=wx/len,mz=wz/len,next={x:p.x+mx*step,y:p.y,z:p.z+mz*step};
- if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){ud.scpCandidateWaypoint=null;ud.navigationMode='candidate-step-blocked';v.multiplyScalar(Math.exp(-7*fd));return false}
+ if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null;ud.navigationMode='candidate-step-blocked';v.multiplyScalar(Math.exp(-7*fd));return false}
  ud.navigationVector={x:mx,z:mz};p.x=next.x;p.z=next.z;v.set(mx*speed,0,mz*speed);turnSCPTowardMove(obj,mx,mz,dt,ud);
  ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=obstacles.length;ud.navigationMode=waypoint?'camera-object-candidate-waypoint':'direct-camera-chase';return step>.0001;
 }
