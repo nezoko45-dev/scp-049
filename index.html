@@ -731,7 +731,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(!direct&&!waypoint&&scan){
   // Validate up to 24 candidates per frame; the former 120ms delay per
   // candidate could leave survivors stationary for many seconds.
-  const batchEnd=Math.min(scan.items.length,scan.index+24);
+  const batchEnd=Math.min(scan.items.length,scan.index+8);
   while(scan.index<batchEnd&&!scan.best){
    const candidate=scan.items[scan.index++];cam.lookAt(candidate.x,p.y+.8,candidate.z);cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
    const view=new T.Vector3(candidate.x,p.y+.8,candidate.z).project(cam),endpoint={x:candidate.x,y:p.y,z:candidate.z};
@@ -1736,10 +1736,10 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
    // One visible camera per survivor: the actively scanning candidate camera.
    // Preserve internal vision/contact sensing without drawing their extra frustums.
    if(allies.includes(obj)){
-    if(ud.candidateFrustumHelper){ud.candidateFrustumHelper.visible=scpSensorCameraGizmosVisible;ud.candidateFrustumHelper.update()}
+    if(ud.candidateFrustumHelper){ud.candidateFrustumHelper.visible=scpSensorCameraGizmosVisible;if(scpSensorCameraGizmosVisible)ud.candidateFrustumHelper.update()}
     continue;
    }
-   if(ud.visionCamera){const h=ensureSCPSensorCameraHelper(obj,ud.visionCamera,'vision');if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}}
+   if(ud.visionCamera){const h=ensureSCPSensorCameraHelper(obj,ud.visionCamera,'vision');if(h){h.visible=scpSensorCameraGizmosVisible;if(scpSensorCameraGizmosVisible)h.update()}}
    if(ud.slamCamera){const h=ensureSCPSensorCameraHelper(obj,ud.slamCamera,'slam');if(h){h.visible=scpSensorCameraGizmosVisible;h.update()}}
   }
  }
@@ -1788,7 +1788,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
 
  // Low-resolution real scene capture for agent vision. One agent is captured
  // per interval so adding cameras does not multiply full-resolution renders.
- const SCP_VISION_WIDTH=64,SCP_VISION_HEIGHT=48,SCP_VISION_INTERVAL=180;
+ const SCP_VISION_WIDTH=48,SCP_VISION_HEIGHT=36,SCP_VISION_INTERVAL=360;
  const scpVisionTarget=new T.WebGLRenderTarget(SCP_VISION_WIDTH,SCP_VISION_HEIGHT,{depthBuffer:true,stencilBuffer:false});
  scpVisionTarget.texture.colorSpace=T.SRGBColorSpace;
  const scpVisionPixels=new Uint8Array(SCP_VISION_WIDTH*SCP_VISION_HEIGHT*4);
@@ -1797,6 +1797,9 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   if(now-scpVisionLastCapture<SCP_VISION_INTERVAL||!agents.length)return;
   const active=agents.filter(a=>a?.position&&a.visible!==false&&a.userData?.dead!==true);
   if(!active.length)return;
+  // Render one agent per interval, rotating through the roster. Rendering every
+  // agent in one tick caused multiple full-scene passes during busy encounters.
+  const selected=active[scpVisionCursor%active.length];scpVisionCursor=(scpVisionCursor+1)%active.length;
   const previousTarget=renderer.getRenderTarget(),previousViewport=renderer.getViewport(new T.Vector4());
   const previousScissor=renderer.getScissor(new T.Vector4()),previousScissorTest=renderer.getScissorTest();
   const previousAutoClear=renderer.autoClear,previousClearColor=renderer.getClearColor(new T.Color()),previousClearAlpha=renderer.getClearAlpha();
@@ -1805,7 +1808,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
    renderer.setScissorTest(false);
    // Every active agent receives a fresh low-resolution video frame on each
    // vision tick, rather than one agent monopolizing the shared camera slot.
-   for(const obj of active){
+   for(const obj of [selected]){
     const ud=obj.userData||(obj.userData={});
     if(!ud.visionCamera){
      const c=new T.PerspectiveCamera(60,SCP_VISION_WIDTH/SCP_VISION_HEIGHT,.05,24);
