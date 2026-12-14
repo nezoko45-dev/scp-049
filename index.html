@@ -800,9 +800,32 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   if(scan.index>=scan.neighbors.length){
    if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.scpVisibleMeshLastTriangleId=scan.currentId;ud.scpVisibleMeshWaypointTriangleId=scan.best.triangleId;ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
    else{
-    const fallback=scan.neighbors.find(n=>scpClippedNavSegmentClear(p.x,p.z,n.tri.x,n.tri.z,.14,n.tri.level));
-    if(fallback&&Math.hypot(target.position.x-fallback.tri.x,target.position.z-fallback.tri.z)<Math.hypot(target.position.x-p.x,target.position.z-p.z)-.08){waypoint={x:fallback.tri.x,z:fallback.tri.z};ud.scpVisibleMeshLastTriangleId=scan.currentId;ud.scpVisibleMeshWaypointTriangleId=fallback.tri.id;ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null}
-    else{ud.scpVisibleMeshScan=null;ud.navigationMode='perspective-camera-navmesh-no-forward-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false}
+    // Camera visibility is perception, never a movement gate. If every
+    // projected neighbor is off-screen or occluded, follow the connected
+    // navmesh portal route toward the still-valid target instead of idling.
+    const fallbackPath=scpClippedPortalPath(p.x,p.z,target.position.x,target.position.z);
+    const pathNext=fallbackPath?.[1]||null;
+    if(pathNext&&scpClippedNavInside(pathNext.x,pathNext.z,level)&&scpClippedNavSegmentClear(p.x,p.z,pathNext.x,pathNext.z,.14,level)){
+     const nextTriangle=scpFindClippedTriangle(pathNext.x,pathNext.z);
+     waypoint={x:pathNext.x,z:pathNext.z};
+     ud.scpVisibleMeshLastTriangleId=scan.currentId;
+     ud.scpVisibleMeshWaypointTriangleId=nextTriangle?.id??-1;
+     ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null;
+     ud.navigationMode='navmesh-route-fallback-no-visible-candidates';
+    }else{
+     // If the target is outside the clipped walkable region, keep advancing
+     // through the best reachable neighbor rather than waiting for vision.
+     const reachable=scan.neighbors.filter(n=>Math.abs(n.tri.level-level)<.2&&scpClippedNavSegmentClear(p.x,p.z,n.tri.x,n.tri.z,.14,level));
+     reachable.sort((a,b)=>(Math.hypot(target.position.x-a.tri.x,target.position.z-a.tri.z)+Math.hypot(a.tri.x-p.x,a.tri.z-p.z)*.12)-(Math.hypot(target.position.x-b.tri.x,target.position.z-b.tri.z)+Math.hypot(b.tri.x-p.x,b.tri.z-p.z)*.12));
+     const fallback=reachable[0];
+     if(fallback){
+      waypoint={x:fallback.tri.x,z:fallback.tri.z};ud.scpVisibleMeshLastTriangleId=scan.currentId;
+      ud.scpVisibleMeshWaypointTriangleId=fallback.tri.id;ud.scpVisibleMeshWaypoint=waypoint;ud.scpVisibleMeshScan=null;scan=null;
+      ud.navigationMode='navmesh-neighbor-fallback-no-visible-candidates';
+     }else{
+      ud.scpVisibleMeshScan=null;ud.navigationMode='navmesh-no-reachable-neighbor';ud.velocity?.multiplyScalar(Math.exp(-3*fd));return false;
+     }
+    }
    }
   }else{
    ud.navigationMode='perspective-camera-scanning-navmesh';
