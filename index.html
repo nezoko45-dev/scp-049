@@ -706,7 +706,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(distance<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){v.set(0,0,0);ud.navigationMode='target-reached';ud.scpCandidateWaypoint=null;return false}
  const obstacles=scp3DNearbyObstacles(p.x,p.z,18),targetYaw=Math.atan2(dx,dz),radius=.68,cam=ud.candidateCamera||(ud.candidateCamera=new T.PerspectiveCamera(100,1.5,.12,42));
  cam.aspect=1.5;cam.fov=100;cam.near=.12;cam.far=42;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
- const direct=scpNPCMovementSweepClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
+ const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
  let waypoint=ud.scpCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
  if(direct){waypoint=null;ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null}
@@ -742,7 +742,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    ensureSCPCandidateFrustumHelper(obj,cam);
    const endpoint={x:candidate.x,y:p.y,z:candidate.z};
    const clear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
-    scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj);
+    scpCandidateSegmentClear(p,endpoint,obstacles,radius,obj);
    ud.navigationMode='camera-scanning-object-candidates';
    v.set(0,0,0);
    if(clear){
