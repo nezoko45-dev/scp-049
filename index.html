@@ -711,14 +711,15 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.scpCandidateWaypoint=null;waypoint=null}
  if(direct){waypoint=null;ud.scpCandidateWaypoint=null;ud.scpCandidateScan=null}
  if(!direct&&!waypoint&&!ud.scpCandidateScan){
-  const projected=new T.Vector3(),candidates=[];
+  const candidates=[];
+  // Generate world-space options around every nearby obstacle, not just
+  // objects already inside the camera's initial forward view. The camera
+  // will physically turn toward each option during the scan below.
   for(const o of obstacles){
    if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-   projected.set(o.x,o.y,o.z).project(cam);if(projected.z < -1||projected.z>1||Math.abs(projected.x)>1.08||Math.abs(projected.y)>1.08)continue;
    const pad=radius+.42,rx=o.w*.5+pad,rz=o.d*.5+pad;
    for(let i=0;i<16;i++){
     const a=i*Math.PI/8,x=o.x+Math.cos(a)*rx,z=o.z+Math.sin(a)*rz,c={x,y:p.y,z};
-    if(!scpCandidatePointClear(x,z,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,c,obstacles,radius,obj))continue;
     const onward={x:x+Math.sin(targetYaw)*1.8,y:p.y,z:z+Math.cos(targetYaw)*1.8};
     const tail=Math.hypot(target.position.x-x,target.position.z-z),head=Math.hypot(x-p.x,z-p.z),yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw));
     const score=head+tail*1.08+turn*turn*.18+(scpNPCMovementSweepClear(c,onward,obstacles,radius,obj)?-1.2:1.5);
@@ -729,10 +730,9 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  }
  const scan=ud.scpCandidateScan;
  if(!direct&&!waypoint&&scan){
-  // Actively sweep the candidate camera across the full candidate set:
-  // one candidate per frame keeps each turn visible in the frustum gizmo.
-  // Do not stop at the first clear point; score every clear candidate and
-  // commit only after the camera has completed its scan.
+  // Turn the perspective camera toward each world-space candidate in
+  // sequence. Reject blocked points, and stop the scan as soon as a genuinely
+  // clear, reachable candidate is found.
   if(scan.index<scan.items.length){
    const candidate=scan.items[scan.index++];
    cam.lookAt(candidate.x,p.y+.8,candidate.z);
@@ -741,14 +741,14 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    const endpoint={x:candidate.x,y:p.y,z:candidate.z};
    const clear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj)&&
     scpNPCMovementSweepClear(p,endpoint,obstacles,radius,obj);
-   if(clear&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;
    ud.navigationMode='camera-scanning-object-candidates';
    v.set(0,0,0);
+   if(clear){
+    waypoint={x:candidate.x,z:candidate.z};
+    ud.scpCandidateWaypoint=waypoint;
+    ud.scpCandidateScan=null;
+   }
    return false;
-  }
-  if(scan.best){
-   waypoint={x:scan.best.x,z:scan.best.z};
-   ud.scpCandidateWaypoint=waypoint;
   }
   ud.scpCandidateScan=null;
  }
