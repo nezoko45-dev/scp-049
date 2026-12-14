@@ -738,7 +738,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
   return scpNPCMovementSweepClear(p,next,obstacles,.68,obj)?d:null;
  };
  let direction=null,lockedYaw=ud.mainSteeringLockedYaw;
- if(count>0&&timer>0&&Number.isFinite(lockedYaw)){
+ if(obj!==bad&&count>0&&timer>0&&Number.isFinite(lockedYaw)){
   direction=canMove(lockedYaw);
   if(!direction){ud.mainSteeringLockedYaw=null;ud.mainSteeringMode='ray-blocked-reselect';}
  }
