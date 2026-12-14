@@ -1685,8 +1685,8 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
  function setSCPSensorCameraGizmosVisible(visible){
   scpSensorCameraGizmosVisible=!!visible;
   for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;scpCamToggle.textContent='CAMERA GIZMOS: '+(scpSensorCameraGizmosVisible?'ON':'OFF');
-  scpCamToggle.addEventListener('click',()=>setSCPSensorCameraGizmosVisible(!scpSensorCameraGizmosVisible));
  }
+ scpCamToggle.addEventListener('click',()=>setSCPSensorCameraGizmosVisible(!scpSensorCameraGizmosVisible));
  // Per-agent oriented box sensor. The wireframe is the same volume used by
  // collision sensing: nearby obstacle AABBs are transformed into agent space
  // and tested against this forward-facing box.
