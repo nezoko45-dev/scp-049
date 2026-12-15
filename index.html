@@ -753,6 +753,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
  viewCam.position.set(p.x,p.y+1.25,p.z);
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
+ // Independent sensor camera: smoothly point at the nearest wall, not the NPC's body heading.
+ let nearestWall=null,nearestWallD=Infinity;for(const o of obstacles){const d=(o.x-p.x)**2+(o.z-p.z)**2;if(d>0.04&&d<nearestWallD){nearestWallD=d;nearestWall=new T.Vector3(o.x,o.y,p.z===o.z?p.z+.01:o.z)}}if(nearestWall)scpSmoothCameraLookAt(viewCam,nearestWall,fd,6);
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  // Project every obstacle into the complete camera image. Steering samples
  // the continuous screen area directly; there are no screen sections or cells.
@@ -832,8 +834,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!chosen){
   velocity.set(0,0,0);ud.navigationMode='empty-screen-no-clear-direction';return false;
  }
- const lookAt=new T.Vector3(p.x+chosen.x*5,p.y+.8,p.z+chosen.z*5);
- scpSmoothCameraLookAt(viewCam,lookAt,fd,6);
+ if(screenObjectCount){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(chosen.x,chosen.z);const locked=ud.cameraObjectDirectionLockYaw;chosen.x=Math.sin(locked);chosen.z=Math.cos(locked)}else{ud.cameraObjectDirectionLockYaw=null}
+ // Camera remains independently aimed at the nearest wall; the body follows the locked steering vector.
  viewCam.updateMatrixWorld(true);
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
  const step=Math.min(speed*fd,.72,targetDistance);
