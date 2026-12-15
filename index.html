@@ -797,6 +797,7 @@ function getNPCMouse(obj){
  return ud.mouse||(ud.mouse={yaw:obj.rotation.y||0,pitch:0,deltaX:0,deltaY:0,sensitivity:1.0});
 }
 function moveNPCMouseToward(obj,viewCam,aimPoint,dt){
+ const ud=obj.userData||(obj.userData={});
  const mouse=getNPCMouse(obj),p=obj.position;
  const dx=aimPoint.x-p.x,dy=aimPoint.y-(p.y+1.25),dz=aimPoint.z-p.z;
  const horizontal=Math.max(.001,Math.hypot(dx,dz));
