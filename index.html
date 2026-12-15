@@ -754,15 +754,18 @@ function scpShowWASDDecision(obj,ud,decision,actual,locked){
  if(!scpWASDDebugPanel){
   scpWASDDebugPanel=document.createElement('div');
   scpWASDDebugPanel.id='scp-wasd-debug';
-  scpWASDDebugPanel.style.cssText='position:fixed;left:12px;bottom:12px;z-index:100000;max-width:360px;max-height:38vh;overflow:auto;padding:10px 12px;background:rgba(3,10,18,.9);border:1px solid #43d9ff;border-radius:8px;color:#e8f8ff;font:12px/1.45 monospace;pointer-events:none;white-space:pre';
+  scpWASDDebugPanel.style.cssText='position:fixed;right:14px;top:76px;z-index:100000;min-width:270px;max-width:360px;max-height:55vh;overflow:auto;padding:12px;background:rgba(3,10,18,.94);border:2px solid #43d9ff;border-radius:10px;color:#e8f8ff;font:12px/1.4 monospace;pointer-events:none;box-shadow:0 4px 24px rgba(0,0,0,.55)';
   document.body.appendChild(scpWASDDebugPanel);
  }
- let name=obj===bad?'SCP-049':('SURVIVOR '+(allies.indexOf(obj)+1));
+ const name=obj===bad?'SCP-049':('SURVIVOR '+(allies.indexOf(obj)+1));
+ const keyboard=getNPCKeyboard(obj),keys=keyboard.keys;
+ const key=(code,label)=>'<span style="display:inline-flex;align-items:center;justify-content:center;width:29px;height:27px;margin:2px;border-radius:5px;border:1px solid '+(keys[code]?'#73ffae':'#667482')+';background:'+(keys[code]?'#087a43':'#202b36')+';color:#fff;font-weight:900;font-size:13px;box-shadow:'+(keys[code]?'0 0 9px rgba(80,255,150,.65)':'none')+'">'+label+'</span>';
  const text=(decision||'DIRECT CHASE').toUpperCase().replaceAll('-',' ');
  const actualText=(actual||'STOPPED').toUpperCase().replaceAll('-',' ');
- scpWASDDebugRows.set(obj.uuid,name+'  INPUT: '+text+'\n    MOVE: '+actualText+(locked?'  [WALL LOCK]':''));
+ scpWASDDebugRows.set(obj.uuid,{name,keysHtml:'<div style="text-align:center;line-height:1.1">'+key('KeyW','W')+'</div><div style="text-align:center;line-height:1.1">'+key('KeyA','A')+key('KeyS','S')+key('KeyD','D')+'</div>',decision:text,actual:actualText,locked});
  while(scpWASDDebugRows.size>12)scpWASDDebugRows.delete(scpWASDDebugRows.keys().next().value);
- scpWASDDebugPanel.textContent='NPC PLAYER-LIKE INPUTS  ·  LIVE\n'+Array.from(scpWASDDebugRows.values()).join('\n');
+ scpWASDDebugPanel.innerHTML='<div style="font-weight:900;font-size:14px;letter-spacing:.5px;margin-bottom:9px;color:#43d9ff">NPC KEYBOARDS · LIVE</div>'+
+ Array.from(scpWASDDebugRows.values()).map(row=>'<div style="padding:8px 4px;border-top:1px solid #425363"><div style="font-weight:900;font-size:13px;margin-bottom:4px">'+row.name+'</div>'+row.keysHtml+'<div style="margin-top:5px;color:#b8c9d8">INPUT: <b style="color:#fff">'+(row.decision==='NONE'?'NO KEY':row.decision)+'</b></div><div style="color:#b8c9d8">MOVE: <b style="color:#fff">'+row.actual+'</b>'+(row.locked?' <span style="color:#ffd166">WALL LOCK</span>':'')+'</div></div>').join('');
 }
 // Independent software keyboard for each NPC. These are isolated from
 // window keyboard events, so agents can press different keys simultaneously.
