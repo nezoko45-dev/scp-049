@@ -736,9 +736,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  viewCam.position.set(p.x,p.y+1.25,p.z);
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
- // Mark occupancy over the entire camera image, not just objects near the
- // center line. Each obstacle's projected 3D bounds occupy screen cells.
- const columns=9,rows=3,blocked=Array.from({length:rows},()=>Array(columns).fill(false));
+ // Project every obstacle into the complete camera image. Steering samples
+ // the continuous screen area directly; there are no screen sections or cells.
+ const projected=[];
  let screenObjectCount=0;
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
@@ -752,12 +752,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   }
   if(!front||right< -1||left>1||top< -1||bottom>1)continue;
   screenObjectCount++;
-  left=T.MathUtils.clamp(left,-1,1);right=T.MathUtils.clamp(right,-1,1);
-  bottom=T.MathUtils.clamp(bottom,-1,1);top=T.MathUtils.clamp(top,-1,1);
-  for(let row=0;row<rows;row++)for(let col=0;col<columns;col++){
-   const sx=-1+(col+.5)*2/columns,sy=1-(row+.5)*2/rows;
-   if(sx>=left-.015&&sx<=right+.015&&sy>=bottom-.015&&sy<=top+.015)blocked[row][col]=true;
-  }
+  projected.push({left:T.MathUtils.clamp(left,-1,1),right:T.MathUtils.clamp(right,-1,1),
+   bottom:T.MathUtils.clamp(bottom,-1,1),top:T.MathUtils.clamp(top,-1,1)});
  }
  const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z);
  const targetDistance=toTarget.length();
@@ -765,17 +761,20 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  toTarget.normalize();
  let chosen=null;
  if(screenObjectCount===0){
-  // Clear view: keep chasing the target directly.
   chosen={x:toTarget.x,z:toTarget.z,score:10};
  }else{
   let bestScore=-Infinity;
-  // Sample downward rays through screen columns. The least occupied screen
-  // direction becomes the live movement direction; no waypoint list or route
-  // chain is created or stored.
-  for(let col=0;col<columns;col++){
+  // Sweep the full width at fine screen-coordinate increments. At each
+  // horizontal position, measure the empty vertical screen area, then map
+  // that exact screen direction onto the ground plane.
+  const screenSteps=161,verticalSteps=81;
+  for(let i=0;i<screenSteps;i++){
+   const sx=-1+i*2/(screenSteps-1);
    let occupied=0;
-   for(let row=0;row<rows;row++)if(blocked[row][col])occupied++;
-   const sx=-1+(col+.5)*2/columns;
+   for(let j=0;j<verticalSteps;j++){
+    const sy=-1+j*2/(verticalSteps-1);
+    if(projected.some(r=>sx>=r.left-.008&&sx<=r.right+.008&&sy>=r.bottom-.008&&sy<=r.top+.008))occupied++;
+   }
    const far=new T.Vector3(sx,-.72,.5).unproject(viewCam);
    const ray=far.sub(viewCam.position),dy=ray.y;
    if(dy>=-.015)continue;
@@ -784,21 +783,18 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    const ground=viewCam.position.clone().addScaledVector(ray,distance);
    const dx=ground.x-p.x,dz=ground.z-p.z,len=Math.hypot(dx,dz);
    if(len<.2)continue;
-   const dirX=dx/len,dirZ=dz/len;
-   const progress=dirX*toTarget.x+dirZ*toTarget.z;
+   const dirX=dx/len,dirZ=dz/len,progress=dirX*toTarget.x+dirZ*toTarget.z;
    const step=Math.min(speed*fd,.72,len);
    const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
    if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj))continue;
    if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj))continue;
    if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y)))continue;
-   const empty=1-occupied/rows;
-   const score=empty*5+progress*1.15-Math.abs(col-(columns-1)*.5)*.018;
-   if(score>bestScore){bestScore=score;chosen={x:dirX,z:dirZ,score,screenColumn:col,occupied}}
+   const empty=1-occupied/verticalSteps;
+   const score=empty*5+progress*1.15-Math.abs(sx)*.018;
+   if(score>bestScore){bestScore=score;chosen={x:dirX,z:dirZ,score,screenX:sx,occupied}}
   }
  }
  if(!chosen){
-  // If every screen column is blocked, try the direct target direction only
-  // when the actual swept body path is clear.
   const step=Math.min(speed*fd,.5,targetDistance);
   const next={x:p.x+toTarget.x*step,y:p.y,z:p.z+toTarget.z*step};
   if(scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)&&
@@ -807,10 +803,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    chosen={x:toTarget.x,z:toTarget.z,score:0,fallback:true};
  }
  if(!chosen){
-  velocity.set(0,0,0);ud.navigationMode='empty-screen-all-directions-blocked';return false;
+  velocity.set(0,0,0);ud.navigationMode='empty-screen-no-clear-direction';return false;
  }
- const lookDistance=5;
- const lookAt=new T.Vector3(p.x+chosen.x*lookDistance,p.y+.8,p.z+chosen.z*lookDistance);
+ const lookAt=new T.Vector3(p.x+chosen.x*5,p.y+.8,p.z+chosen.z*5);
  scpSmoothCameraLookAt(viewCam,lookAt,fd,6);
  viewCam.updateMatrixWorld(true);
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
@@ -824,8 +819,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  ud.navigationVector={x:chosen.x,z:chosen.z};
  turnSCPTowardMove(obj,chosen.x,chosen.z,fd,ud);
  ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=screenObjectCount;
- ud.emptyScreenBlockedColumns=blocked.map(row=>row.filter(Boolean).length);
- ud.navigationMode=screenObjectCount?'continuous-empty-screen-steering':'continuous-target-chase';
+ ud.emptyScreenBlockedColumns=[];
+ ud.navigationMode=screenObjectCount?'continuous-full-screen-empty-space':'continuous-target-chase';
  return step>.0001;
 }
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
