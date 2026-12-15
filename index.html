@@ -207,6 +207,24 @@ function scpClippedNavInside(x,z,y=0){
  return false;
 }
 function scpClippedNavSegmentClear(ax,az,bx,bz,pad=.35,y=0){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!scpClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t,y))return false}return true;}
+function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
+ const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
+ for(const b of boxes){if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite))continue;
+  const minX=b.minX-padding,maxX=b.maxX+padding,minZ=b.minZ-padding,maxZ=b.maxZ+padding;
+  let enter=0,leave=16,side=0,ok=true;
+  for(const [origin,dir,min,max,axis] of [[px,dx,minX,maxX,0],[pz,dz,minZ,maxZ,1]]){
+   if(Math.abs(dir)<1e-8){if(origin<min||origin>max){ok=false;break}continue}
+   let a=(min-origin)/dir,c=(max-origin)/dir,nearSide=dir>0?-1:1;
+   if(a>c){const t=a;a=c;c=t;nearSide=-nearSide}
+   if(a>enter){enter=a;side=axis===0?{x:nearSide,z:0}:{x:0,z:nearSide}}
+   leave=Math.min(leave,c);if(leave<enter){ok=false;break}
+  }
+  if(ok&&enter>=0&&enter<bestT&&leave>=0){bestT=enter;best={normal:side}}
+ }
+ if(!best||bestT>12)return null;
+ const tx=-best.normal.z,tz=best.normal.x,forward=tx*dx+tz*dz,sign=forward>=0?1:-1;
+ return Math.atan2(tx*sign,tz*sign);
+}
 const scene=new T.Scene();scene.background=new T.Color(0x070a0d);scene.fog=new T.Fog(0x070a0d,.025);const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.1,180);
 // Create WebGL explicitly with conservative settings. Some Chrome/Windows GPU
 // configurations fail when high-performance is requested; retry WebGL2/WebGL
@@ -739,6 +757,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // Project every obstacle into the complete camera image. Steering samples
  // the continuous screen area directly; there are no screen sections or cells.
  const projected=[];
+ const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,Math.atan2(target.position.x-p.x,target.position.z-p.z),obstacles.map(o=>({minX:o.x-o.w*.5,maxX:o.x+o.w*.5,minZ:o.z-o.d*.5,maxZ:o.z+o.d*.5})),radius+.18);
  let screenObjectCount=0;
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
@@ -797,7 +816,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj))continue;
    if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj))continue;
    if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y)))continue;
-   const score=empty*5+progress*1.15-Math.abs(sx)*.018;
+   const wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(dirX,dirZ)-wallTraceYaw));
+   const score=empty*5+progress*1.15+wallBias*3-Math.abs(sx)*.018;
    if(score>bestScore){bestScore=score;chosen={x:dirX,z:dirZ,score,screenX:sx,empty}}
   }
  }
