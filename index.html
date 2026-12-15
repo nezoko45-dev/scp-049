@@ -3523,6 +3523,9 @@ function frame(now){
    const seesSCP=scpTargetOnPerspectiveCamera(a,bad);
    if(seesSCP)a.userData.visionTargetObj=bad;
    const survivorTarget=bad;
+   // Survivors explicitly retain SCP-049 as their locked target; camera
+   // visibility only updates awareness and never drops or replaces the lock.
+   if(a.userData.targetObj!==bad){a.userData.targetObj=bad;a.userData.targetKind='scp';a.userData.targetUntil=now+Number.MAX_SAFE_INTEGER}
    // Inside eight units, follow a moving orbit point around SCP-049. The
    // rotating phase and changing radius create continuous multi-directional
    // weaving and strafing while the JSON beam planner handles obstacles.
@@ -3547,7 +3550,8 @@ function frame(now){
    // and hold the selected victim for 11 seconds instead of frame-by-frame swaps.
    const nowZombie=now,ud=z.userData,existing=ud.targetObj||null;
    ud.targetMotion||(ud.targetMotion=new WeakMap());
-   const pool=[{kind:'player',obj:ctl.getObject(),index:-1},...allies.map((a,i)=>({kind:'survivor',obj:a,index:i}))].filter(t=>t.kind==='player'||(t.obj.userData.hp>0&&!t.obj.userData.dead));
+   const playerTarget=ctl.getObject();
+   const pool=[...(playerHP>0&&!dead?[{kind:'player',obj:playerTarget,index:-1}]:[]),...allies.map((a,i)=>({kind:'survivor',obj:a,index:i}))].filter(t=>t.kind==='player'||(t.obj.userData.hp>0&&!t.obj.userData.dead));
    const movingPool=pool.map(t=>{
     const previous=ud.targetMotion.get(t.obj);
     const elapsed=previous?Math.max(.001,(nowZombie-previous.at)/1000):0;
@@ -3555,24 +3559,29 @@ function frame(now){
     ud.targetMotion.set(t.obj,{x:t.obj.position.x,z:t.obj.position.z,at:nowZombie});
     return {...t,moveSpeed,distance:Math.hypot(t.obj.position.x-z.position.x,t.obj.position.z-z.position.z)};
    }).filter(t=>t.moveSpeed>.32);
-   const currentInvalid=!!existing&&!pool.some(t=>t.obj===existing);
+   const currentTarget=pool.find(t=>t.obj===ud.targetObj)||null;
+   const currentInvalid=!!ud.targetObj&&!currentTarget;
    if(currentInvalid){ud.targetObj=null;ud.targetKind=null;ud.targetUntil=0}
-   if(!ud.targetObj||nowZombie>=ud.targetUntil){
-    const choices=movingPool.filter(t=>t.obj!==ud.targetObj);
-    const ranked=choices.sort((a,b)=>(b.moveSpeed*2-b.distance*.035)-(a.moveSpeed*2-a.distance*.035));
+   // A valid victim remains locked for the full 11-second window. Do not
+   // reselect merely because its movement temporarily drops below the speed threshold.
+   if(!ud.targetObj||!currentTarget||nowZombie>=ud.targetUntil){
+    const ranked=movingPool
+     .filter(t=>t.obj!==ud.targetObj)
+     .sort((a,b)=>(b.moveSpeed*2-b.distance*.035)-(a.moveSpeed*2-a.distance*.035));
     let pick=ranked[0]||null;
     if(!pick){
-     // If nobody is moving, this zombie hunts the nearest living survivor.
+     // If nobody is moving, lock the nearest living survivor first.
      pick=pool.filter(t=>t.kind==='survivor')
       .map(t=>({...t,distance:Math.hypot(t.obj.position.x-z.position.x,t.obj.position.z-z.position.z),moveSpeed:0}))
       .sort((a,b)=>a.distance-b.distance)[0]||null;
     }
-    if(!pick&&ud.targetObj){
-     const held=pool.find(t=>t.obj===ud.targetObj);
-     if(held)pick={...held,distance:Math.hypot(held.obj.position.x-z.position.x,held.obj.position.z-z.position.z),moveSpeed:0};
-    }
-    if(!pick)pick=pool.map(t=>({...t,distance:Math.hypot(t.obj.position.x-z.position.x,t.obj.position.z-z.position.z),moveSpeed:0})).sort((a,b)=>a.distance-b.distance)[0]||null;
-    ud.targetKind=pick?.kind||null;ud.targetObj=pick?.obj||null;ud.targetUntil=nowZombie+11000;
+    if(!pick)pick=pool
+     .map(t=>({...t,distance:Math.hypot(t.obj.position.x-z.position.x,t.obj.position.z-z.position.z),moveSpeed:0}))
+     .sort((a,b)=>a.distance-b.distance)[0]||null;
+    ud.targetKind=pick?.kind||null;
+    ud.targetObj=pick?.obj||null;
+    ud.targetUntil=pick?nowZombie+11000:0;
+    ud.targetLockStarted=pick?nowZombie:0;
    }
    const target=ud.targetObj||null;
    const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
