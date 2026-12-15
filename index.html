@@ -901,6 +901,33 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!chosen){
   velocity.set(0,0,0);ud.navigationMode='no-collision-safe-ground-heading';return false;
  }
+ // Convert the selected heading into real virtual keyboard state, just as
+ // a player pressing WASD. The NPC's own camera defines its local controls.
+ const inputForward=new T.Vector3();viewCam.getWorldDirection(inputForward);
+ inputForward.y=0;
+ if(inputForward.lengthSq()<.0001)inputForward.set(toTarget.x,0,toTarget.z);
+ inputForward.normalize();
+ const inputRight=new T.Vector3().setFromMatrixColumn(viewCam.matrixWorld,0);
+ inputRight.y=0;inputRight.normalize();
+ const forwardAmount=chosen.x*inputForward.x+chosen.z*inputForward.z;
+ const rightAmount=chosen.x*inputRight.x+chosen.z*inputRight.z;
+ const keyInput={
+  KeyW:forwardAmount>.28,KeyS:forwardAmount<-.28,
+  KeyA:rightAmount<-.28,KeyD:rightAmount>.28
+ };
+ // Rebuild the movement vector from the virtual keys (diagonal input is
+ // normalized, matching ordinary player movement).
+ const keyForward=(keyInput.KeyW?1:0)-(keyInput.KeyS?1:0);
+ const keyRight=(keyInput.KeyD?1:0)-(keyInput.KeyA?1:0);
+ let keyMove=new T.Vector3(
+  inputForward.x*keyForward+inputRight.x*keyRight,0,
+  inputForward.z*keyForward+inputRight.z*keyRight
+ );
+ if(keyMove.lengthSq()>.0001){
+  keyMove.normalize();chosen.x=keyMove.x;chosen.z=keyMove.z;
+ }
+ ud.virtualKeyInput=keyInput;
+ ud.playerLikeInput=[keyInput.KeyW?'W':'',keyInput.KeyA?'A':'',keyInput.KeyS?'S':'',keyInput.KeyD?'D':''].filter(Boolean).join('+')||'NONE';
  const cameraForward=new T.Vector3();viewCam.getWorldDirection(cameraForward);
  const nearestWallDirection=nearestWall?nearestWall.clone().sub(viewCam.position).normalize():null;
  const wallInVictimSight=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.94&&nearestWallD<Math.max(2.5,targetDistance+.5);
@@ -931,13 +958,13 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   if(moved)break;
  }
  if(!moved){velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';scpShowWASDDecision(obj,ud,chosen.wasd||'blocked','stopped',wallInVictimSight);return false}
- const selectedWASD=chosen.wasd||(screenObjectCount?'camera-steer':'forward');
+ const selectedWASD=ud.playerLikeInput;
  chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);
  if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
  p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;velocity.set(chosen.x*speed,0,chosen.z*speed);
  ud.navigationVector={x:chosen.x,z:chosen.z};
  ud.playerLikeInput=selectedWASD;ud.playerLikeActualMoveYaw=moveYaw;
- scpShowWASDDecision(obj,ud,selectedWASD,Math.atan2(chosen.x,chosen.z).toFixed(2)+' RAD',ud.nearestWallCameraLocked);
+ scpShowWASDDecision(obj,ud,selectedWASD,ud.playerLikeInput,ud.nearestWallCameraLocked);
  turnSCPTowardMove(obj,chosen.x,chosen.z,fd,ud);
  ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=screenObjectCount;
  ud.emptyScreenBlockedColumns=[];
