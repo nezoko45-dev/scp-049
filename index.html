@@ -810,7 +810,8 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    viewCam.up.set(0,1,0);
    const candidateAligned=scpSmoothCameraLookAt(viewCam,sample,fd,8);
    viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
-   if(!candidateAligned){ud.navigationMode='player-camera-smooth-candidate-look';return false}
+   // Keep the camera turning smoothly, but never freeze the NPC while it
+   // waits for a perfect camera alignment. Geometry clearance decides movement.
    scan.index++;
    cam.position.copy(viewCam.position);cam.quaternion.copy(viewCam.quaternion);
    cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
@@ -853,9 +854,26 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    }
    return false;
   }
-  // No route planner or A* fallback: begin a fresh camera scan next update.
-  ud.scpVisibleMeshScan=null;velocity.set(0,0,0);ud.navigationMode='perspective-camera-rescan-no-clear-candidate';
-  return false;
+  // If camera-screen candidates fail, use the nearest genuinely clear
+  // connected floor neighbor. This prevents an endless scan/stop cycle.
+  const fallback=scan.neighbors.find(candidate=>{
+   const tri=candidate.tri,x=tri.x,z=tri.z;
+   return Math.hypot(x-p.x,z-p.z)>=.2&&
+    (tri.generated||scpClippedNavInside(x,z,level))&&
+    scpCandidatePointClear(x,z,p.y,obstacles,radius,obj)&&
+    scpCandidateSegmentClear(p,{x,y:p.y,z},obstacles,radius,obj)&&
+    (tri.generated||scpClippedNavSegmentClear(p.x,p.z,x,z,.14,level));
+  });
+  if(fallback){
+   waypoint={x:fallback.tri.x,z:fallback.tri.z};
+   ud.scpVisibleMeshWaypoint=waypoint;
+   ud.scpVisibleMeshWaypointTriangleId=fallback.tri.id;
+   ud.scpVisibleMeshScan=null;scan=null;
+   ud.navigationMode='clear-floor-neighbor-fallback';
+  }else{
+   ud.scpVisibleMeshScan=null;velocity.set(0,0,0);ud.navigationMode='no-clear-floor-step';
+   return false;
+  }
  }
  if(!waypoint)return false;
  const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz);
@@ -929,7 +947,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    const candidate=scan.sectionCandidates[scan.sectionIndex],world={x:candidate.x,y:p.y,z:candidate.z};
    const candidateAligned=scpSmoothCameraLookAt(viewCam,new T.Vector3(world.x,p.y+.8,world.z),fd,8);
    viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);cam.position.copy(viewCam.position);cam.quaternion.copy(viewCam.quaternion);cam.updateMatrixWorld(true);
-   if(!candidateAligned){ud.navigationMode='player-camera-smooth-candidate-look';v.set(0,0,0);return false}
+   // Smoothly turn toward the selected opening while continuing the scan.
    scan.sectionIndex++;
    const pointClear=scpCandidatePointClear(world.x,world.z,p.y,obstacles,radius,obj);
    const connectionClear=pointClear&&scpCandidateSegmentClear(p,world,obstacles,radius,obj);
@@ -954,7 +972,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
    cam.position.copy(viewCam.position);cam.quaternion.copy(viewCam.quaternion);cam.updateMatrixWorld(true);
    ensureSCPCandidateFrustumHelper(obj,cam);
-   if(!aligned){ud.navigationMode='camera-smooth-object-'+(sign>0?'left':'right');v.set(0,0,0);return false}
+   // Do not stall movement waiting for the camera to finish rotating.
    const projected=worldCandidate.clone().project(viewCam);
    const visible=projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
    const pointClear=scpCandidatePointClear(candidate.x,candidate.z,p.y,obstacles,radius,obj);
@@ -976,7 +994,12 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    waypoint=scan.route[0];ud.scpCandidateWaypoint=waypoint;
    ud.navigationMode='camera-zigzag-route-ready';
   }else{
+   // No obstacle-side candidate was needed or accepted. Chase the target
+   // directly instead of remaining in a permanent scan-and-stop loop.
    ud.scpCandidateScan=null;scan=null;
+   waypoint={x:target.position.x,z:target.position.z};
+   ud.scpCandidateWaypoint=waypoint;
+   ud.navigationMode='camera-empty-screen-direct-chase';
   }
  }
  if(!direct&&!waypoint){
