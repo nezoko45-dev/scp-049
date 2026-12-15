@@ -999,6 +999,19 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!chosen){
   velocity.set(0,0,0);ud.navigationMode='no-collision-safe-ground-heading';return false;
  }
+ // When projected geometry occupies the NPC's view, use its virtual mouse
+ // to turn the camera along the selected object's clear side. The chosen
+ // collision-safe tangent heading becomes the mouse's look direction; this
+ // keeps the obstacle in view while the NPC moves around its projected edge.
+ if(needsDetour&&chosen&&screenObjectCount>0){
+  const surfaceAim=new T.Vector3(p.x+chosen.x*8,p.y+1.25,p.z+chosen.z*8);
+  moveNPCMouseToward(obj,viewCam,surfaceAim,fd);
+  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+  ud.mouseFollowingProjectedSurface=true;
+  ud.mouseSurfaceHeading={x:chosen.x,z:chosen.z};
+ }else{
+  ud.mouseFollowingProjectedSurface=false;
+ }
  // Convert the selected heading into real virtual keyboard state, just as
  // a player pressing WASD. The NPC's own camera defines its local controls.
  if(needsDetour&&chosen&&Math.abs(chosen.sideStep||0)>.08){
