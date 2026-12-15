@@ -767,14 +767,22 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   // Sweep the full width at fine screen-coordinate increments. At each
   // horizontal position, measure the empty vertical screen area, then map
   // that exact screen direction onto the ground plane.
-  const screenSteps=161,verticalSteps=81;
+  const screenSteps=49;
   for(let i=0;i<screenSteps;i++){
    const sx=-1+i*2/(screenSteps-1);
-   let occupied=0;
-   for(let j=0;j<verticalSteps;j++){
-    const sy=-1+j*2/(verticalSteps-1);
-    if(projected.some(r=>sx>=r.left-.008&&sx<=r.right+.008&&sy>=r.bottom-.008&&sy<=r.top+.008))occupied++;
+   // Merge the vertical intervals intersected by this screen column.
+   // This computes full-screen empty area without a nested pixel-grid scan.
+   const intervals=[];
+   for(const r of projected)if(sx>=r.left-.008&&sx<=r.right+.008)
+    intervals.push([Math.max(-1,r.bottom-.008),Math.min(1,r.top+.008)]);
+   intervals.sort((a,b)=>a[0]-b[0]);
+   let covered=0,lo=-2,hi=-2;
+   for(const v of intervals){
+    if(v[0]>hi){if(hi>=-1)covered+=Math.max(0,hi-lo);lo=v[0];hi=v[1]}
+    else hi=Math.max(hi,v[1]);
    }
+   if(hi>=-1)covered+=Math.max(0,hi-lo);
+   const empty=1-Math.min(1,covered/2);
    const far=new T.Vector3(sx,-.72,.5).unproject(viewCam);
    const ray=far.sub(viewCam.position),dy=ray.y;
    if(dy>=-.015)continue;
@@ -789,9 +797,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj))continue;
    if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj))continue;
    if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y)))continue;
-   const empty=1-occupied/verticalSteps;
    const score=empty*5+progress*1.15-Math.abs(sx)*.018;
-   if(score>bestScore){bestScore=score;chosen={x:dirX,z:dirZ,score,screenX:sx,occupied}}
+   if(score>bestScore){bestScore=score;chosen={x:dirX,z:dirZ,score,screenX:sx,empty}}
   }
  }
  if(!chosen){
