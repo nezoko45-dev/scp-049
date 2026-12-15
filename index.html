@@ -852,7 +852,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // The sensor camera follows the live victim first, every frame. It does
  // not swivel toward an arbitrary nearby wall: a wall can lock steering only
  // when it lies directly in the camera's actual line of sight to the victim.
- const victimAim=new T.Vector3(target.position.x,p.y+1.05,target.position.z);
+ const victimAim=new T.Vector3(target.position.x,(target.position.y??p.y)+1.05,target.position.z);
  viewCam.up.set(0,1,0);
  moveNPCMouseToward(obj,viewCam,victimAim,fd);
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
