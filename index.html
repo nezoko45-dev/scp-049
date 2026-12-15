@@ -846,8 +846,30 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
      (!clipped||scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y))))
    chosen={x:toTarget.x,z:toTarget.z,score:0,fallback:true};
  }
+ // If the sensor camera faces a wall, its downward screen rays can miss the
+ // floor entirely. Continue with a lightweight, collision-checked ground sweep.
  if(!chosen){
-  velocity.set(0,0,0);ud.navigationMode='empty-screen-no-clear-direction';return false;
+  const probeStep=Math.min(speed*fd,.42,targetDistance);
+  let bestHeading=null,bestHeadingScore=-Infinity;
+  const preferred=nearestWall?Math.atan2(p.x-nearestWall.x,p.z-nearestWall.z):Math.atan2(toTarget.x,toTarget.z);
+  for(let i=0;i<48;i++){
+   const angle=preferred+i*(Math.PI*2/48),vx=Math.sin(angle),vz=Math.cos(angle);
+   for(const scale of [1,.65,.35]){
+    const distance=probeStep*scale,nx=p.x+vx*distance,nz=p.z+vz*distance,next={x:nx,y:p.y,z:nz};
+    if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
+       !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
+       (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
+    const progress=(nx-p.x)*toTarget.x+(nz-p.z)*toTarget.z;
+    const wallClearance=nearestWall?Math.hypot(nx-nearestWall.x,nz-nearestWall.z):0;
+    const score=progress+Math.min(2,wallClearance)*.16-distance*.01;
+    if(score>bestHeadingScore){bestHeadingScore=score;bestHeading={x:vx,z:vz,score,fallback:true,groundSweep:true}}
+    break;
+   }
+  }
+  if(bestHeading)chosen=bestHeading;
+ }
+ if(!chosen){
+  velocity.set(0,0,0);ud.navigationMode='no-collision-safe-ground-heading';return false;
  }
  const cameraForward=new T.Vector3();viewCam.getWorldDirection(cameraForward);
  const nearestWallDirection=nearestWall?nearestWall.clone().sub(viewCam.position).normalize():null;
