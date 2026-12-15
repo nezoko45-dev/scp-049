@@ -753,23 +753,24 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
  viewCam.position.set(p.x,p.y+1.25,p.z);
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
- // Independent sensor camera: aim at the closest point on the nearest wall surface,
- // not the wall's center (which can leave the camera looking past or above it).
+ // The sensor camera follows the live victim first, every frame. It does
+ // not swivel toward an arbitrary nearby wall: a wall can lock steering only
+ // when it lies directly in the camera's actual line of sight to the victim.
+ const victimAim=new T.Vector3(target.position.x,p.y+1.05,target.position.z);
+ viewCam.up.set(0,1,0);
+ scpSmoothCameraLookAt(viewCam,victimAim,fd,14);
+ viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  let nearestWall=null,nearestWallD=Infinity;
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
+  if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
   const wx=T.MathUtils.clamp(p.x,o.x-o.w*.5,o.x+o.w*.5);
   const wz=T.MathUtils.clamp(p.z,o.z-o.d*.5,o.z+o.d*.5);
   const wy=T.MathUtils.clamp(p.y+1.25,o.y-o.h*.5,o.y+o.h*.5);
   const d=(wx-p.x)**2+(wz-p.z)**2+(wy-(p.y+1.25))**2;
   if(d>.0001&&d<nearestWallD){nearestWallD=d;nearestWall=new T.Vector3(wx,wy,wz)}
  }
- if(nearestWall){
-  viewCam.up.set(0,1,0);
-  scpSmoothCameraLookAt(viewCam,nearestWall,fd,12);
-  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
-  ud.nearestWallAimPoint={x:nearestWall.x,y:nearestWall.y,z:nearestWall.z};
- }else ud.nearestWallAimPoint=null;
+ ud.nearestWallAimPoint=nearestWall?{x:nearestWall.x,y:nearestWall.y,z:nearestWall.z}:null;
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  // Project every obstacle into the complete camera image. Steering samples
  // the continuous screen area directly; there are no screen sections or cells.
@@ -879,10 +880,13 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  }
  const cameraForward=new T.Vector3();viewCam.getWorldDirection(cameraForward);
  const nearestWallDirection=nearestWall?nearestWall.clone().sub(viewCam.position).normalize():null;
- const nearestWallCameraLocked=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.88;
- ud.nearestWallCameraLocked=nearestWallCameraLocked;
- // Screen-space steering chooses first; the direction locks only when the camera points at the nearest wall.
- if(nearestWallCameraLocked){
+ const wallInVictimSight=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.94&&nearestWallD<Math.max(2.5,targetDistance+.5);
+ ud.nearestWallCameraLocked=wallInVictimSight;
+ // First calculate a fresh victim-directed, empty-screen steering choice.
+ // Only after that choice exists may a wall surface in the camera's actual
+ // forward view lock the heading. The lock is released as soon as the camera
+ // no longer points at that wall surface.
+ if(wallInVictimSight){
   if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(chosen.x,chosen.z);
   const locked=ud.cameraObjectDirectionLockYaw;chosen.x=Math.sin(locked);chosen.z=Math.cos(locked);
  }else ud.cameraObjectDirectionLockYaw=null;
