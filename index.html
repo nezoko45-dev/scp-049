@@ -804,7 +804,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    scan.viewIndex++;ud.navigationMode='player-camera-scan-'+['forward','left','right','up','down'][scan.viewIndex-1];
    return false;
   }
-  if(scan.viewIndex===5&&scan.sectionCandidates.length){
+  if(scan.viewIndex===5){
    for(const candidate of scan.sectionCandidates)scan.neighbors.unshift(candidate);
    scan.sectionCandidates=[];scan.viewIndex=6;
   }
