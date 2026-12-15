@@ -748,6 +748,22 @@ function scpSmoothCameraLookAt(camera,target,dt,rate=8){
 }
 
 // Each NPC independently evaluates player-like directions from its own camera.
+const scpWASDDebugRows=new Map();
+let scpWASDDebugPanel=null;
+function scpShowWASDDecision(obj,ud,decision,actual,locked){
+ if(!scpWASDDebugPanel){
+  scpWASDDebugPanel=document.createElement('div');
+  scpWASDDebugPanel.id='scp-wasd-debug';
+  scpWASDDebugPanel.style.cssText='position:fixed;left:12px;bottom:12px;z-index:100000;max-width:360px;max-height:38vh;overflow:auto;padding:10px 12px;background:rgba(3,10,18,.9);border:1px solid #43d9ff;border-radius:8px;color:#e8f8ff;font:12px/1.45 monospace;pointer-events:none;white-space:pre';
+  document.body.appendChild(scpWASDDebugPanel);
+ }
+ let name=obj===bad?'SCP-049':('SURVIVOR '+(allies.indexOf(obj)+1));
+ const text=(decision||'DIRECT CHASE').toUpperCase().replaceAll('-',' ');
+ const actualText=(actual||'STOPPED').toUpperCase().replaceAll('-',' ');
+ scpWASDDebugRows.set(obj.uuid,name+'  INPUT: '+text+'\n    MOVE: '+actualText+(locked?'  [WALL LOCK]':''));
+ while(scpWASDDebugRows.size>12)scpWASDDebugRows.delete(scpWASDDebugRows.keys().next().value);
+ scpWASDDebugPanel.textContent='NPC PLAYER-LIKE INPUTS  ·  LIVE\n'+Array.from(scpWASDDebugRows.values()).join('\n');
+}
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
