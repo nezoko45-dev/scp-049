@@ -673,6 +673,46 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
  }
  return best?Math.atan2(best.x-p.x,best.z-p.z):goalYaw;
 }
+// Divide the live perspective-camera image into a 3x3 screen grid. Any cell
+// overlapped by a visible obstacle is occupied; clear cells become ground-plane
+// world-space destinations shared by SCP-049 and survivor agents.
+function scpGetClearScreenSectionCandidates(observer,target,obstacles,camera,radius){
+ const p=observer.position,occupied=Array.from({length:3},()=>[false,false,false]);
+ camera.position.set(p.x,p.y+1.25,p.z);
+ camera.rotation.set(-.22,Math.atan2(target.position.x-p.x,target.position.z-p.z)+Math.PI,0,'YXZ');
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ for(const o of obstacles){
+  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
+  if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,front=false;
+  for(const x of [o.x-o.w*.5,o.x+o.w*.5])for(const y of [o.y-o.h*.5,o.y+o.h*.5])for(const z of [o.z-o.d*.5,o.z+o.d*.5]){
+   const q=new T.Vector3(x,y,z).project(camera);
+   if(q.z< -1||q.z>1)continue;
+   front=true;minX=Math.min(minX,q.x);maxX=Math.max(maxX,q.x);minY=Math.min(minY,q.y);maxY=Math.max(maxY,q.y);
+  }
+  if(!front)continue;
+  for(let row=0;row<3;row++)for(let col=0;col<3;col++){
+   const sx=(col-1)*.66,sy=(1-row)*.66;
+   if(sx>=minX-.025&&sx<=maxX+.025&&sy>=minY-.025&&sy<=maxY+.025)occupied[row][col]=true;
+  }
+ }
+ const candidates=[];
+ for(let row=0;row<3;row++)for(let col=0;col<3;col++){
+  if(occupied[row][col])continue;
+  const sx=(col-1)*.66,sy=(1-row)*.66;
+  const farPoint=new T.Vector3(sx,sy,.5).unproject(camera),origin=camera.position;
+  const ray=farPoint.sub(origin),dy=ray.y;
+  if(dy>=-.025)continue;
+  const distance=(p.y-origin.y)/dy;
+  if(!Number.isFinite(distance)||distance<1.1||distance>14)continue;
+  const point=origin.clone().addScaledVector(ray,distance);
+  const x=point.x,z=point.z,progress=(x-p.x)*(target.position.x-p.x)+(z-p.z)*(target.position.z-p.z);
+  if(progress<=.05||Math.hypot(x-p.x,z-p.z)<.65)continue;
+  candidates.push({x,z,level:p.y,generated:true,screenSection:true,sectionRow:row,sectionCol:col,screenX:sx,screenY:sy,score:progress});
+ }
+ candidates.sort((a,b)=>b.score-a.score);
+ return candidates;
+}
 // SCP-049 scans the already-clipped polygon navigation surface through its
 // forward perspective camera. Obstacle cutouts are absent from the walkable
 // triangles, so only visible, connected floor-mesh samples can become waypoints.
@@ -719,6 +759,8 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    visibleObjects.push({o,forward});
   }
   visibleObjects.sort((a,b)=>a.forward-b.forward);
+  const sectionCandidates=scpGetClearScreenSectionCandidates(obj,target,obstacles,viewCam,radius);
+  for(const candidate of sectionCandidates)neighbors.push({tri:{...candidate,id:-200000-candidate.sectionRow*3-candidate.sectionCol},connected:false,screenSection:true});
   let objectCandidateId=-100000;
   for(const entry of visibleObjects){
    const o=entry.o;
@@ -734,6 +776,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    }
   }
   neighbors.sort((a,b)=>{
+   if(!!a.screenSection!==!!b.screenSection)return a.screenSection?-1:1;
    if(!!a.aroundObject!==!!b.aroundObject)return a.aroundObject?-1:1;
    const da=Math.hypot(a.tri.x-p.x,a.tri.z-p.z),db=Math.hypot(b.tri.x-p.x,b.tri.z-p.z);
    const ta=Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z),tb=Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z);
@@ -786,7 +829,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    }
    const accepted=inView&&navClear&&obstacleClear&&pointClear&&!screenBlocked;
    (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({
-    x,z,triangleId:tri.id,connected:candidate.connected,aroundObject:!!candidate.aroundObject,objectX:tri.objectX??null,objectZ:tri.objectZ??null,screenX:screen.x,screenY:screen.y,
+    x,z,triangleId:tri.id,connected:candidate.connected,aroundObject:!!candidate.aroundObject,screenSection:!!candidate.screenSection,sectionRow:tri.sectionRow??null,sectionCol:tri.sectionCol??null,objectX:tri.objectX??null,objectZ:tri.objectZ??null,screenX:screen.x,screenY:screen.y,
     inView,navClear,obstacleClear,pointClear,screenBlocked,accepted,scannedAt:performance.now()
    });
    ud.navigationMode=accepted?'perspective-camera-candidate-clear':'perspective-camera-candidate-rejected';
@@ -831,7 +874,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  if(!ud.scpCandidateScan){cam.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ')}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
- const direct=scpCandidateSegmentClear(p,{x:target.position.x,y:p.y,z:target.position.z},obstacles,radius,obj);
+ const direct=false; // All survivor/zombie movement selects an unoccupied camera-screen section first.
  if(mainChaser&&scpClippedNavTriangles.length)return moveSCPByVisibleClippedMesh(obj,target,speed,fd,obstacles,radius,cam,viewCam);
  if(direct){ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null}
  let scan=ud.scpCandidateScan,waypoint=ud.scpCandidateWaypoint;
@@ -861,11 +904,21 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    visible.push({o,along});
   }
   visible.sort((a,b)=>a.along-b.along);
-  scan={obstacles:visible.map(v=>v.o),obstacleIndex:0,route:[],targetX:target.position.x,targetZ:target.position.z,done:false};
+  scan={obstacles:visible.map(v=>v.o),obstacleIndex:0,sectionCandidates:scpGetClearScreenSectionCandidates(obj,target,obstacles,viewCam,radius),sectionIndex:0,route:[],targetX:target.position.x,targetZ:target.position.z,done:false};
   ud.scpCandidateScan=scan;ud.scpCandidateWaypoint=null;waypoint=null;
  }
  scan=ud.scpCandidateScan;
  if(!direct&&!waypoint&&scan&&!scan.done){
+  if(scan.sectionIndex<scan.sectionCandidates.length){
+   const candidate=scan.sectionCandidates[scan.sectionIndex++],world={x:candidate.x,y:p.y,z:candidate.z};
+   const pointClear=scpCandidatePointClear(world.x,world.z,p.y,obstacles,radius,obj);
+   const connectionClear=pointClear&&scpCandidateSegmentClear(p,world,obstacles,radius,obj);
+   (ud.scpCandidatePositions||(ud.scpCandidatePositions=[])).push({x:world.x,z:world.z,screenSection:true,sectionRow:candidate.sectionRow,sectionCol:candidate.sectionCol,pointClear,connectionClear,accepted:pointClear&&connectionClear,scannedAt:performance.now()});
+   v.set(0,0,0);
+   if(pointClear&&connectionClear){waypoint={x:world.x,z:world.z};ud.scpCandidateWaypoint=waypoint;ud.scpCandidateScan=null;ud.navigationMode='camera-clear-screen-section-selected';}
+   else ud.navigationMode='camera-screen-section-rejected';
+   return false;
+  }
   const index=scan.obstacleIndex;
   if(index<scan.obstacles.length){
    const o=scan.obstacles[index],forward={x:Math.sin(targetYaw),z:Math.cos(targetYaw)},side={x:-forward.z,z:forward.x};
