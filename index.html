@@ -3477,6 +3477,22 @@ function scpTargetOnPerspectiveCamera(observer,target){
  const projected=targetPoint.project(camera);
  return projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1;
 }
+// Refresh a locked target's world position every animation frame without
+// changing which object is selected. The identity lock and live position are
+// deliberately separate: identity lasts 11 seconds, coordinates update at FPS.
+function scpRefreshLiveTarget(observer,target,now,kind='target'){
+ if(!observer||!target?.position)return null;
+ const ud=observer.userData||(observer.userData={});
+ let tracking=ud.liveTargetTracking;
+ if(!tracking){
+  tracking={target:null,kind:'target',updatedAt:0,position:new T.Vector3(),proxy:null};
+  tracking.proxy={position:tracking.position};
+  ud.liveTargetTracking=tracking;
+ }
+ tracking.target=target;tracking.kind=kind;tracking.updatedAt=now;
+ tracking.position.copy(target.position);
+ return tracking.proxy;
+}
 function frame(now){
  requestAnimationFrame(frame);
  let dt=Math.min(.05,(now-last)/1000);last=now;frameDelta=dt;
@@ -3536,8 +3552,10 @@ function frame(now){
     const radius=3.05+Math.sin(now*.0034+phase*1.7)*.72;
     chaseTarget={position:{x:bad.position.x+Math.cos(angle)*radius,y:a.position.y,z:bad.position.z+Math.sin(angle)*radius}};
    }
-   // Survivors follow the same continuously rebuilt 3D trail as SCP-049.
-   moveSCPWithCameraVision(a,chaseTarget,a.userData.speed||1.8,dt,.45);
+   // Keep SCP-049 (or the current orbit point around him) as the same
+   // target, but refresh its world coordinates on every animation frame.
+   const liveSurvivorTarget=scpRefreshLiveTarget(a,chaseTarget,now,'scp');
+   moveSCPWithCameraVision(a,liveSurvivorTarget,a.userData.speed||1.8,dt,.45);
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
     bossDamage(8);
@@ -3584,9 +3602,12 @@ function frame(now){
     ud.targetLockStarted=pick?nowZombie:0;
    }
    const target=ud.targetObj||null;
-   const tp=target?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
+   // Preserve this victim for the 11-second lock, while copying its newest
+   // world position into the movement target every single frame.
+   const liveZombieTarget=scpRefreshLiveTarget(z,target,nowZombie,ud.targetKind||'victim');
+   const tp=liveZombieTarget?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
-   if(target&&d>1.05)zombieMoved=moveSCPWithCameraVision(z,target,2.35,dt,1.05);
+   if(liveZombieTarget&&d>1.05)zombieMoved=moveSCPWithCameraVision(z,liveZombieTarget,2.35,dt,1.05);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else{z.userData.velocity||(z.userData.velocity=new T.Vector3());z.userData.velocity.multiplyScalar(Math.exp(-5.5*dt));}
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
@@ -3663,8 +3684,11 @@ function frame(now){
   }
   const targetObj=scpTarget?.obj||null;
   const targetValid=!!(targetObj&&(targetObj===playerObj||(targetObj.userData.hp>0&&!targetObj.userData.dead)));
+  // SCP-049 keeps the chosen victim for 11 seconds, but its pursuit
+  // coordinates are refreshed from that victim every rendered frame.
+  const liveSCPTarget=targetValid?scpRefreshLiveTarget(bad,targetObj,now,scpTarget.kind):null;
   let scpMoved=false;
-  if(targetValid)scpMoved=moveSCPWithCameraVision(bad,targetObj,3.2,dt,1.8,true);
+  if(liveSCPTarget)scpMoved=moveSCPWithCameraVision(bad,liveSCPTarget,3.2,dt,1.8,true);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
