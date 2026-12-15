@@ -902,7 +902,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    const wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(dir.x,dir.z)-wallTraceYaw));
    const sideStep=dir.x*toTarget.z-dir.z*toTarget.x;
    const preferredSide=ud.keyboardDetourSign||0;
-   const sidePreference=directBlocked?(preferredSide?sideStep*preferredSide*3.8:Math.abs(sideStep)*2.8):0;
+   const sidePreference=needsDetour?(preferredSide?sideStep*preferredSide*3.8:Math.abs(sideStep)*2.8):0;
    const score=empty*5+progress*2.1+wallBias*1.5+sidePreference;
    if(score>bestScore){bestScore=score;chosen={x:dir.x,z:dir.z,score,empty,wasd:name,screenX:sx,sideStep}}
   }
@@ -942,7 +942,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  }
  // Convert the selected heading into real virtual keyboard state, just as
  // a player pressing WASD. The NPC's own camera defines its local controls.
- if(directBlocked&&chosen&&Math.abs(chosen.sideStep||0)>.08){
+ if(needsDetour&&chosen&&Math.abs(chosen.sideStep||0)>.08){
   if(!ud.keyboardDetourSign)ud.keyboardDetourSign=Math.sign(chosen.sideStep);
   ud.keyboardDetourUntil=detourNow+900;
  }else if(detourNow>(ud.keyboardDetourUntil||0)&&!directBlocked){
