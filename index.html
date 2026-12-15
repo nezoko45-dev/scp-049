@@ -903,8 +903,12 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    const sideStep=dir.x*toTarget.z-dir.z*toTarget.x;
    const preferredSide=ud.keyboardDetourSign||0;
    const sidePreference=needsDetour?(preferredSide?sideStep*preferredSide*3.8:Math.abs(sideStep)*2.8):0;
-   const score=empty*5+progress*2.1+wallBias*1.5+sidePreference;
-   if(score>bestScore){bestScore=score;chosen={x:dir.x,z:dir.z,score,empty,wasd:name,screenX:sx,sideStep}}
+   // When an object is detected, favor a diagonal W+A / W+D input so
+   // the NPC moves forward while sliding around the object's side.
+   const diagonalInput=Math.abs(f)>.5&&Math.abs(r)>.5;
+   const diagonalBonus=needsDetour&&diagonalInput?4.2:0;
+   const score=empty*5+progress*2.1+wallBias*1.5+sidePreference+diagonalBonus;
+   if(score>bestScore){bestScore=score;chosen={x:dir.x,z:dir.z,score,empty,wasd:name,screenX:sx,sideStep,diagonalInput}}
   }
  }
  if(!chosen){
