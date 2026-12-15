@@ -3480,6 +3480,21 @@ function scpTargetOnPerspectiveCamera(observer,target){
 // Refresh a locked target's world position every animation frame without
 // changing which object is selected. The identity lock and live position are
 // deliberately separate: identity lasts 11 seconds, coordinates update at FPS.
+// Visually face the currently locked target every frame. Movement steering
+// remains independent, so an NPC can navigate around a wall while still
+// tracking the victim it has selected.
+function scpFaceLiveTarget(observer,target,dt,rate=7){
+ if(!observer?.position||!target?.position)return false;
+ const dx=target.position.x-observer.position.x,dz=target.position.z-observer.position.z;
+ if(dx*dx+dz*dz<.0004)return false;
+ const desired=Math.atan2(dx,dz),current=observer.rotation.y||0;
+ const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
+ observer.rotation.y=current+delta*(1-Math.exp(-Math.max(0,dt)*rate));
+ observer.userData||(observer.userData={});
+ observer.userData.facingTarget=target;
+ observer.userData.facingTargetYaw=desired;
+ return true;
+}
 function scpRefreshLiveTarget(observer,target,now,kind='target'){
  if(!observer||!target?.position)return null;
  const ud=observer.userData||(observer.userData={});
@@ -3556,6 +3571,7 @@ function frame(now){
    // target, but refresh its world coordinates on every animation frame.
    const liveSurvivorTarget=scpRefreshLiveTarget(a,chaseTarget,now,'scp');
    moveSCPWithCameraVision(a,liveSurvivorTarget,a.userData.speed||1.8,dt,.45);
+   scpFaceLiveTarget(a,bad,dt,8);
    if(d<4.1&&bossHP>0&&now-(a.userData.lastBossAttack||0)>=900){
     a.userData.lastBossAttack=now;
     bossDamage(8);
@@ -3608,6 +3624,7 @@ function frame(now){
    const tp=liveZombieTarget?.position,d=tp?Math.hypot(tp.x-z.position.x,tp.z-z.position.z):Infinity;
    let zombieMoved=false;
    if(liveZombieTarget&&d>1.05)zombieMoved=moveSCPWithCameraVision(z,liveZombieTarget,2.35,dt,1.05);
+   if(liveZombieTarget)scpFaceLiveTarget(z,liveZombieTarget,dt,8);
    else if(target&&d<=1.05)ud.velocity?.multiplyScalar(Math.exp(-5.5*dt));
    else{z.userData.velocity||(z.userData.velocity=new T.Vector3());z.userData.velocity.multiplyScalar(Math.exp(-5.5*dt));}
    // Advance each zombie's AnimationMixer every frame; without this, GLB clips freeze.
@@ -3689,6 +3706,7 @@ function frame(now){
   const liveSCPTarget=targetValid?scpRefreshLiveTarget(bad,targetObj,now,scpTarget.kind):null;
   let scpMoved=false;
   if(liveSCPTarget)scpMoved=moveSCPWithCameraVision(bad,liveSCPTarget,3.2,dt,1.8,true);
+  if(liveSCPTarget)scpFaceLiveTarget(bad,liveSCPTarget,dt,8);
   else{
    // Only decelerate when there is genuinely no valid living target.
    bad.userData.velocity||(bad.userData.velocity=new T.Vector3());
