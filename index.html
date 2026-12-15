@@ -930,11 +930,14 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   }
   if(moved)break;
  }
- if(!moved){velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';return false}
+ if(!moved){velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';scpShowWASDDecision(obj,ud,chosen.wasd||'blocked','stopped',wallInVictimSight);return false}
+ const selectedWASD=chosen.wasd||(screenObjectCount?'camera-steer':'forward');
  chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);
  if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
  p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;velocity.set(chosen.x*speed,0,chosen.z*speed);
  ud.navigationVector={x:chosen.x,z:chosen.z};
+ ud.playerLikeInput=selectedWASD;ud.playerLikeActualMoveYaw=moveYaw;
+ scpShowWASDDecision(obj,ud,selectedWASD,Math.atan2(chosen.x,chosen.z).toFixed(2)+' RAD',ud.nearestWallCameraLocked);
  turnSCPTowardMove(obj,chosen.x,chosen.z,fd,ud);
  ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=screenObjectCount;
  ud.emptyScreenBlockedColumns=[];
