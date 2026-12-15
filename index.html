@@ -747,44 +747,7 @@ function scpSmoothCameraLookAt(camera,target,dt,rate=8){
  return camera.quaternion.angleTo(aim.quaternion)<.045;
 }
 
-// Shared player-observed avoidance: NPCs may borrow the player's chosen side
-// only for the same obstacle when it is visible in both real PerspectiveCameras
-// and the NPC's current victim is also visible to the player.
-let scpPlayerAvoidance={at:0,sideX:0,sideZ:0,obstacles:[]};
-function scpPointVisibleOnCamera(camera,point){
- if(!camera||!point)return false;
- camera.updateWorldMatrix(true,false);
- const q=new T.Vector3(point.x,point.y,point.z).project(camera);
- return q.z>=-1&&q.z<=1&&Math.abs(q.x)<=1&&Math.abs(q.y)<=1;
-}
-function scpObstacleVisibleOnCamera(camera,o){
- if(!camera||!o)return false;
- camera.updateWorldMatrix(true,false);
- let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
- for(const x of [o.x-o.w*.5,o.x+o.w*.5])for(const y of [o.y-o.h*.5,o.y+o.h*.5])for(const z of [o.z-o.d*.5,o.z+o.d*.5]){
-  const q=new T.Vector3(x,y,z).project(camera);
-  if(q.z< -1||q.z>1)continue;
-  front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
- }
- return front&&right>=-1&&left<=1&&top>=-1&&bottom<=1;
-}
-function scpUpdatePlayerAvoidance(player,moveX,moveZ,now){
- const length=Math.hypot(moveX,moveZ);
- if(length<.0005)return;
- cam.updateMatrixWorld(true);
- const right=new T.Vector3();right.setFromMatrixColumn(cam.matrixWorld,0);right.y=0;
- if(right.lengthSq()<.0001)return;
- right.normalize();
- const lateral=(moveX*right.x+moveZ*right.z)/length;
- if(Math.abs(lateral)<.16)return;
- const side=Math.sign(lateral);
- const nearby=scp3DNearbyObstacles(player.position.x,player.position.z,26);
- const visible=nearby.filter(o=>
-  o.y+o.h*.5>player.position.y-1.65&&o.y-o.h*.5<player.position.y+.45&&
-  scpObstacleVisibleOnCamera(cam,o));
- if(!visible.length)return;
- scpPlayerAvoidance={at:now,sideX:right.x*side,sideZ:right.z*side,obstacles:visible};
-}
+// Each NPC independently evaluates player-like directions from its own camera.
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
@@ -833,17 +796,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // Borrow the player's observed left/right choice only when the same
  // obstacle and this NPC's victim are both visible on the player's screen.
  // The NPC still performs its own perspective-space steering and collision checks.
- let sharedPlayerSide=null;
- if((obj===bad||allies.includes(obj))&&performance.now()-scpPlayerAvoidance.at<700&&
-    scpPointVisibleOnCamera(cam,target.position)&&scpPointVisibleOnCamera(viewCam,target.position)){
-  for(const entry of scpPlayerAvoidance.obstacles){
-   if(obstacles.includes(entry)&&scpObstacleVisibleOnCamera(viewCam,entry)){
-    sharedPlayerSide={x:scpPlayerAvoidance.sideX,z:scpPlayerAvoidance.sideZ,obstacle:entry};
-    break;
-   }
-  }
- }
- const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z);
+  const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z);
  const targetDistance=toTarget.length();
  if(targetDistance<.001){velocity.set(0,0,0);return false}
  toTarget.normalize();
@@ -851,50 +804,52 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(screenObjectCount===0){
   chosen={x:toTarget.x,z:toTarget.z,score:10};
  }else{
+  // Eight player-like WASD choices, expressed relative to this NPC's
+  // real PerspectiveCamera. Diagonals are normalized like keyboard input.
+  const cameraForward=new T.Vector3(),cameraRight=new T.Vector3();
+  viewCam.getWorldDirection(cameraForward);cameraForward.y=0;
+  cameraRight.setFromMatrixColumn(viewCam.matrixWorld,0);cameraRight.y=0;
+  if(cameraForward.lengthSq()<.0001)cameraForward.set(toTarget.x,0,toTarget.z);
+  cameraForward.normalize();cameraRight.normalize();
+  const directions=[
+   [1,0,'forward'],[-1,0,'backward'],[0,-1,'left'],[0,1,'right'],
+   [Math.SQRT1_2,-Math.SQRT1_2,'forward-left'],
+   [Math.SQRT1_2,Math.SQRT1_2,'forward-right'],
+   [-Math.SQRT1_2,-Math.SQRT1_2,'back-left'],
+   [-Math.SQRT1_2,Math.SQRT1_2,'back-right']
+  ];
+  const tanHalf=Math.tan(T.MathUtils.degToRad(viewCam.fov*.5))*viewCam.aspect;
   let bestScore=-Infinity;
-  // Sweep the full width of the real PerspectiveCamera image. Measure
-  // empty vertical screen area and derive horizontal headings from its
-  // forward/right basis and FOV (no screen rays).
-  const screenSteps=49;
-  for(let i=0;i<screenSteps;i++){
-   const sx=-1+i*2/(screenSteps-1);
-   // Merge the vertical intervals intersected by this screen column.
-   // This computes full-screen empty area without a nested pixel-grid scan.
-   const intervals=[];
-   for(const r of projected)if(sx>=r.left-.008&&sx<=r.right+.008)
-    intervals.push([Math.max(-1,r.bottom-.008),Math.min(1,r.top+.008)]);
-   intervals.sort((a,b)=>a[0]-b[0]);
-   let covered=0,lo=-2,hi=-2;
-   for(const v of intervals){
-    if(v[0]>hi){if(hi>=-1)covered+=Math.max(0,hi-lo);lo=v[0];hi=v[1]}
-    else hi=Math.max(hi,v[1]);
+  for(const [f,r,name] of directions){
+   const dir=new T.Vector3(cameraForward.x*f+cameraRight.x*r,0,cameraForward.z*f+cameraRight.z*r);
+   if(dir.lengthSq()<.0001)continue;
+   dir.normalize();
+   const progress=dir.x*toTarget.x+dir.z*toTarget.z;
+   const depth=dir.x*cameraForward.x+dir.z*cameraForward.z;
+   const side=dir.x*cameraRight.x+dir.z*cameraRight.z;
+   const sx=depth>.08?T.MathUtils.clamp(side/(depth*tanHalf),-1,1):null;
+   let empty=.35;
+   if(sx!==null){
+    const intervals=[];
+    for(const rect of projected)if(sx>=rect.left-.025&&sx<=rect.right+.025)
+     intervals.push([Math.max(-1,rect.bottom-.01),Math.min(1,rect.top+.01)]);
+    intervals.sort((u,v)=>u[0]-v[0]);
+    let covered=0,lo=-2,hi=-2;
+    for(const v of intervals){
+     if(v[0]>hi){if(hi>=-1)covered+=Math.max(0,hi-lo);lo=v[0];hi=v[1]}
+     else hi=Math.max(hi,v[1]);
+    }
+    if(hi>=-1)covered+=Math.max(0,hi-lo);
+    empty=1-Math.min(1,covered/2);
    }
-   if(hi>=-1)covered+=Math.max(0,hi-lo);
-   const empty=1-Math.min(1,covered/2);
-   // Convert this screen column into a horizontal heading using the
-   // PerspectiveCamera's real forward/right basis and field of view.
-   // No screen ray, unprojection, raycast, or floor intersection is used.
-   const cameraForward=new T.Vector3(),cameraRight=new T.Vector3();
-   viewCam.getWorldDirection(cameraForward);
-   cameraRight.setFromMatrixColumn(viewCam.matrixWorld,0);
-   const tanHalf=Math.tan(T.MathUtils.degToRad(viewCam.fov*.5));
-   const horizontal=new T.Vector3(
-    cameraForward.x+cameraRight.x*sx*tanHalf*viewCam.aspect,
-    0,
-    cameraForward.z+cameraRight.z*sx*tanHalf*viewCam.aspect
-   );
-   const len=horizontal.length();
-   if(len<.001)continue;
-   const dirX=horizontal.x/len,dirZ=horizontal.z/len,progress=dirX*toTarget.x+dirZ*toTarget.z;
-   const step=Math.min(speed*fd,.72,len);
-   const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
-   if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj))continue;
-   if(!scpNPCMovementSweepClear(p,next,obstacles,radius,obj))continue;
-   if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y)))continue;
-   const wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(dirX,dirZ)-wallTraceYaw));
-   const playerSideBias=sharedPlayerSide?(dirX*sharedPlayerSide.x+dirZ*sharedPlayerSide.z)*2.35:0;
-   const score=empty*5+progress*1.15+wallBias*3+playerSideBias-Math.abs(sx)*.018;
-   if(score>bestScore){bestScore=score;chosen={x:dirX,z:dirZ,score,screenX:sx,empty}}
+   const step=Math.min(speed*fd,.72,targetDistance);
+   const next={x:p.x+dir.x*step,y:p.y,z:p.z+dir.z*step};
+   if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)||
+      !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
+      (clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y))))continue;
+   const wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(dir.x,dir.z)-wallTraceYaw));
+   const score=empty*5+progress*2.1+wallBias*1.5;
+   if(score>bestScore){bestScore=score;chosen={x:dir.x,z:dir.z,score,empty,wasd:name,screenX:sx}}
   }
  }
  if(!chosen){
