@@ -800,9 +800,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   chosen={x:toTarget.x,z:toTarget.z,score:10};
  }else{
   let bestScore=-Infinity;
-  // Sweep the full width at fine screen-coordinate increments. At each
-  // horizontal position, measure the empty vertical screen area, then map
-  // that exact screen direction onto the ground plane.
+  // Sweep the full width of the real PerspectiveCamera image. Measure
+  // empty vertical screen area and derive horizontal headings from its
+  // forward/right basis and FOV (no screen rays).
   const screenSteps=49;
   for(let i=0;i<screenSteps;i++){
    const sx=-1+i*2/(screenSteps-1);
@@ -819,15 +819,21 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    }
    if(hi>=-1)covered+=Math.max(0,hi-lo);
    const empty=1-Math.min(1,covered/2);
-   const far=new T.Vector3(sx,-.72,.5).unproject(viewCam);
-   const ray=far.sub(viewCam.position),dy=ray.y;
-   if(dy>=-.015)continue;
-   const distance=(p.y-viewCam.position.y)/dy;
-   if(!Number.isFinite(distance)||distance<1.35||distance>14)continue;
-   const ground=viewCam.position.clone().addScaledVector(ray,distance);
-   const dx=ground.x-p.x,dz=ground.z-p.z,len=Math.hypot(dx,dz);
-   if(len<.2)continue;
-   const dirX=dx/len,dirZ=dz/len,progress=dirX*toTarget.x+dirZ*toTarget.z;
+   // Convert this screen column into a horizontal heading using the
+   // PerspectiveCamera's real forward/right basis and field of view.
+   // No screen ray, unprojection, raycast, or floor intersection is used.
+   const cameraForward=new T.Vector3(),cameraRight=new T.Vector3();
+   viewCam.getWorldDirection(cameraForward);
+   cameraRight.setFromMatrixColumn(viewCam.matrixWorld,0);
+   const tanHalf=Math.tan(T.MathUtils.degToRad(viewCam.fov*.5));
+   const horizontal=new T.Vector3(
+    cameraForward.x+cameraRight.x*sx*tanHalf*viewCam.aspect,
+    0,
+    cameraForward.z+cameraRight.z*sx*tanHalf*viewCam.aspect
+   );
+   const len=horizontal.length();
+   if(len<.001)continue;
+   const dirX=horizontal.x/len,dirZ=horizontal.z/len,progress=dirX*toTarget.x+dirZ*toTarget.z;
    const step=Math.min(speed*fd,.72,len);
    const next={x:p.x+dirX*step,y:p.y,z:p.z+dirZ*step};
    if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj))continue;
@@ -846,8 +852,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
      (!clipped||scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y))))
    chosen={x:toTarget.x,z:toTarget.z,score:0,fallback:true};
  }
- // If the sensor camera faces a wall, its downward screen rays can miss the
- // floor entirely. Continue with a lightweight, collision-checked ground sweep.
+ // If no camera-derived heading is collision-safe, continue with a
+ // lightweight, collision-checked ground-heading fallback.
  if(!chosen){
   const probeStep=Math.min(speed*fd,.42,targetDistance);
   let bestHeading=null,bestHeadingScore=-Infinity;
