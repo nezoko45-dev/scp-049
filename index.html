@@ -973,18 +973,31 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  const step=Math.min(speed*fd,.72,targetDistance),baseYaw=Math.atan2(chosen.x,chosen.z);
  const offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
  let moveYaw=baseYaw,moveStep=0,moved=false;
+ // Final obstacle/corner correction is also performed through this NPC's
+ // own WASD keyboard. Every attempted heading is quantized to the same
+ // eight combinations a player can press, then collision-checked again.
  for(const scale of [1,.7,.4,.2,.1]){
   const attempt=step*scale;
   for(const off of offsets){
-   const yaw=baseYaw+off,nx=p.x+Math.sin(yaw)*attempt,nz=p.z+Math.cos(yaw)*attempt;
-   const next={x:nx,y:p.y,z:nz};
+   const trialYaw=baseYaw+off,trialX=Math.sin(trialYaw),trialZ=Math.cos(trialYaw);
+   const f=trialX*inputForward.x+trialZ*inputForward.z;
+   const r=trialX*inputRight.x+trialZ*inputRight.z;
+   keyboard.setState({KeyW:f>.28,KeyS:f<-.28,KeyA:r<-.28,KeyD:r>.28});
+   const kf=(keyboard.isDown('KeyW')?1:0)-(keyboard.isDown('KeyS')?1:0);
+   const kr=(keyboard.isDown('KeyD')?1:0)-(keyboard.isDown('KeyA')?1:0);
+   const keyDir=new T.Vector3(inputForward.x*kf+inputRight.x*kr,0,inputForward.z*kf+inputRight.z*kr);
+   if(keyDir.lengthSq()<.0001)continue;
+   keyDir.normalize();
+   const nx=p.x+keyDir.x*attempt,nz=p.z+keyDir.z*attempt,next={x:nx,y:p.y,z:nz};
    if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
       (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-   moveYaw=yaw;moveStep=attempt;moved=true;break;
+   moveYaw=Math.atan2(keyDir.x,keyDir.z);moveStep=attempt;moved=true;break;
   }
   if(moved)break;
  }
- if(!moved){velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';scpShowWASDDecision(obj,ud,chosen.wasd||'blocked','stopped',wallInVictimSight);return false}
+ if(!moved){keyboard.releaseAll();ud.virtualKeyInput={...keyboard.keys};ud.playerLikeInput='NONE';velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';scpShowWASDDecision(obj,ud,chosen.wasd||'blocked','stopped',wallInVictimSight);return false}
+ ud.virtualKeyInput={...keyboard.keys};
+ ud.playerLikeInput=[keyboard.keys.KeyW?'W':'',keyboard.keys.KeyA?'A':'',keyboard.keys.KeyS?'S':'',keyboard.keys.KeyD?'D':''].filter(Boolean).join('+')||'NONE';
  const selectedWASD=ud.playerLikeInput;
  chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);
  if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
