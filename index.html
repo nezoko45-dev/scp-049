@@ -723,7 +723,7 @@ function scpSmoothCameraRotation(camera,pitch,yaw,dt,rate=8){
  return camera.quaternion.angleTo(targetQ)<.045;
 }
 function scpSmoothCameraLookAt(camera,target,dt,rate=8){
- const aim=camera.userData._scpSmoothAim||(camera.userData._scpSmoothAim=new T.Object3D());
+ const aim=camera.userData._scpSmoothAim||(camera.userData._scpSmoothAim=new T.PerspectiveCamera());
  aim.position.copy(camera.position);aim.up.set(0,1,0);aim.lookAt(target);
  camera.quaternion.slerp(aim.quaternion,1-Math.exp(-Math.max(0,dt)*rate));
  return camera.quaternion.angleTo(aim.quaternion)<.045;
