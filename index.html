@@ -834,7 +834,12 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!chosen){
   velocity.set(0,0,0);ud.navigationMode='empty-screen-no-clear-direction';return false;
  }
- if(screenObjectCount){
+ const cameraForward=new T.Vector3();viewCam.getWorldDirection(cameraForward);
+ const nearestWallDirection=nearestWall?nearestWall.clone().sub(viewCam.position).normalize():null;
+ const nearestWallCameraLocked=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.88;
+ ud.nearestWallCameraLocked=nearestWallCameraLocked;
+ // Screen-space steering chooses first; the direction locks only when the camera points at the nearest wall.
+ if(nearestWallCameraLocked){
   if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(chosen.x,chosen.z);
   const locked=ud.cameraObjectDirectionLockYaw;chosen.x=Math.sin(locked);chosen.z=Math.cos(locked);
  }else ud.cameraObjectDirectionLockYaw=null;
@@ -857,7 +862,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  }
  if(!moved){velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';return false}
  chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);
- if(screenObjectCount)ud.cameraObjectDirectionLockYaw=moveYaw;
+ if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
  p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;velocity.set(chosen.x*speed,0,chosen.z*speed);
  ud.navigationVector={x:chosen.x,z:chosen.z};
  turnSCPTowardMove(obj,chosen.x,chosen.z,fd,ud);
