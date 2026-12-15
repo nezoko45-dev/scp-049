@@ -3668,7 +3668,6 @@ function frame(now){
   }else noise*=.95;
   // Record the side the player is actively moving around visible obstacles.
   // Survivors and SCP can copy this preference when they see that same obstacle.
-  scpUpdatePlayerAvoidance(ctl.getObject(),dx,dz,now);
   let ex=p.x-bad.position.x,ez=p.z-bad.position.z,dist=Math.hypot(ex,ez);
   const playerObj=ctl.getObject();
   const livingPool=[{kind:'player',obj:playerObj,index:-1},...allies.map((a,i)=>({kind:'survivor',obj:a,index:i}))].filter(t=>t.kind==='player'||(t.obj.userData.hp>0&&!t.obj.userData.dead));
