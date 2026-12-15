@@ -3631,7 +3631,7 @@ function frame(now){
   const currentObj=scpTarget?.obj||null;
   // Camera visibility is for acquisition only; keep chasing acquired targets
   // when they leave the frame or pass behind an obstacle.
-  const currentInvalid=!!scpTarget&&(!currentObj||(scpTarget.kind==='survivor'&&(currentObj.userData.hp<=0||currentObj.userData.dead)));
+  const currentInvalid=!!scpTarget&&(!currentObj||(scpTarget.kind==='player'&&(playerHP<=0||dead))||(scpTarget.kind==='survivor'&&(currentObj.userData.hp<=0||currentObj.userData.dead)));
   if(currentInvalid){scpTarget=null;scpTargetUntil=0}
   // SCP pursues a living target even while it stands completely still.
   // Moving targets receive priority when selecting a new target, but movement
