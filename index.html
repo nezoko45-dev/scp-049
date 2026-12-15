@@ -855,7 +855,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // when it lies directly in the camera's actual line of sight to the victim.
  const victimAim=new T.Vector3(target.position.x,(target.position.y??p.y)+1.05,target.position.z);
  viewCam.up.set(0,1,0);
- moveNPCMouseToward(obj,viewCam,victimAim,fd);
+ // Keep the previous mouse direction while an obstacle is being avoided.
+ // Return to victim tracking only after the projected corridor becomes clear.
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  let nearestWall=null,nearestWallD=Infinity;
  for(const o of obstacles){
@@ -909,6 +910,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   rect.left<=.14&&rect.right>=-.14&&rect.bottom<=.42&&rect.top>=-.42);
  const needsDetour=directBlocked||screenBlocksTarget;
  ud.screenBlocksTarget=screenBlocksTarget;
+ if(!needsDetour){
+  moveNPCMouseToward(obj,viewCam,victimAim,fd);
+  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+ }
  const detourNow=performance.now();
  if(!directBlocked&&!screenObjectCount){
   ud.keyboardDetourClearSince=ud.keyboardDetourClearSince||detourNow;
