@@ -955,19 +955,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  }
  ud.virtualKeyInput={...keyInput};
  ud.playerLikeInput=[keyInput.KeyW?'W':'',keyInput.KeyA?'A':'',keyInput.KeyS?'S':'',keyInput.KeyD?'D':''].filter(Boolean).join('+')||'NONE';
- const cameraForward=new T.Vector3();viewCam.getWorldDirection(cameraForward);
- const nearestWallDirection=nearestWall?nearestWall.clone().sub(viewCam.position).normalize():null;
- const wallInVictimSight=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.94&&nearestWallD<Math.max(2.5,targetDistance+.5);
- ud.nearestWallCameraLocked=wallInVictimSight;
- // First calculate a fresh victim-directed, empty-screen steering choice.
- // Only after that choice exists may a wall surface in the camera's actual
- // forward view lock the heading. The lock is released as soon as the camera
- // no longer points at that wall surface.
- if(wallInVictimSight){
-  if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(chosen.x,chosen.z);
-  const locked=ud.cameraObjectDirectionLockYaw;chosen.x=Math.sin(locked);chosen.z=Math.cos(locked);
- }else ud.cameraObjectDirectionLockYaw=null;
- // Keep the visibility lock, but let collision checks bend it around corners instead of freezing SCP.
+ // No wall-direction lock: obstacle avoidance is controlled entirely by this NPC's keyboard.
+ const wallInVictimSight=false;
+ ud.nearestWallCameraLocked=false;
+ ud.cameraObjectDirectionLockYaw=null;
  viewCam.updateMatrixWorld(true);
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
  const step=Math.min(speed*fd,.72,targetDistance),baseYaw=Math.atan2(chosen.x,chosen.z);
@@ -1000,7 +991,6 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  ud.playerLikeInput=[keyboard.keys.KeyW?'W':'',keyboard.keys.KeyA?'A':'',keyboard.keys.KeyS?'S':'',keyboard.keys.KeyD?'D':''].filter(Boolean).join('+')||'NONE';
  const selectedWASD=ud.playerLikeInput;
  chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);
- if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
  p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;velocity.set(chosen.x*speed,0,chosen.z*speed);
  ud.navigationVector={x:chosen.x,z:chosen.z};
  ud.playerLikeInput=selectedWASD;ud.playerLikeActualMoveYaw=moveYaw;
