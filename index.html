@@ -758,11 +758,12 @@ function scpShowWASDDecision(obj,ud,decision,actual,locked){
   document.body.appendChild(scpWASDDebugPanel);
  }
  const name=obj===bad?'SCP-049':('SURVIVOR '+(allies.indexOf(obj)+1));
- const keyboard=getNPCKeyboard(obj),keys=keyboard.keys;
+ const keyboard=getNPCKeyboard(obj),keys=keyboard.keys,mouse=getNPCMouse(obj);
+ const mouseHtml='<div style="display:flex;align-items:center;gap:6px;margin-top:5px;color:#b8c9d8"><span style="display:inline-flex;width:25px;height:25px;border:1px solid #8aa1b5;border-radius:50%;align-items:center;justify-content:center;color:#fff">🖱</span> MOUSE · YAW '+(mouse.yaw*180/Math.PI).toFixed(0)+'° / PITCH '+(mouse.pitch*180/Math.PI).toFixed(0)+'°</div>';
  const key=(code,label)=>'<span style="display:inline-flex;align-items:center;justify-content:center;width:29px;height:27px;margin:2px;border-radius:5px;border:1px solid '+(keys[code]?'#73ffae':'#667482')+';background:'+(keys[code]?'#087a43':'#202b36')+';color:#fff;font-weight:900;font-size:13px;box-shadow:'+(keys[code]?'0 0 9px rgba(80,255,150,.65)':'none')+'">'+label+'</span>';
  const text=(decision||'DIRECT CHASE').toUpperCase().replaceAll('-',' ');
  const actualText=(actual||'STOPPED').toUpperCase().replaceAll('-',' ');
- scpWASDDebugRows.set(obj.uuid,{name,keysHtml:'<div style="text-align:center;line-height:1.1">'+key('KeyW','W')+'</div><div style="text-align:center;line-height:1.1">'+key('KeyA','A')+key('KeyS','S')+key('KeyD','D')+'</div>',decision:text,actual:actualText,locked});
+ scpWASDDebugRows.set(obj.uuid,{name,keysHtml:'<div style="text-align:center;line-height:1.1">'+key('KeyW','W')+'</div><div style="text-align:center;line-height:1.1">'+key('KeyA','A')+key('KeyS','S')+key('KeyD','D')+'</div>'+mouseHtml,decision:text,actual:actualText,locked});
  while(scpWASDDebugRows.size>12)scpWASDDebugRows.delete(scpWASDDebugRows.keys().next().value);
  scpWASDDebugPanel.innerHTML='<div style="font-weight:900;font-size:14px;letter-spacing:.5px;margin-bottom:9px;color:#43d9ff">NPC KEYBOARDS · LIVE</div>'+
  Array.from(scpWASDDebugRows.values()).map(row=>'<div style="padding:8px 4px;border-top:1px solid #425363"><div style="font-weight:900;font-size:13px;margin-bottom:4px">'+row.name+'</div>'+row.keysHtml+'<div style="margin-top:5px;color:#b8c9d8">INPUT: <b style="color:#fff">'+(row.decision==='NONE'?'NO KEY':row.decision)+'</b></div><div style="color:#b8c9d8">MOVE: <b style="color:#fff">'+row.actual+'</b>'+(row.locked?' <span style="color:#ffd166">WALL LOCK</span>':'')+'</div></div>').join('');
@@ -822,7 +823,8 @@ function getNPCStairTarget(obj,target){
  if(Math.abs(targetLevel-currentLevel)<2.5){ud.activeStair=null;return target}
  const direction=Math.sign(targetLevel-currentLevel);
  let stair=ud.activeStair&&scp3DStairs.includes(ud.activeStair)?ud.activeStair:null;
- if(!stair||!(direction>0?Math.abs(stair.fromY-currentLevel)<1.1&&stair.toY<=targetLevel+.1:Math.abs(stair.toY-currentLevel)<1.1&&stair.fromY>=targetLevel-.1)){
+ const onActiveFlight=!!(stair&&p.x>=stair.minX-.5&&p.x<=stair.maxX+.5&&p.z>=stair.minZ-.5&&p.z<=stair.maxZ+.5&&p.y>=stair.minY-.8&&p.y<=stair.maxY+.8);
+ if(!stair||(!onActiveFlight&&!(direction>0?Math.abs(stair.fromY-currentLevel)<1.1&&stair.toY<=targetLevel+.1:Math.abs(stair.toY-currentLevel)<1.1&&stair.fromY>=targetLevel-.1))){
   const options=scp3DStairs.filter(q=>direction>0?Math.abs(q.fromY-currentLevel)<1.1&&q.toY<=targetLevel+.1:Math.abs(q.toY-currentLevel)<1.1&&q.fromY>=targetLevel-.1);
   options.sort((a,b)=>{
    const za=direction>0?a.minZ+.35:a.maxZ-.35,zb=direction>0?b.minZ+.35:b.maxZ-.35;
