@@ -801,7 +801,7 @@ function moveNPCMouseToward(obj,viewCam,aimPoint,dt){
  const mouse=getNPCMouse(obj),p=obj.position;
  const dx=aimPoint.x-p.x,dy=aimPoint.y-(p.y+1.25),dz=aimPoint.z-p.z;
  const horizontal=Math.max(.001,Math.hypot(dx,dz));
- const wantedYaw=Math.atan2(dx,dz),wantedPitch=T.MathUtils.clamp(-Math.atan2(dy,horizontal),-.62,.62);
+ const wantedYaw=Math.atan2(-dx,-dz),wantedPitch=T.MathUtils.clamp(-Math.atan2(dy,horizontal),-.62,.62);
  const yawDelta=Math.atan2(Math.sin(wantedYaw-mouse.yaw),Math.cos(wantedYaw-mouse.yaw));
  const pitchDelta=wantedPitch-mouse.pitch;
  // Simulated mouse pixels: sensitivity converts mouse deltas into camera rotation.
