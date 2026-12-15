@@ -789,10 +789,62 @@ function getNPCKeyboard(obj){
  const ud=obj.userData||(obj.userData={});
  return ud.keyboard||(ud.keyboard=createNPCKeyboard());
 }
+// Each NPC has its own virtual mouse. Mouse movement turns its perspective
+// camera in yaw and pitch, just as moving a player's mouse turns their view.
+function getNPCMouse(obj){
+ const ud=obj.userData||(obj.userData={});
+ return ud.mouse||(ud.mouse={yaw:obj.rotation.y||0,pitch:0,deltaX:0,deltaY:0,sensitivity:1.0});
+}
+function moveNPCMouseToward(obj,viewCam,aimPoint,dt){
+ const mouse=getNPCMouse(obj),p=obj.position;
+ const dx=aimPoint.x-p.x,dy=aimPoint.y-(p.y+1.25),dz=aimPoint.z-p.z;
+ const horizontal=Math.max(.001,Math.hypot(dx,dz));
+ const wantedYaw=Math.atan2(dx,dz),wantedPitch=T.MathUtils.clamp(-Math.atan2(dy,horizontal),-.62,.62);
+ const yawDelta=Math.atan2(Math.sin(wantedYaw-mouse.yaw),Math.cos(wantedYaw-mouse.yaw));
+ const pitchDelta=wantedPitch-mouse.pitch;
+ // Simulated mouse pixels: sensitivity converts mouse deltas into camera rotation.
+ mouse.deltaX=yawDelta*900*mouse.sensitivity;
+ mouse.deltaY=pitchDelta*900*mouse.sensitivity;
+ const maxTurn= Math.max(.001,dt*7.5);
+ mouse.yaw+=T.MathUtils.clamp(mouse.deltaX/900,-maxTurn,maxTurn);
+ mouse.pitch=T.MathUtils.clamp(mouse.pitch+T.MathUtils.clamp(mouse.deltaY/900,-maxTurn,maxTurn),-.68,.68);
+ viewCam.rotation.order='YXZ';
+ viewCam.rotation.set(mouse.pitch,mouse.yaw,0,'YXZ');
+ mouse.deltaX=0;mouse.deltaY=0;
+ ud.virtualMouseInput={yaw:mouse.yaw,pitch:mouse.pitch};
+}
+// Use the real generated stair flights as walkable routes between storeys.
+// NPCs approach the correct landing, walk up/down the flight, and let the
+// gravity/support system keep their feet on the individual treads.
+function getNPCStairTarget(obj,target){
+ const p=obj.position,ud=obj.userData||(obj.userData={});
+ const currentLevel=scp3DLevel(p.y),targetLevel=scp3DLevel(target.position.y);
+ if(Math.abs(targetLevel-currentLevel)<2.5){ud.activeStair=null;return target}
+ const direction=Math.sign(targetLevel-currentLevel);
+ let stair=ud.activeStair&&scp3DStairs.includes(ud.activeStair)?ud.activeStair:null;
+ if(!stair||!(direction>0?Math.abs(stair.fromY-currentLevel)<1.1&&stair.toY<=targetLevel+.1:Math.abs(stair.toY-currentLevel)<1.1&&stair.fromY>=targetLevel-.1)){
+  const options=scp3DStairs.filter(q=>direction>0?Math.abs(q.fromY-currentLevel)<1.1&&q.toY<=targetLevel+.1:Math.abs(q.toY-currentLevel)<1.1&&q.fromY>=targetLevel-.1);
+  options.sort((a,b)=>{
+   const za=direction>0?a.minZ+.35:a.maxZ-.35,zb=direction>0?b.minZ+.35:b.maxZ-.35;
+   return Math.hypot(p.x-(a.minX+a.maxX)*.5,p.z-za)-Math.hypot(p.x-(b.minX+b.maxX)*.5,p.z-zb);
+  });
+  stair=options[0]||null;ud.activeStair=stair;
+ }
+ if(!stair)return target;
+ const centerX=(stair.minX+stair.maxX)*.5;
+ const entryZ=direction>0?stair.minZ+.35:stair.maxZ-.35;
+ const exitZ=direction>0?stair.maxZ-.35:stair.minZ+.35;
+ const inside=p.x>=stair.minX-.45&&p.x<=stair.maxX+.45&&p.z>=stair.minZ-.5&&p.z<=stair.maxZ+.5;
+ const nearLanding=Math.abs(p.z-entryZ)<.9&&Math.abs(p.x-centerX)<1.15;
+ const goal=inside||nearLanding?{x:centerX,y:direction>0?stair.toY:stair.fromY,z:exitZ}:{x:centerX,y:currentLevel,z:entryZ};
+ ud.stairNavigation={from:stair.fromY,to:stair.toY,phase:inside||nearLanding?'climb-flight':'approach-landing'};
+ return {position:goal};
+}
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
+ target=getNPCStairTarget(obj,target);
  viewCam.position.set(p.x,p.y+1.25,p.z);
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
  // The sensor camera follows the live victim first, every frame. It does
@@ -800,7 +852,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // when it lies directly in the camera's actual line of sight to the victim.
  const victimAim=new T.Vector3(target.position.x,p.y+1.05,target.position.z);
  viewCam.up.set(0,1,0);
- scpSmoothCameraLookAt(viewCam,victimAim,fd,14);
+ moveNPCMouseToward(obj,viewCam,victimAim,fd);
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  let nearestWall=null,nearestWallD=Infinity;
  for(const o of obstacles){
@@ -1015,7 +1067,16 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  ud.playerLikeInput=[keyboard.keys.KeyW?'W':'',keyboard.keys.KeyA?'A':'',keyboard.keys.KeyS?'S':'',keyboard.keys.KeyD?'D':''].filter(Boolean).join('+')||'NONE';
  const selectedWASD=ud.playerLikeInput;
  chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);
- p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;velocity.set(chosen.x*speed,0,chosen.z*speed);
+ p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;
+ // Snap the NPC's feet to the continuous ramp profile while traversing stairs;
+ // updateSCPGravity then maintains support on the generated treads/landings.
+ const stairSupport=scp3DStairHeightAt(p.x,p.z,p.y);
+ if(stairSupport&&ud.stairNavigation?.phase==='climb-flight'){
+  p.y=stairSupport.y;
+  const gravity=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());gravity.y=0;
+  ud.grounded=true;ud.groundHeight=stairSupport.y;
+ }
+ velocity.set(chosen.x*speed,0,chosen.z*speed);
  ud.navigationVector={x:chosen.x,z:chosen.z};
  ud.playerLikeInput=selectedWASD;ud.playerLikeActualMoveYaw=moveYaw;
  scpShowWASDDecision(obj,ud,selectedWASD,ud.playerLikeInput,ud.nearestWallCameraLocked);
