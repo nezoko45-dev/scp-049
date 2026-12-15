@@ -753,13 +753,13 @@ function scpSmoothCameraLookAt(camera,target,dt,rate=8){
 let scpPlayerAvoidance={at:0,sideX:0,sideZ:0,obstacles:[]};
 function scpPointVisibleOnCamera(camera,point){
  if(!camera||!point)return false;
- camera.updateMatrixWorld(true);
+ camera.updateWorldMatrix(true,false);
  const q=new T.Vector3(point.x,point.y,point.z).project(camera);
  return q.z>=-1&&q.z<=1&&Math.abs(q.x)<=1&&Math.abs(q.y)<=1;
 }
 function scpObstacleVisibleOnCamera(camera,o){
  if(!camera||!o)return false;
- camera.updateMatrixWorld(true);
+ camera.updateWorldMatrix(true,false);
  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
  for(const x of [o.x-o.w*.5,o.x+o.w*.5])for(const y of [o.y-o.h*.5,o.y+o.h*.5])for(const z of [o.z-o.d*.5,o.z+o.d*.5]){
   const q=new T.Vector3(x,y,z).project(camera);
@@ -835,7 +835,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // The NPC still performs its own perspective-space steering and collision checks.
  let sharedPlayerSide=null;
  if((obj===bad||allies.includes(obj))&&performance.now()-scpPlayerAvoidance.at<700&&
-    scpPointVisibleOnCamera(cam,target.position)){
+    scpPointVisibleOnCamera(cam,target.position)&&scpPointVisibleOnCamera(viewCam,target.position)){
   for(const entry of scpPlayerAvoidance.obstacles){
    if(obstacles.includes(entry)&&scpObstacleVisibleOnCamera(viewCam,entry)){
     sharedPlayerSide={x:scpPlayerAvoidance.sideX,z:scpPlayerAvoidance.sideZ,obstacle:entry};
