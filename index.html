@@ -679,7 +679,7 @@ function scpVisibleObstacleRingYaw(obj,target,obstacles,radius=.68){
 function scpGetClearScreenSectionCandidates(observer,target,obstacles,camera,radius){
  const p=observer.position,occupied=Array.from({length:3},()=>[false,false,false]);
  camera.position.set(p.x,p.y+1.25,p.z);
- camera.rotation.set(-.22,Math.atan2(target.position.x-p.x,target.position.z-p.z)+Math.PI,0,'YXZ');
+ // The caller owns camera orientation; preserve each exploratory view.
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
@@ -759,8 +759,8 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    visibleObjects.push({o,forward});
   }
   visibleObjects.sort((a,b)=>a.forward-b.forward);
-  const sectionCandidates=scpGetClearScreenSectionCandidates(obj,target,obstacles,viewCam,radius);
-  for(const candidate of sectionCandidates)neighbors.push({tri:{...candidate,id:-200000-candidate.sectionRow*3-candidate.sectionCol},connected:false,screenSection:true});
+  // Section candidates are gathered during the persistent camera sweep below.
+  const sectionCandidates=[];
   let objectCandidateId=-100000;
   for(const entry of visibleObjects){
    const o=entry.o;
@@ -782,7 +782,7 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
    const ta=Math.hypot(a.tri.x-target.position.x,a.tri.z-target.position.z),tb=Math.hypot(b.tri.x-target.position.x,b.tri.z-target.position.z);
    return (ta+da*.16)-(tb+db*.16);
   });
-  scan={neighbors,index:0,targetX:target.position.x,targetZ:target.position.z,currentId:current?.id??-1};
+  scan={neighbors,index:0,sectionCandidates:[],viewIndex:0,targetX:target.position.x,targetZ:target.position.z,currentId:current?.id??-1};
   ud.scpVisibleMeshScan=scan;
  }
  scan=ud.scpVisibleMeshScan;
@@ -790,8 +790,25 @@ function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,vi
   // Hold SCP completely still for the entire scan. No residual velocity or
   // alternate direct-chase steering is allowed until a candidate is accepted.
   velocity.set(0,0,0);
-  // Rotate the real perspective camera toward exactly one candidate at a
-  // time. Only accept a candidate after the camera has examined its view.
+  // Sweep the real perspective camera like a player, one view per update.
+  if(scan.viewIndex<5){
+   const baseYaw=Math.atan2(target.position.x-p.x,target.position.z-p.z)+Math.PI;
+   const yawOffsets=[0,-.82,.82,0,0],pitchOffsets=[-.12,-.12,-.12,-.68,.42];
+   viewCam.position.set(p.x,p.y+1.25,p.z);
+   viewCam.rotation.set(pitchOffsets[scan.viewIndex],baseYaw+yawOffsets[scan.viewIndex],0,'YXZ');
+   viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+   cam.position.copy(viewCam.position);cam.quaternion.copy(viewCam.quaternion);
+   cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
+   const swept=scpGetClearScreenSectionCandidates(obj,target,obstacles,viewCam,radius);
+   for(const candidate of swept)scan.sectionCandidates.push({tri:{...candidate,id:-210000-scan.viewIndex*9-candidate.sectionRow*3-candidate.sectionCol},connected:false,screenSection:true});
+   scan.viewIndex++;ud.navigationMode='player-camera-scan-'+['forward','left','right','up','down'][scan.viewIndex-1];
+   return false;
+  }
+  if(scan.viewIndex===5&&scan.sectionCandidates.length){
+   for(const candidate of scan.sectionCandidates)scan.neighbors.unshift(candidate);
+   scan.sectionCandidates=[];scan.viewIndex=6;
+  }
+  // Inspect each world-space candidate with the camera before accepting it.
   if(scan.index<scan.neighbors.length){
    const candidate=scan.neighbors[scan.index++],tri=candidate.tri,x=tri.x,z=tri.z;
    const fromActor=Math.hypot(x-p.x,z-p.z),sample=new T.Vector3(x,tri.level+.8,z);
@@ -904,11 +921,25 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
    visible.push({o,along});
   }
   visible.sort((a,b)=>a.along-b.along);
-  scan={obstacles:visible.map(v=>v.o),obstacleIndex:0,sectionCandidates:scpGetClearScreenSectionCandidates(obj,target,obstacles,viewCam,radius),sectionIndex:0,route:[],targetX:target.position.x,targetZ:target.position.z,done:false};
+  scan={obstacles:visible.map(v=>v.o),obstacleIndex:0,sectionCandidates:[],sectionIndex:0,viewIndex:0,route:[],targetX:target.position.x,targetZ:target.position.z,done:false};
   ud.scpCandidateScan=scan;ud.scpCandidateWaypoint=null;waypoint=null;
  }
  scan=ud.scpCandidateScan;
  if(!direct&&!waypoint&&scan&&!scan.done){
+  // Move the camera independently of the body and inspect one view each frame.
+  if(scan.viewIndex<5){
+   const baseYaw=targetYaw+Math.PI,yawOffsets=[0,-.82,.82,0,0],pitchOffsets=[-.12,-.12,-.12,-.68,.42];
+   viewCam.position.set(p.x,p.y+1.25,p.z);
+   viewCam.rotation.set(pitchOffsets[scan.viewIndex],baseYaw+yawOffsets[scan.viewIndex],0,'YXZ');
+   viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+   cam.position.copy(viewCam.position);cam.quaternion.copy(viewCam.quaternion);
+   cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
+   const swept=scpGetClearScreenSectionCandidates(obj,target,obstacles,viewCam,radius);
+   scan.sectionCandidates.push(...swept);scan.viewIndex++;
+   ud.navigationMode='player-camera-scan-'+['forward','left','right','up','down'][scan.viewIndex-1];
+   v.set(0,0,0);return false;
+  }
+  if(scan.viewIndex===5){scan.sectionCandidates.sort((a,b)=>b.score-a.score);scan.viewIndex=6}
   if(scan.sectionIndex<scan.sectionCandidates.length){
    const candidate=scan.sectionCandidates[scan.sectionIndex++],world={x:candidate.x,y:p.y,z:candidate.z};
    const pointClear=scpCandidatePointClear(world.x,world.z,p.y,obstacles,radius,obj);
