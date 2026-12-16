@@ -930,13 +930,34 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
   if(score<bestScore){bestScore=score;best=q}
  }
  ud.randomAvoidanceSamples=samples;
- // Lock the chosen sample so the NPC does not keep changing its mind every
- // navigation refresh. Release it only when reached or when validation rejects it.
- let locked=ud.randomAvoidanceSelectedSample;
- if(locked&&(!samples.includes(locked)||Math.hypot(locked.x-p.x,locked.z-p.z)<.62)){
-  locked=null;ud.randomAvoidanceSelectedSample=null;
+ // Build a persistent waypoint queue once per sample cloud. The NPC follows
+ // the first sample, consumes it, then advances to the next in sequence.
+ let queue=ud.randomAvoidanceSampleQueue;
+ if(!Array.isArray(queue)||!queue.length||queue.every(q=>!samples.includes(q))){
+  queue=samples.slice();
+  let cursor={x:p.x,z:p.z};
+  const ordered=[];
+  while(queue.length){
+   let pick=0,pickScore=Infinity;
+   for(let i=0;i<queue.length;i++){
+    const q=queue[i];
+    const toward=Math.hypot(target.position.x-q.x,target.position.z-q.z);
+    const travel=Math.hypot(q.x-cursor.x,q.z-cursor.z);
+    const score=toward+travel*.65;
+    if(score<pickScore){pickScore=score;pick=i;}
+   }
+   const next=queue.splice(pick,1)[0];ordered.push(next);cursor={x:next.x,z:next.z};
+  }
+  queue=ordered;ud.randomAvoidanceSampleQueue=queue;
  }
+ // Drop samples that were rejected or consumed; never skip ahead merely
+ // because another waypoint has a slightly better live target score.
+ queue=queue.filter(q=>samples.includes(q));
+ ud.randomAvoidanceSampleQueue=queue;
+ let locked=ud.randomAvoidanceSelectedSample;
+ if(locked&&!samples.includes(locked)){locked=null;ud.randomAvoidanceSelectedSample=null;}
  if(locked)best=locked;
+ else if(queue.length){best=queue[0];ud.randomAvoidanceSelectedSample=best;}
  else if(best){ud.randomAvoidanceSelectedSample=best;}
  if(scpSensorCameraGizmosVisible)updateSCPCandidateGizmos(obj,samples,best);
  if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.randomRouteCheckAt=clock+180;return null}
@@ -978,6 +999,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   if(Array.isArray(ud.randomAvoidanceSamples)){
    const reachedIndex=ud.randomAvoidanceSamples.indexOf(reachedSample);
    if(reachedIndex>=0)ud.randomAvoidanceSamples.splice(reachedIndex,1);
+  }
+  if(Array.isArray(ud.randomAvoidanceSampleQueue)){
+   ud.randomAvoidanceSampleQueue=ud.randomAvoidanceSampleQueue.filter(q=>q!==reachedSample);
   }
   ud.randomAvoidanceSelectedSample=null;
   ud.randomMapAvoidanceRoute=null;
@@ -1039,7 +1063,14 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
     if(score<alternateScore){alternateScore=score;alternate=sample;}
    }
    ud.randomAvoidanceSamples=samples;
+   if(Array.isArray(ud.randomAvoidanceSampleQueue)){
+    ud.randomAvoidanceSampleQueue=ud.randomAvoidanceSampleQueue.filter(q=>q!==failedSample&&samples.includes(q));
+   }
    ud.randomAvoidanceSelectedSample=alternate;
+   if(alternate&&Array.isArray(ud.randomAvoidanceSampleQueue)){
+    ud.randomAvoidanceSampleQueue=ud.randomAvoidanceSampleQueue.filter(q=>q!==alternate);
+    ud.randomAvoidanceSampleQueue.unshift(alternate);
+   }
    ud.randomMapAvoidanceRoute=alternate?{x:alternate.x,y:alternate.y,z:alternate.z,source:alternate.source,targetX:target.position.x,targetZ:target.position.z}:null;
    ud.wallTracePoint=alternate;ud.randomRouteCheckAt=0;
    ud.navigationBlockedFrames=0;
