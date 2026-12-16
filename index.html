@@ -843,73 +843,63 @@ function getNPCStairTarget(obj,target){
  ud.stairNavigation={from:stair.fromY,to:stair.toY,phase:inside||nearLanding?'climb-flight':'approach-landing'};
  return {position:goal};
 }
-function scpWallSurfaceTrace(obj,target,obstacles,radius,pointSpacing=.38){
+function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
  const p=obj.position,ud=obj.userData||(obj.userData={});
- const tx=target.position.x-p.x,tz=target.position.z-p.z,td=Math.hypot(tx,tz)||1,ux=tx/td,uz=tz/td;
- let blocker=null,blockT=Infinity;
- // Find the first obstacle intersecting the current chase corridor.
+ const now=ud.randomMapAvoidanceRoute;
+ const targetMoved=now&&Math.hypot(target.position.x-now.targetX,target.position.z-now.targetZ)>4;
+ if(now&&!targetMoved&&Math.hypot(now.x-p.x,now.z-p.z)>.55&&
+    scpCandidatePointClear(now.x,now.z,p.y,obstacles,radius,obj)&&
+    scpNPCMovementSweepClear(p,now,obstacles,radius,obj)&&
+    (!clipped||scpClippedNavSegmentClear(p.x,p.z,now.x,now.z,.14,scp3DLevel(p.y)))){
+  return {x:now.x-p.x,z:now.z-p.z,point:now,obstacle:now.source||null};
+ }
+ // Derive the complete map sampling bounds from its registered walkable floors.
+ let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+ for(const floor of scp3DGroundSurfaces){
+  minX=Math.min(minX,floor.minX);maxX=Math.max(maxX,floor.maxX);
+  minZ=Math.min(minZ,floor.minZ);maxZ=Math.max(maxZ,floor.maxZ);
+ }
+ if(!Number.isFinite(minX+maxX+minZ+maxZ))return null;
+ const samples=[],add=(x,z,source=null)=>{
+  if(!Number.isFinite(x+z)||x<minX||x>maxX||z<minZ||z>maxZ)return;
+  if(samples.some(q=>(q.x-x)**2+(q.z-z)**2<.16))return;
+  samples.push({x,y:p.y,z,source});
+ };
+ // Uniform random samples cover the entire map, not just the local obstacle.
+ for(let i=0;i<112;i++)add(minX+Math.random()*(maxX-minX),minZ+Math.random()*(maxZ-minZ));
+ // Add samples around every stair flight and its landings so floor changes
+ // remain reachable even when a random map sample misses the stairwell.
+ for(const stair of scp3DStairs){
+  const cx=(stair.minX+stair.maxX)*.5,cz=(stair.minZ+stair.maxZ)*.5;
+  const offsets=[[0,-1.1],[0,1.1],[-1.1,0],[1.1,0],[0,-3],[0,3]];
+  for(const [dx,dz] of offsets)add(cx+dx,cz+dz,stair);
+ }
+ // Also sample the perimeter around objects, providing escape points beside
+ // walls, pillars, furniture and other blocking geometry.
  for(const o of obstacles){
-  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  const hx=o.w*.5+radius+.44,hz=o.d*.5+radius+.44;
-  const minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
-  let enter=0,leave=td,valid=true;
-  for(const [origin,dir,min,max] of [[p.x,ux,minX,maxX],[p.z,uz,minZ,maxZ]]){
-   if(Math.abs(dir)<1e-8){if(origin<min||origin>max){valid=false;break}continue}
-   let a=(min-origin)/dir,b=(max-origin)/dir;
-   if(a>b){const q=a;a=b;b=q}
-   enter=Math.max(enter,a);leave=Math.min(leave,b);
-   if(enter>leave){valid=false;break}
-  }
-  if(valid&&leave>=0&&enter<=td&&Math.max(0,enter)<blockT){
-   blockT=Math.max(0,enter);blocker={o,hx,hz};
-  }
+  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+  const hx=o.w*.5+radius+.5,hz=o.d*.5+radius+.5;
+  const cx=[-1,0,1],cz=[-1,0,1];
+  for(const a of cx)for(const b of cz)if(a||b)add(o.x+a*hx,o.z+b*hz,o);
  }
- if(!blocker){ud.wallSurfaceTrace=null;ud.wallTracePoint=null;return null}
- const {o,hx,hz}=blocker,clearance=.18;
- let state=ud.wallSurfaceTrace;
- if(!state||state.obstacle!==o){
-  // Build discrete points directly on the expanded obstacle perimeter.
-  const left=o.x-hx-clearance,right=o.x+hx+clearance;
-  const near=o.z-hz-clearance,far=o.z+hz+clearance;
-  const w=right-left,d=far-near,perimeter=2*(w+d);
-  const count=Math.max(8,Math.ceil(perimeter/Math.max(.25,pointSpacing)));
-  const points=[];
-  for(let i=0;i<count;i++){
-   const q=i/count*perimeter;
-   let x,z;
-   if(q<w){x=left+q;z=near}
-   else if(q<w+d){x=right;z=near+(q-w)}
-   else if(q<2*w+d){x=right-(q-w-d);z=far}
-   else{x=left;z=far-(q-2*w-d)}
-   points.push({x,y:p.y,z});
-  }
-  // Pick the perimeter point and travel direction with the lowest
-  // surface-distance-plus-target-distance score.
-  let bestIndex=0,bestDir=1,bestScore=Infinity;
-  for(let i=0;i<count;i++){
-   const q=points[i],toTarget=Math.hypot(target.position.x-q.x,target.position.z-q.z);
-   const prev=(i-1+count)%count,next=(i+1)%count;
-   for(const dir of [-1,1]){
-    const neighbor=points[dir>0?next:prev];
-    const alignment=(neighbor.x-q.x)*ux+(neighbor.z-q.z)*uz;
-    const score=toTarget+(alignment<0?.35:0);
-    if(score<bestScore){bestScore=score;bestIndex=i;bestDir=dir}
-   }
-  }
-  state=ud.wallSurfaceTrace={obstacle:o,points,index:bestIndex,dir:bestDir};
+ let best=null,bestScore=Infinity;
+ for(const q of samples){
+  if(Math.hypot(q.x-p.x,q.z-p.z)<.65)continue;
+  if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj))continue;
+  if(!scpNPCMovementSweepClear(p,q,obstacles,radius,obj))continue;
+  if(!scpCandidateSegmentClear(p,q,obstacles,radius,obj))continue;
+  if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)))continue;
+  const currentDistance=Math.hypot(q.x-p.x,q.z-p.z);
+  const targetDistance=Math.hypot(target.position.x-q.x,target.position.z-q.z);
+  // Prefer points that make progress toward the target without requiring
+  // a long exposed traverse across the map.
+  const score=targetDistance+currentDistance*.42;
+  if(score<bestScore){bestScore=score;best=q}
  }
- const points=state.points,count=points.length;
- let point=points[state.index];
- // Advance one adjacent surface point at a time; never jump to a distant
- // corner target. The perimeter index wraps naturally around corners.
- let guard=0;
- while(Math.hypot(point.x-p.x,point.z-p.z)<.34&&guard++<count){
-  state.index=(state.index+state.dir+count)%count;
-  point=points[state.index];
- }
- ud.wallTracePoint=point;
- ud.navigationMode='point-by-point-surface-points';
- return {x:point.x-p.x,z:point.z-p.z,point,obstacle:o};
+ if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;return null}
+ ud.randomMapAvoidanceRoute={x:best.x,y:best.y,z:best.z,source:best.source,targetX:target.position.x,targetZ:target.position.z};
+ ud.wallTracePoint=best;ud.navigationMode='random-whole-map-avoidance-sampling';
+ return {x:best.x-p.x,z:best.z-p.z,point:best,obstacle:best.source||null};
 }
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
@@ -931,12 +921,12 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   (clipped&&!scpClippedNavSegmentClear(p.x,p.z,directPoint.x,directPoint.z,.14,scp3DLevel(p.y)));
  let chosen=null;
  if(directBlocked){
-  chosen=scpWallSurfaceTrace(obj,target,obstacles,radius);
+  chosen=scpWallSurfaceTrace(obj,target,obstacles,radius,clipped);
   ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
   ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='wall-trace';
   updateSCPCandidateGizmos(obj,[],null);
  }else{
-  ud.wallSurfaceTrace=null;ud.wallTracePoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
+  ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
   ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='none';
   ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
   updateSCPCandidateGizmos(obj,[],null);
@@ -946,7 +936,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   velocity.set(0,0,0);ud.navigationMode='wall-surface-no-route';return false;
  }
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
- const step=Math.min(speed*fd,.48,targetDistance);
+ const chosenDistance=Math.hypot(chosen.x,chosen.z);\n const step=Math.min(speed*fd,.48,chosenDistance);
  let moveYaw=Math.atan2(chosen.x,chosen.z),moveStep=0,moved=false;
  for(const scale of [1,.55,.25]){
   const attempt=step*scale,dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);
