@@ -870,22 +870,29 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
    for(const q of created)if((q.x-x)**2+(q.z-z)**2<.36)return;
    created.push({x,y:p.y,z,source,valid:false});
   };
-  // Place a stable ring of world-space samples all around this NPC.
-  // The samples are local movement waypoints, not camera-projected points:
-  // the NPC can choose a clear direction on any side when its current route
-  // is blocked. Existing validation removes destinations inside obstacles.
-  const ringRadii=[2.4,4.5,6.8];
-  const sampleCount=12;
-  for(let ring=0;ring<ringRadii.length;ring++){
-   const distance=ringRadii[ring];
-   const phase=ring%2?Math.PI/sampleCount:0;
-   for(let i=0;i<sampleCount;i++){
-    const angle=(i/sampleCount)*Math.PI*2+phase;
-    add(p.x+Math.sin(angle)*distance,p.z+Math.cos(angle)*distance,{
-     aroundNpcSample:true,ring:distance,angle
+  // Generate stable world-space waypoints around obstacles visible to this
+  // NPC's perspective camera. Each visible obstacle contributes perimeter
+  // points just outside its footprint; the NPC then follows these points.
+  viewCam.updateMatrixWorld(true);
+  const visibleObstacleSet=[];
+  const projectedCenter=new T.Vector3();
+  for(const obstacle of obstacles){
+   if(!obstacle||!Number.isFinite(obstacle.x+obstacle.z+obstacle.w+obstacle.d))continue;
+   projectedCenter.set(obstacle.x,obstacle.y||p.y,obstacle.z).project(viewCam);
+   if(projectedCenter.z < -1 || projectedCenter.z > 1 ||
+      Math.abs(projectedCenter.x)>1.08 || Math.abs(projectedCenter.y)>1.08)continue;
+   visibleObstacleSet.push(obstacle);
+   const halfW=Math.max(.25,obstacle.w*.5)+radius+.8;
+   const halfD=Math.max(.25,obstacle.d*.5)+radius+.8;
+   const cx=obstacle.x,cz=obstacle.z;
+   const around=[[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
+   for(const [sx,sz] of around){
+    add(cx+sx*halfW,cz+sz*halfD,{
+     aroundVisibleObject:true,source:obstacle,sideX:sx,sideZ:sz
     });
    }
   }
+  ud.randomAvoidanceVisibleObjects=visibleObstacleSet;
   // Add camera-aimed samples at stair landings when they fall inside the
   // perspective view, so vertical transitions remain reachable.
   for(const stair of scp3DStairs){
