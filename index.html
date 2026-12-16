@@ -846,56 +846,52 @@ function getNPCStairTarget(obj,target){
 function scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead=1.05){
  const p=obj.position,ud=obj.userData||(obj.userData={});
  const tx=target.position.x-p.x,tz=target.position.z-p.z,td=Math.hypot(tx,tz)||1,ux=tx/td,uz=tz/td;
- const reach=Math.max(radius+.28,.72);
  let blocker=null,blockT=Infinity;
- // Find the closest expanded obstacle intersecting the direct target corridor.
+ // Find the first expanded solid intersecting the target corridor.
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  const hx=o.w*.5+radius+.18,hz=o.d*.5+radius+.18;
+  const hx=o.w*.5+radius+.22,hz=o.d*.5+radius+.22;
   const vx=o.x-p.x,vz=o.z-p.z,t=Math.max(0,Math.min(td,vx*ux+vz*uz));
   const cx=p.x+ux*t,cz=p.z+uz*t;
   if(Math.abs(cx-o.x)>hx||Math.abs(cz-o.z)>hz)continue;
   if(t<blockT){blockT=t;blocker={o,hx,hz};}
  }
- if(!blocker){ud.wallSurfaceTrace=null;return null}
- const {o,hx,hz}=blocker;
+ if(!blocker){ud.wallSurfaceTrace=null;ud.wallTraceWaypoint=null;return null}
+ const {o,hx,hz}=blocker,margin=.12;
  let state=ud.wallSurfaceTrace;
  if(!state||state.obstacle!==o){
-  const distances=[
-   {side:0,d:Math.abs((p.x)-(o.x-hx))},
-   {side:1,d:Math.abs((p.z)-(o.z+hz))},
-   {side:2,d:Math.abs((p.x)-(o.x+hx))},
-   {side:3,d:Math.abs((p.z)-(o.z-hz))}
-  ].sort((a,b)=>a.d-b.d);
-  state=ud.wallSurfaceTrace={obstacle:o,side:distances[0].side,dir:0};
+  const faces=[
+   {side:0,d:Math.abs(p.x-(o.x-hx-margin))},
+   {side:1,d:Math.abs(p.z-(o.z+hz+margin))},
+   {side:2,d:Math.abs(p.x-(o.x+hx+margin))},
+   {side:3,d:Math.abs(p.z-(o.z-hz-margin))}
+  ];
+  let face=faces[0];for(let i=1;i<4;i++)if(faces[i].d<face.d)face=faces[i];
+  state=ud.wallSurfaceTrace={obstacle:o,side:face.side,dir:0};
  }
- // Surface sides are ordered clockwise: west, north, east, south.
  const side=state.side;
- let tangent;
- if(side===0)tangent={x:0,z:1};
- else if(side===1)tangent={x:1,z:0};
- else if(side===2)tangent={x:0,z:-1};
- else tangent={x:-1,z:0};
- const along=tangent.x*ux+tangent.z*uz;
- if(!state.dir)state.dir=along>=0?1:-1;
- let dx=tangent.x*state.dir,dz=tangent.z*state.dir;
- // Point-by-point trace: advance along the current face, then turn around
- // the rectangle's corner when the face endpoint is reached.
- const margin=.16,step=Math.min(lookAhead,Math.max(.35,radius+.45));
- let waypoint;
- if(side===0)waypoint={x:o.x-hx-margin,z:T.MathUtils.clamp(p.z+dz*step,o.z-hz+margin,o.z+hz-margin)};
- else if(side===1)waypoint={x:T.MathUtils.clamp(p.x+dx*step,o.x-hx+margin,o.x+hx-margin),z:o.z+hz+margin};
- else if(side===2)waypoint={x:o.x+hx+margin,z:T.MathUtils.clamp(p.z+dz*step,o.z-hz+margin,o.z+hz-margin)};
- else waypoint={x:T.MathUtils.clamp(p.x+dx*step,o.x-hx+margin,o.x+hx-margin),z:o.z-hz-margin};
- const atEnd=(side===0||side===2)?Math.abs(waypoint.z-p.z)<.08:Math.abs(waypoint.x-p.x)<.08;
- if(atEnd){
+ const horizontal=side===0||side===2;
+ const faceCoord=side===0?o.x-hx-margin:side===2?o.x+hx+margin:side===1?o.z+hz+margin:o.z-hz-margin;
+ const min=horizontal?o.z-hz+margin:o.x-hx+margin;
+ const max=horizontal?o.z+hz-margin:o.x+hx-margin;
+ const current=horizontal?p.z:p.x;
+ const tangentTarget=horizontal?uz:ux;
+ if(!state.dir)state.dir=tangentTarget>=0?1:-1;
+ // First approach the current wall face; then advance along it point by point.
+ let along=T.MathUtils.clamp(current,min,max);
+ const onFace=Math.abs((horizontal?p.x:p.z)-faceCoord)<.28;
+ if(onFace)along=T.MathUtils.clamp(current+state.dir*Math.min(lookAhead,Math.max(.35,radius+.45)),min,max);
+ const atCorner=onFace&&Math.abs(along-current)<.06;
+ if(atCorner){
   state.side=(side+(state.dir>0?1:3))%4;
+  state.dir=0;
   return scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead);
  }
- const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
- ud.wallTraceWaypoint={x:waypoint.x,y:p.y,z:waypoint.z};
+ const waypoint=horizontal?{x:faceCoord,y:p.y,z:along}:{x:along,y:p.y,z:faceCoord};
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
+ ud.wallTraceWaypoint=waypoint;
  ud.navigationMode='point-by-point-wall-surface';
- return {x:vx/len,z:vz/len,waypoint,obstacle:o};
+ return {x:dx/len,z:dz/len,waypoint,obstacle:o};
 }
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
@@ -937,9 +933,6 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  for(const scale of [1,.55,.25]){
   const attempt=step*scale,dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);
   const nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&chosen.obstacle) {
-   // Keep the wall-trace waypoint just outside the expanded obstacle.
-  }
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
     (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
   moveStep=attempt;moved=true;break;
