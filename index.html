@@ -870,34 +870,20 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
    for(const q of created)if((q.x-x)**2+(q.z-z)**2<.36)return;
    created.push({x,y:p.y,z,source,valid:false});
   };
-  // Generate world-space samples by projecting a grid of points through
-  // this NPC's actual perspective camera onto its walkable ground plane.
-  // Lower screen rows intersect the floor; each visible screen column gives
-  // the NPC alternative left/center/right destinations without raycasting.
-  const screenColumns=[-.88,-.58,-.29,0,.29,.58,.88];
-  const screenRows=[-.18,-.42,-.66,-.9];
-  const cameraOrigin=viewCam.position.clone();
-  const groundY=p.y;
-  for(const sy of screenRows){
-   for(const sx of screenColumns){
-    const farPoint=new T.Vector3(sx,sy,1).unproject(viewCam);
-    const ray=farPoint.sub(cameraOrigin);
-    if(Math.abs(ray.y)<.0001||ray.y>=-.0001)continue;
-    const distance=(groundY-cameraOrigin.y)/ray.y;
-    if(!Number.isFinite(distance)||distance<1||distance>14)continue;
-    const hit=cameraOrigin.clone().addScaledVector(ray,distance);
-    add(hit.x,hit.z,{screenX:sx,screenY:sy,cameraSample:true});
-   }
-  }
-  // Guarantee forward camera samples if the screen rays miss the local floor.
-  const cameraForward=new T.Vector3(0,0,-1).applyQuaternion(viewCam.quaternion);
-  const flatLength=Math.hypot(cameraForward.x,cameraForward.z)||1;
-  const fx=cameraForward.x/flatLength,fz=cameraForward.z/flatLength;
-  const rightX=fz,rightZ=-fx;
-  for(const distance of [2,3.5,5.5,8,11]){
-   for(const side of [-1,-.5,0,.5,1]){
-    const spread=side*distance*.42;
-    add(p.x+fx*distance+rightX*spread,p.z+fz*distance+rightZ*spread,{cameraForwardSample:true,distance,side});
+  // Place a stable ring of world-space samples all around this NPC.
+  // The samples are local movement waypoints, not camera-projected points:
+  // the NPC can choose a clear direction on any side when its current route
+  // is blocked. Existing validation removes destinations inside obstacles.
+  const ringRadii=[2.4,4.5,6.8];
+  const sampleCount=12;
+  for(let ring=0;ring<ringRadii.length;ring++){
+   const distance=ringRadii[ring];
+   const phase=ring%2?Math.PI/sampleCount:0;
+   for(let i=0;i<sampleCount;i++){
+    const angle=(i/sampleCount)*Math.PI*2+phase;
+    add(p.x+Math.sin(angle)*distance,p.z+Math.cos(angle)*distance,{
+     aroundNpcSample:true,ring:distance,angle
+    });
    }
   }
   // Add camera-aimed samples at stair landings when they fall inside the
