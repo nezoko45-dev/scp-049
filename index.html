@@ -892,7 +892,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   const db=(b.object.x-p.x)**2+(b.object.z-p.z)**2;
   return da-db;
  });
- if(projected.length>6)projected.length=6;
+ if(projected.length>3)projected.length=3;
  // Borrow the player's observed left/right choice only when the same
  // obstacle and this NPC's victim are both visible on the player's screen.
  // The NPC still performs its own perspective-space steering and collision checks.
@@ -977,10 +977,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(!chosen){
   const probeStep=Math.min(speed*fd,.42,targetDistance);
   let bestHeading=null,bestHeadingScore=-Infinity;
-  const preferred=nearestWall?Math.atan2(p.x-nearestWall.x,p.z-nearestWall.z):Math.atan2(toTarget.x,toTarget.z);
-  for(let i=0;i<48;i++){
-   const angle=preferred+i*(Math.PI*2/48),vx=Math.sin(angle),vz=Math.cos(angle);
-   for(const scale of [1,.65,.35]){
+  const preferred=Math.atan2(toTarget.x,toTarget.z);
+  for(let i=0;i<12;i++){
+   const angle=preferred+i*(Math.PI*2/12),vx=Math.sin(angle),vz=Math.cos(angle);
+   for(const scale of [1,.45]){
     const distance=probeStep*scale,nx=p.x+vx*distance,nz=p.z+vz*distance,next={x:nx,y:p.y,z:nz};
     if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
        !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
@@ -1002,9 +1002,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  viewCam.lookAt(victimAim);viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
  const step=Math.min(speed*fd,.72,targetDistance),baseYaw=Math.atan2(chosen.x,chosen.z);
- const offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
+ const offsets=[0,.35,-.35,.85,-.85,1.57,-1.57,Math.PI];
  let moveYaw=baseYaw,moveStep=0,moved=false;
- for(const scale of [1,.7,.4,.2,.1]){
+ for(const scale of [1,.55,.25]){
   const attempt=step*scale;
   for(const off of offsets){
    const yaw=baseYaw+off,dx=Math.sin(yaw),dz=Math.cos(yaw);
