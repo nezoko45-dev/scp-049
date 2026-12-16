@@ -1020,14 +1020,30 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   // discard it after repeated blocked frames so another sample can be tried.
   ud.randomRouteCheckAt=0;
   ud.navigationBlockedFrames=(ud.navigationBlockedFrames||0)+1;
-  if(ud.navigationBlockedFrames>=18){
+  if(ud.navigationBlockedFrames>=3){
    const failedSample=ud.randomAvoidanceSelectedSample||chosen.point||null;
-   if(failedSample&&Array.isArray(ud.randomAvoidanceSamples)){
-    const index=ud.randomAvoidanceSamples.indexOf(failedSample);
-    if(index>=0)ud.randomAvoidanceSamples.splice(index,1);
+   const samples=Array.isArray(ud.randomAvoidanceSamples)?ud.randomAvoidanceSamples:[];
+   if(failedSample){
+    const index=samples.indexOf(failedSample);
+    if(index>=0)samples.splice(index,1);
    }
-   ud.randomAvoidanceSelectedSample=null;ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;
-   ud.navigationBlockedFrames=0;ud.navigationMode='wall-sample-rejected-trying-alternate';
+   // Immediately promote the best remaining clear sample instead of waiting
+   // for another navigation cycle to rediscover an alternate.
+   let alternate=null,alternateScore=Infinity;
+   for(const sample of samples){
+    if(!sample||!scpCandidatePointClear(sample.x,sample.z,p.y,obstacles,radius,obj))continue;
+    const distance=Math.hypot(sample.x-p.x,sample.z-p.z);
+    if(distance<.65)continue;
+    const targetDistance=Math.hypot(target.position.x-sample.x,target.position.z-sample.z);
+    const score=targetDistance+distance*.35;
+    if(score<alternateScore){alternateScore=score;alternate=sample;}
+   }
+   ud.randomAvoidanceSamples=samples;
+   ud.randomAvoidanceSelectedSample=alternate;
+   ud.randomMapAvoidanceRoute=alternate?{x:alternate.x,y:alternate.y,z:alternate.z,source:alternate.source,targetX:target.position.x,targetZ:target.position.z}:null;
+   ud.wallTracePoint=alternate;ud.randomRouteCheckAt=0;
+   ud.navigationBlockedFrames=0;
+   ud.navigationMode=alternate?'blocked-sample-switched-to-alternate':'no-clear-alternate-sample';
   }else ud.navigationMode='wall-sample-sliding-retry';
   velocity.set(0,0,0);return false;
  }
