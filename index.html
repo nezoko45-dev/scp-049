@@ -889,6 +889,17 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
     add(hit.x,hit.z,{screenX:sx,screenY:sy,cameraSample:true});
    }
   }
+  // Guarantee forward camera samples if the screen rays miss the local floor.
+  const cameraForward=new T.Vector3(0,0,-1).applyQuaternion(viewCam.quaternion);
+  const flatLength=Math.hypot(cameraForward.x,cameraForward.z)||1;
+  const fx=cameraForward.x/flatLength,fz=cameraForward.z/flatLength;
+  const rightX=fz,rightZ=-fx;
+  for(const distance of [2,3.5,5.5,8,11]){
+   for(const side of [-1,-.5,0,.5,1]){
+    const spread=side*distance*.42;
+    add(p.x+fx*distance+rightX*spread,p.z+fz*distance+rightZ*spread,{cameraForwardSample:true,distance,side});
+   }
+  }
   // Add camera-aimed samples at stair landings when they fall inside the
   // perspective view, so vertical transitions remain reachable.
   for(const stair of scp3DStairs){
@@ -907,11 +918,9 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
   const q=samples[i];
   const pointClear=scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj);
   const isLocked=q===ud.randomAvoidanceSelectedSample;
-  const sweepClear=pointClear&&(isLocked||scpNPCMovementSweepClear(p,q,obstacles,radius,obj));
-  // A locked destination may temporarily be on the far side of the obstacle
-  // while the NPC is sliding around its edge. Keep it as long as the endpoint
-  // itself is walkable; the short movement sweeps validate every actual step.
-  const navClear=sweepClear&&(isLocked||!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
+  // Validate the destination, not a long straight sweep from the NPC.
+  // Actual movement remains protected by short collision-checked steps.
+  const navClear=pointClear&&(isLocked||!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
   if(!navClear){samples.splice(i,1);continue}
   // Keep only points that the NPC can actually approach; nearby ring samples
   // are evaluated from the current position, not treated as distant goals.
