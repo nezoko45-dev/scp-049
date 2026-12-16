@@ -487,6 +487,7 @@ function scpCandidateRayClear(a,b,obstacles,radius=.58){
 }
 function scpCandidatePointClear(x,z,y,obstacles,radius=.58,obj=null){
  for(const o of obstacles){
+  if(scp3DIsStairTreadObstacle(o))continue;
   if(y+1.25<=o.y-o.h*.5||y+.05>=o.y+o.h*.5)continue;
   if(Math.abs(x-o.x)<o.w*.5+radius&&Math.abs(z-o.z)<o.d*.5+radius)return false;
  }
@@ -983,6 +984,16 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  chosen=keepFollowingSample
   ? {x:lockedSample.x-p.x,z:lockedSample.z-p.z,point:lockedSample,obstacle:lockedSample.source||null}
   : scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped);
+ // On a stair flight, follow the stair centerline to its opposite landing
+ // instead of chasing an unrelated obstacle-perimeter waypoint.
+ const activeStair=ud.activeStair;
+ if(activeStair&&ud.stairNavigation?.phase==='climb-flight'){
+  const direction=Math.sign(activeStair.toY-activeStair.fromY)||1;
+  const stairExit={x:(activeStair.minX+activeStair.maxX)*.5,z:direction>0?activeStair.maxZ-.35:activeStair.minZ+.35,y:direction>0?activeStair.toY:activeStair.fromY,source:activeStair,stairWaypoint:true};
+  chosen={x:stairExit.x-p.x,z:stairExit.z-p.z,point:stairExit,obstacle:null};
+  ud.randomAvoidanceSelectedSample=null;
+  ud.randomMapAvoidanceRoute=null;
+ }
  ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
  ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='sample-follow';
  if(!chosen){
