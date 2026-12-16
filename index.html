@@ -863,7 +863,7 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
  // Rebuild only after it has travelled well beyond the original sample cluster.
  let samples=ud.randomAvoidanceSamples;
  const sampleOrigin=ud.randomAvoidanceSampleOrigin;
- if(!samples||!sampleOrigin||Math.hypot(p.x-sampleOrigin.x,p.z-sampleOrigin.z)>8){
+ if(!samples||!samples.length||!sampleOrigin||Math.hypot(p.x-sampleOrigin.x,p.z-sampleOrigin.z)>8){
   const origin={x:p.x,z:p.z},created=[];
   const add=(x,z,source=null)=>{
    if(!Number.isFinite(x+z)||Math.hypot(x-origin.x,z-origin.z)>14||Math.hypot(x-origin.x,z-origin.z)<.8)return;
@@ -889,16 +889,20 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
   ud.randomAvoidanceSamples=samples=created;
   ud.randomAvoidanceSampleOrigin=origin;
  }
- for(const q of samples){
-  q.valid=false;
-  if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj))continue;
-  if(!scpNPCMovementSweepClear(p,q,obstacles,radius,obj))continue;
-  if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)))continue;
+ // Permanently discard samples that are blocked or cannot be reached safely.
+ // Remaining sample positions stay fixed; only their scores are refreshed.
+ for(let i=samples.length-1;i>=0;i--){
+  const q=samples[i];
+  const pointClear=scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj);
+  const sweepClear=pointClear&&scpNPCMovementSweepClear(p,q,obstacles,radius,obj);
+  const navClear=sweepClear&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
+  if(!navClear){samples.splice(i,1);continue}
   q.valid=true;
   const distance=Math.hypot(q.x-p.x,q.z-p.z);
   const score=Math.hypot(target.position.x-q.x,target.position.z-q.z)+distance*.5;
   if(score<bestScore){bestScore=score;best=q}
  }
+ ud.randomAvoidanceSamples=samples;
  if(scpSensorCameraGizmosVisible)updateSCPCandidateGizmos(obj,samples,best);
  if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.randomRouteCheckAt=clock+180;return null}
  ud.randomMapAvoidanceRoute={x:best.x,y:best.y,z:best.z,source:best.source,targetX:target.position.x,targetZ:target.position.z};
