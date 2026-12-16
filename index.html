@@ -970,7 +970,21 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
     (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
   moveStep=attempt;moved=true;break;
  }
- if(!moved){velocity.set(0,0,0);ud.navigationMode='wall-surface-step-blocked';return false}
+ if(!moved){
+  // The selected sample can pass its long sweep test but still fail the
+  // immediate movement step (for example at a doorway edge or stair lip).
+  // Retire that destination now so the next update selects an alternate.
+  const failedSample=ud.randomAvoidanceSelectedSample||chosen.point||null;
+  if(failedSample&&Array.isArray(ud.randomAvoidanceSamples)){
+   const index=ud.randomAvoidanceSamples.indexOf(failedSample);
+   if(index>=0)ud.randomAvoidanceSamples.splice(index,1);
+  }
+  ud.randomAvoidanceSelectedSample=null;
+  ud.randomMapAvoidanceRoute=null;
+  ud.wallTracePoint=null;
+  ud.randomRouteCheckAt=0;
+  velocity.set(0,0,0);ud.navigationMode='wall-sample-rejected-trying-alternate';return false;
+ }
  const dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);p.x+=dx*moveStep;p.z+=dz*moveStep;
  const stairSupport=scp3DStairHeightAt(p.x,p.z,p.y);
  if(stairSupport&&ud.stairNavigation?.phase==='climb-flight'){
