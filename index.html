@@ -911,6 +911,14 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
   if(score<bestScore){bestScore=score;best=q}
  }
  ud.randomAvoidanceSamples=samples;
+ // Lock the chosen sample so the NPC does not keep changing its mind every
+ // navigation refresh. Release it only when reached or when validation rejects it.
+ let locked=ud.randomAvoidanceSelectedSample;
+ if(locked&&(!samples.includes(locked)||Math.hypot(locked.x-p.x,locked.z-p.z)<.62)){
+  locked=null;ud.randomAvoidanceSelectedSample=null;
+ }
+ if(locked)best=locked;
+ else if(best){ud.randomAvoidanceSelectedSample=best;}
  if(scpSensorCameraGizmosVisible)updateSCPCandidateGizmos(obj,samples,best);
  if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.randomRouteCheckAt=clock+180;return null}
  ud.randomMapAvoidanceRoute={x:best.x,y:best.y,z:best.z,source:best.source,targetX:target.position.x,targetZ:target.position.z};
