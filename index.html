@@ -936,7 +936,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   velocity.set(0,0,0);ud.navigationMode='wall-surface-no-route';return false;
  }
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
- const chosenDistance=Math.hypot(chosen.x,chosen.z);\n const step=Math.min(speed*fd,.48,chosenDistance);
+ const chosenDistance=Math.hypot(chosen.x,chosen.z);
+ const step=Math.min(speed*fd,.48,chosenDistance);
  let moveYaw=Math.atan2(chosen.x,chosen.z),moveStep=0,moved=false;
  for(const scale of [1,.55,.25]){
   const attempt=step*scale,dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);
