@@ -938,8 +938,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   }
   candidates.sort((a,b)=>a.targetDistance-b.targetDistance||a.npcDistance-b.npcDistance);
   ud.validScreenCandidateCount=candidates.length;
-  if(candidates.length){
-   const best=candidates[0];
+  const bestCandidate=candidates[0]||null;
+  updateSCPCandidateGizmos(obj,candidates,bestCandidate);
+  if(bestCandidate){
+   const best=bestCandidate;
    const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz)||1;
    chosen={x:dx/len,z:dz/len,score:targetDistance-best.targetDistance,candidate:true};
    ud.activeObjectWaypoint={x:best.x,y:p.y,z:best.z};
@@ -948,6 +950,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   }
  }else{
   ud.validScreenCandidateCount=0;
+  updateSCPCandidateGizmos(obj,[],null);
   chosen={x:toTarget.x,z:toTarget.z,score:10};
   ud.navigationMode='continuous-target-chase';
  }
@@ -2254,9 +2257,40 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
   return ud[key];
  }
  function ensureSCPCandidateFrustumHelper(obj,camera){const ud=obj.userData||(obj.userData={});if(!camera)return;if(!ud.candidateFrustumHelper){ud.candidateFrustumHelper=new T.CameraHelper(camera);ud.candidateFrustumHelper.name='SCPCandidateCameraFrustum';ud.candidateFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.candidateFrustumHelper.material.depthTest=false;ud.candidateFrustumHelper.material.transparent=true;ud.candidateFrustumHelper.renderOrder=999;ud.candidateFrustumHelper.frustumCulled=false;scene.add(ud.candidateFrustumHelper);scpSensorCameraHelpers.add(ud.candidateFrustumHelper)}ud.candidateFrustumHelper.visible=scpSensorCameraGizmosVisible;ud.candidateFrustumHelper.update();}
+ const scpCandidateGizmoGroups=new Set();
+ function updateSCPCandidateGizmos(obj,candidates,selected){
+  const ud=obj.userData||(obj.userData={});
+  if(!ud.candidateGizmoGroup){
+   const group=new T.Group();group.name='SCPCandidateSelectionGizmos';scene.add(group);
+   ud.candidateGizmoGroup=group;ud.candidateGizmoMarkers=[];
+   const lineGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]);
+   const line=new T.Line(lineGeo,new T.LineBasicMaterial({color:0xffd54a,transparent:true,opacity:.95,depthTest:false}));
+   line.name='SelectedCandidateRouteGizmo';line.renderOrder=1001;group.add(line);ud.candidateGizmoLine=line;
+   scpCandidateGizmoGroups.add(group);
+  }
+  const group=ud.candidateGizmoGroup,markers=ud.candidateGizmoMarkers;
+  const visible=scpSensorCameraGizmosVisible;
+  group.visible=visible;
+  for(let i=0;i<candidates.length;i++){
+   let mesh=markers[i];
+   if(!mesh){
+    mesh=new T.Mesh(new T.SphereGeometry(.13,8,6),new T.MeshBasicMaterial({color:0x42e879,depthTest:false}));
+    mesh.name='ValidTargetCandidateGizmo';mesh.renderOrder=1002;group.add(mesh);markers[i]=mesh;
+   }
+   const c=candidates[i];mesh.position.set(c.x,obj.position.y+.18,c.z);
+   mesh.material.color.set(c===selected?0xffd54a:0x42e879);
+   mesh.scale.setScalar(c===selected?1.65:1);mesh.visible=visible;
+  }
+  for(let i=candidates.length;i<markers.length;i++)markers[i].visible=false;
+  const line=ud.candidateGizmoLine;
+  if(selected){
+   line.geometry.setFromPoints([new T.Vector3(obj.position.x,obj.position.y+.2,obj.position.z),new T.Vector3(selected.x,obj.position.y+.2,selected.z)]);
+   line.visible=visible;
+  }else line.visible=false;
+ }
  function setSCPSensorCameraGizmosVisible(visible){
   scpSensorCameraGizmosVisible=!!visible;
-  for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;scpCamToggle.textContent='CAMERA GIZMOS: '+(scpSensorCameraGizmosVisible?'ON':'OFF');
+  for(const helper of scpSensorCameraHelpers)helper.visible=scpSensorCameraGizmosVisible;for(const group of scpCandidateGizmoGroups)group.visible=scpSensorCameraGizmosVisible;scpCamToggle.textContent='CAMERA GIZMOS: '+(scpSensorCameraGizmosVisible?'ON':'OFF');
  }
  scpCamToggle.addEventListener('click',()=>setSCPSensorCameraGizmosVisible(!scpSensorCameraGizmosVisible));
  // Per-agent oriented box sensor. The wireframe is the same volume used by
