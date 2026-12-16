@@ -900,8 +900,12 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
  for(let i=samples.length-1;i>=0;i--){
   const q=samples[i];
   const pointClear=scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj);
-  const sweepClear=pointClear&&scpNPCMovementSweepClear(p,q,obstacles,radius,obj);
-  const navClear=sweepClear&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
+  const isLocked=q===ud.randomAvoidanceSelectedSample;
+  const sweepClear=pointClear&&(isLocked||scpNPCMovementSweepClear(p,q,obstacles,radius,obj));
+  // A locked destination may temporarily be on the far side of the obstacle
+  // while the NPC is sliding around its edge. Keep it as long as the endpoint
+  // itself is walkable; the short movement sweeps validate every actual step.
+  const navClear=sweepClear&&(isLocked||!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
   if(!navClear){samples.splice(i,1);continue}
   // Keep only points that the NPC can actually approach; nearby ring samples
   // are evaluated from the current position, not treated as distant goals.
