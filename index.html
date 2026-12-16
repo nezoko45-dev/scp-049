@@ -899,51 +899,57 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  const directBlocked=!scpCandidatePointClear(directPoint.x,directPoint.z,p.y,obstacles,radius,obj)||
   !scpNPCMovementSweepClear(p,directPoint,obstacles,radius,obj)||
   (clipped&&!scpClippedNavSegmentClear(p.x,p.z,directPoint.x,directPoint.z,.14,scp3DLevel(p.y)));
- // Any obstacle projected into this NPC's camera triggers a simple
- // diagonal left/right dodge. No generated world-space waypoint candidates.
+ // Restore object-relative candidate selection whenever an obstacle is
+ // visible in the perspective camera or the direct movement probe is blocked.
+ // Pick the collision-safe candidate with the shortest remaining distance
+ // to the target; use distance from this NPC only as a tie-breaker.
  const screenHasObject=projected.length>0;
  ud.screenBlocksTarget=screenHasObject;
  ud.visibleCandidateObjectCount=screenObjectCount;
- ud.candidateScanActive=false;
- ud.validScreenCandidateCount=0;
+ ud.candidateScanActive=screenHasObject||directBlocked;
  ud.activeObjectWaypoint=null;
  ud.selectedScreenCandidate=null;
- const cameraForward=new T.Vector3(),cameraRight=new T.Vector3();
- viewCam.getWorldDirection(cameraForward);cameraForward.y=0;
- cameraRight.setFromMatrixColumn(viewCam.matrixWorld,0);cameraRight.y=0;
- if(cameraForward.lengthSq()<.0001)cameraForward.set(toTarget.x,0,toTarget.z);
- cameraForward.normalize();cameraRight.normalize();
+ ud.screenDodgeSide='none';
  if(screenHasObject||directBlocked){
-  // Measure how much of each screen half is occupied. Prefer the side
-  // with more visible empty space, then try the opposite side if blocked.
-  let leftCover=0,rightCover=0;
-  for(const rect of projected){
-   const leftWidth=Math.max(0,Math.min(rect.right,0)-Math.max(rect.left,-1));
-   const rightWidth=Math.max(0,Math.min(rect.right,1)-Math.max(rect.left,0));
-   leftCover+=leftWidth*Math.max(0,rect.top-rect.bottom);
-   rightCover+=rightWidth*Math.max(0,rect.top-rect.bottom);
+  const candidates=[];
+  const seen=new Set();
+  const offsets=[
+   [0,-1],[1,-1],[1,0],[1,1],
+   [0,1],[-1,1],[-1,0],[-1,-1]
+  ];
+  const margin=radius+.42;
+  for(const item of projected){
+   const o=item.object;
+   const hx=o.w*.5+margin,hz=o.d*.5+margin;
+   for(const [ox,oz] of offsets){
+    const x=o.x+ox*hx,z=o.z+oz*hz;
+    const key=Math.round(x*100)+','+Math.round(z*100);
+    if(seen.has(key))continue;
+    seen.add(key);
+    const point={x,y:p.y,z};
+    const candidateDistance=Math.hypot(target.position.x-x,target.position.z-z);
+    const currentDistance=targetDistance;
+    if(candidateDistance>=currentDistance-.025)continue;
+    if(!scpCandidatePointClear(x,z,p.y,obstacles,radius,obj))continue;
+    if(!scpNPCMovementSweepClear(p,point,obstacles,radius,obj))continue;
+    if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,x,z,.14,scp3DLevel(p.y)))continue;
+    candidates.push({x,z,targetDistance:candidateDistance,npcDistance:Math.hypot(x-p.x,z-p.z),object:o});
+   }
   }
-  const leftFirst=leftCover<=rightCover;
-  const diagonal=Math.SQRT1_2;
-  const dodgeDirs=leftFirst?
-   [[diagonal,-diagonal,'left'],[diagonal,diagonal,'right'],[0,-1,'left'],[0,1,'right']]:
-   [[diagonal,diagonal,'right'],[diagonal,-diagonal,'left'],[0,1,'right'],[0,-1,'left']];
-  const dodgeStep=Math.min(speed*fd,.72,targetDistance);
-  for(const [f,r,side] of dodgeDirs){
-   const dir=new T.Vector3(cameraForward.x*f+cameraRight.x*r,0,cameraForward.z*f+cameraRight.z*r);
-   if(dir.lengthSq()<.0001)continue;
-   dir.normalize();
-   const next={x:p.x+dir.x*dodgeStep,y:p.y,z:p.z+dir.z*dodgeStep};
-   if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)||
-      !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
-      (clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y))))continue;
-   chosen={x:dir.x,z:dir.z,score:0,dodgeSide:side};
-   ud.screenDodgeSide=side;
-   break;
+  candidates.sort((a,b)=>a.targetDistance-b.targetDistance||a.npcDistance-b.npcDistance);
+  ud.validScreenCandidateCount=candidates.length;
+  if(candidates.length){
+   const best=candidates[0];
+   const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz)||1;
+   chosen={x:dx/len,z:dz/len,score:targetDistance-best.targetDistance,candidate:true};
+   ud.activeObjectWaypoint={x:best.x,y:p.y,z:best.z};
+   ud.selectedScreenCandidate={x:best.x,y:p.y,z:best.z,targetDistance:best.targetDistance};
+   ud.navigationMode='closest-target-candidate';
   }
  }else{
+  ud.validScreenCandidateCount=0;
   chosen={x:toTarget.x,z:toTarget.z,score:10};
-  ud.screenDodgeSide='none';
+  ud.navigationMode='continuous-target-chase';
  }
  if(!chosen){
   const step=Math.min(speed*fd,.5,targetDistance);
