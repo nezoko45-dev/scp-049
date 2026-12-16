@@ -961,7 +961,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  }
  // Generate world-space waypoints around every object actually visible to this
  // NPC camera. Reject points inside geometry and paths that collide on the way.
- if(needsDetour&&projected.length){
+ ud.visibleCandidateObjectCount=projected.length;
+ ud.candidateScanActive=projected.length>0;
+ ud.validScreenCandidateCount=0;
+ if(projected.length){
   const waypointStep=Math.min(speed*fd,.72,targetDistance);
   let bestWaypoint=null,bestWaypointScore=-Infinity;
   for(const item of projected){
@@ -986,6 +989,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
     const next={x:p.x+dirX*firstStep,y:p.y,z:p.z+dirZ*firstStep};
     if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)||
        !scpNPCMovementSweepClear(p,next,obstacles,radius,obj))continue;
+    ud.validScreenCandidateCount++;
+    // Select the farthest collision-safe candidate that remains inside this
+    // NPC's own perspective-camera frustum.
     const waypointScore=dist+progress*.001;
     if(waypointScore>bestWaypointScore){
      bestWaypointScore=waypointScore;
@@ -996,8 +1002,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   if(bestWaypoint){
    chosen=bestWaypoint;
    ud.activeObjectWaypoint=bestWaypoint.waypoint;
-  }else ud.activeObjectWaypoint=null;
- }else ud.activeObjectWaypoint=null;
+   ud.selectedScreenCandidate={x:bestWaypoint.waypoint.x,z:bestWaypoint.waypoint.z,score:bestWaypoint.score};
+  }else {ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;}
+ }else {ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;}
  if(!chosen){
   const step=Math.min(speed*fd,.5,targetDistance);
   const next={x:p.x+toTarget.x*step,y:p.y,z:p.z+toTarget.z*step};
