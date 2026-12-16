@@ -942,40 +942,32 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  const targetDistance=toTarget.length();
  if(targetDistance<.001){velocity.set(0,0,0);return false}
  toTarget.normalize();
- const directProbe=Math.min(Math.max(radius+.32,.55),Math.max(.55,speed*fd*2));
- const directPoint={x:p.x+toTarget.x*directProbe,y:p.y,z:p.z+toTarget.z*directProbe};
- const directBlocked=!scpCandidatePointClear(directPoint.x,directPoint.z,p.y,obstacles,radius,obj)||
-  !scpNPCMovementSweepClear(p,directPoint,obstacles,radius,obj)||
-  (clipped&&!scpClippedNavSegmentClear(p.x,p.z,directPoint.x,directPoint.z,.14,scp3DLevel(p.y)));
+ // Always follow a world-space sample. As each sample is reached it is
+ // consumed, and the next sample is selected toward the live target. This
+ // creates a rolling breadcrumb trail instead of direct target steering.
  let chosen=null;
  const lockedSample=ud.randomAvoidanceSelectedSample;
  const keepFollowingSample=!!(lockedSample&&Array.isArray(ud.randomAvoidanceSamples)&&ud.randomAvoidanceSamples.includes(lockedSample));
- if(directBlocked||keepFollowingSample){
-  // Once a sample is selected, physically walk toward its exact world-space
-  // position. Do not abandon it just because a short direct-to-target probe
-  // briefly becomes clear on a later frame.
-  chosen=keepFollowingSample
-   ? {x:lockedSample.x-p.x,z:lockedSample.z-p.z,point:lockedSample,obstacle:lockedSample.source||null}
-   : scpWallSurfaceTrace(obj,target,obstacles,radius,clipped);
-  ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
-  ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='wall-trace';
- }else{
-  ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
-  if(scpSensorCameraGizmosVisible)updateSCPCandidateGizmos(obj,[],null);
-  ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='none';
-  ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
-  updateSCPCandidateGizmos(obj,[],null);
-  chosen={x:toTarget.x,z:toTarget.z};ud.navigationMode='continuous-target-chase';
- }
+ chosen=keepFollowingSample
+  ? {x:lockedSample.x-p.x,z:lockedSample.z-p.z,point:lockedSample,obstacle:lockedSample.source||null}
+  : scpWallSurfaceTrace(obj,target,obstacles,radius,clipped);
+ ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
+ ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='sample-follow';
  if(!chosen){
   velocity.set(0,0,0);ud.navigationMode='wall-surface-no-route';return false;
  }
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
  const chosenDistance=Math.hypot(chosen.x,chosen.z);
  if(chosen.point&&chosenDistance<.62){
+  const reachedSample=chosen.point;
+  if(Array.isArray(ud.randomAvoidanceSamples)){
+   const reachedIndex=ud.randomAvoidanceSamples.indexOf(reachedSample);
+   if(reachedIndex>=0)ud.randomAvoidanceSamples.splice(reachedIndex,1);
+  }
   ud.randomAvoidanceSelectedSample=null;
   ud.randomMapAvoidanceRoute=null;
   ud.wallTracePoint=null;
+  ud.randomRouteCheckAt=0;
  }
  const step=Math.min(speed*fd,.48,chosenDistance);
  const moveYaw=Math.atan2(chosen.x,chosen.z),forwardX=Math.sin(moveYaw),forwardZ=Math.cos(moveYaw);
