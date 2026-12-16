@@ -843,7 +843,7 @@ function getNPCStairTarget(obj,target){
  ud.stairNavigation={from:stair.fromY,to:stair.toY,phase:inside||nearLanding?'climb-flight':'approach-landing'};
  return {position:goal};
 }
-function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
+function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
  const p=obj.position,ud=obj.userData||(obj.userData={}),now=ud.randomMapAvoidanceRoute;
  const clock=performance.now();
  const targetMoved=now&&Math.hypot(target.position.x-now.targetX,target.position.z-now.targetZ)>5;
@@ -870,27 +870,33 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
    for(const q of created)if((q.x-x)**2+(q.z-z)**2<.36)return;
    created.push({x,y:p.y,z,source,valid:false});
   };
-  // Build a dense, nearby ring so at least some samples are usually
-  // reachable from the NPC without crossing the obstacle that blocked pursuit.
-  // The fixed cloud remains in place until the NPC leaves this local area.
-  const sampleRings=[1.35,2.25,3.6,5.2];
-  for(let ring=0;ring<sampleRings.length;ring++){
-   const count=ring<2?16:12,offset=ring%2?Math.PI/count:0;
-   for(let i=0;i<count;i++){
-    const angle=i*Math.PI*2/count+offset,range=sampleRings[ring];
-    add(origin.x+Math.cos(angle)*range,origin.z+Math.sin(angle)*range);
+  // Generate world-space samples by projecting a grid of points through
+  // this NPC's actual perspective camera onto its walkable ground plane.
+  // Lower screen rows intersect the floor; each visible screen column gives
+  // the NPC alternative left/center/right destinations without raycasting.
+  const screenColumns=[-.88,-.58,-.29,0,.29,.58,.88];
+  const screenRows=[-.18,-.42,-.66,-.9];
+  const cameraOrigin=viewCam.position.clone();
+  const groundY=p.y;
+  for(const sy of screenRows){
+   for(const sx of screenColumns){
+    const farPoint=new T.Vector3(sx,sy,1).unproject(viewCam);
+    const ray=farPoint.sub(cameraOrigin);
+    if(Math.abs(ray.y)<.0001||ray.y>=-.0001)continue;
+    const distance=(groundY-cameraOrigin.y)/ray.y;
+    if(!Number.isFinite(distance)||distance<1||distance>14)continue;
+    const hit=cameraOrigin.clone().addScaledVector(ray,distance);
+    add(hit.x,hit.z,{screenX:sx,screenY:sy,cameraSample:true});
    }
   }
+  // Add camera-aimed samples at stair landings when they fall inside the
+  // perspective view, so vertical transitions remain reachable.
   for(const stair of scp3DStairs){
    const cx=(stair.minX+stair.maxX)*.5,cz=(stair.minZ+stair.maxZ)*.5;
-   if(Math.hypot(cx-origin.x,cz-origin.z)>16)continue;
-   add(cx,stair.minZ+.8,stair);add(cx,stair.maxZ-.8,stair);
-  }
-  for(const o of obstacles){
-   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-   if(Math.abs(o.x-origin.x)>15||Math.abs(o.z-origin.z)>15)continue;
-   const hx=o.w*.5+radius+.45,hz=o.d*.5+radius+.45;
-   add(o.x-hx,o.z,o);add(o.x+hx,o.z,o);add(o.x,o.z-hz,o);add(o.x,o.z+hz,o);
+   const projected=new T.Vector3(cx,p.y+.35,cz).project(viewCam);
+   if(projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1){
+    add(cx,stair.minZ+.8,stair);add(cx,stair.maxZ-.8,stair);
+   }
   }
   ud.randomAvoidanceSamples=samples=created;
   ud.randomAvoidanceSampleOrigin=origin;
@@ -950,7 +956,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  const keepFollowingSample=!!(lockedSample&&Array.isArray(ud.randomAvoidanceSamples)&&ud.randomAvoidanceSamples.includes(lockedSample));
  chosen=keepFollowingSample
   ? {x:lockedSample.x-p.x,z:lockedSample.z-p.z,point:lockedSample,obstacle:lockedSample.source||null}
-  : scpWallSurfaceTrace(obj,target,obstacles,radius,clipped);
+  : scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped);
  ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
  ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='sample-follow';
  if(!chosen){
