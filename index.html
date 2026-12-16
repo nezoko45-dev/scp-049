@@ -993,8 +993,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   velocity.set(0,0,0);ud.navigationMode='wall-surface-no-route';return false;
  }
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
- const chosenDistance=Math.hypot(chosen.x,chosen.z);
- if(chosen.point&&chosenDistance<.62){
+ let chosenDistance=Math.hypot(chosen.x,chosen.z);
+ if(chosen.point&&chosenDistance<.9){
   const reachedSample=chosen.point;
   if(Array.isArray(ud.randomAvoidanceSamples)){
    const reachedIndex=ud.randomAvoidanceSamples.indexOf(reachedSample);
@@ -1007,6 +1007,12 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   ud.randomMapAvoidanceRoute=null;
   ud.wallTracePoint=null;
   ud.randomRouteCheckAt=0;
+  // Immediately request the next queued waypoint. This prevents the NPC
+  // from spending another frame steering toward an already-consumed point.
+  chosen=scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped);
+  if(!chosen){velocity.set(0,0,0);ud.navigationMode='sample-sequence-awaiting-next';return false;}
+  chosenDistance=Math.hypot(chosen.x,chosen.z);
+  ud.activeObjectWaypoint=chosen.point||null;
  }
  const step=Math.min(speed*fd,.48,chosenDistance);
  const moveYaw=Math.atan2(chosen.x,chosen.z),forwardX=Math.sin(moveYaw),forwardZ=Math.cos(moveYaw);
