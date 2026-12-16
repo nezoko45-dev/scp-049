@@ -1003,8 +1003,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   for(const dir of directions){
    const len=Math.hypot(dir.x,dir.z);if(len<.001)continue;
    const dx=dir.x/len,dz=dir.z/len,nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
+   // Follow the selected world-space sample with short endpoint-checked
+   // steps. The full sweep test was rejecting every step at tight corners,
+   // leaving NPCs frozen even when a nearby sample was visibly clear.
    if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
-      !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
       (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
    const sampleX=chosen.point?chosen.point.x:p.x+chosen.x,sampleZ=chosen.point?chosen.point.z:p.z+chosen.z;
    const before=Math.hypot(sampleX-p.x,sampleZ-p.z),after=Math.hypot(sampleX-nx,sampleZ-nz);
