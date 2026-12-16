@@ -859,28 +859,35 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
   return {x:now.x-p.x,z:now.z-p.z,point:now,obstacle:now.source||null};
  }
  let best=null,bestScore=Infinity;
- const samples=[],add=(x,z,source=null)=>{
-  if(!Number.isFinite(x+z)||Math.hypot(x-p.x,z-p.z)>14||Math.hypot(x-p.x,z-p.z)<.8)return;
-  for(const q of samples)if((q.x-x)**2+(q.z-z)**2<.36)return;
-  samples.push({x,y:p.y,z,source});
- };
- // Small local random search: candidates stay near this NPC instead of scanning the whole map.
- for(let i=0;i<20;i++){
-  const angle=Math.random()*Math.PI*2,range=2+Math.random()*12;
-  add(p.x+Math.cos(angle)*range,p.z+Math.sin(angle)*range);
- }
- // Include nearby stair landings only, not every stair in the level.
- for(const stair of scp3DStairs){
-  const cx=(stair.minX+stair.maxX)*.5,cz=(stair.minZ+stair.maxZ)*.5;
-  if(Math.hypot(cx-p.x,cz-p.z)>16)continue;
-  add(cx,stair.minZ+.8,stair);add(cx,stair.maxZ-.8,stair);
- }
- // Add a few nearby object-edge escape positions.
- for(const o of obstacles){
-  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  if(Math.abs(o.x-p.x)>15||Math.abs(o.z-p.z)>15)continue;
-  const hx=o.w*.5+radius+.45,hz=o.d*.5+radius+.45;
-  add(o.x-hx,o.z,o);add(o.x+hx,o.z,o);add(o.x,o.z-hz,o);add(o.x,o.z+hz,o);
+ // Keep the same world-space sample positions while this NPC navigates the area.
+ // Rebuild only after it has travelled well beyond the original sample cluster.
+ let samples=ud.randomAvoidanceSamples;
+ const sampleOrigin=ud.randomAvoidanceSampleOrigin;
+ if(!samples||!sampleOrigin||Math.hypot(p.x-sampleOrigin.x,p.z-sampleOrigin.z)>8){
+  const origin={x:p.x,z:p.z},created=[];
+  const add=(x,z,source=null)=>{
+   if(!Number.isFinite(x+z)||Math.hypot(x-origin.x,z-origin.z)>14||Math.hypot(x-origin.x,z-origin.z)<.8)return;
+   for(const q of created)if((q.x-x)**2+(q.z-z)**2<.36)return;
+   created.push({x,y:p.y,z,source,valid:false});
+  };
+  // Generate one fixed local sample cloud instead of rolling new positions on every retry.
+  for(let i=0;i<20;i++){
+   const angle=Math.random()*Math.PI*2,range=2+Math.random()*12;
+   add(origin.x+Math.cos(angle)*range,origin.z+Math.sin(angle)*range);
+  }
+  for(const stair of scp3DStairs){
+   const cx=(stair.minX+stair.maxX)*.5,cz=(stair.minZ+stair.maxZ)*.5;
+   if(Math.hypot(cx-origin.x,cz-origin.z)>16)continue;
+   add(cx,stair.minZ+.8,stair);add(cx,stair.maxZ-.8,stair);
+  }
+  for(const o of obstacles){
+   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+   if(Math.abs(o.x-origin.x)>15||Math.abs(o.z-origin.z)>15)continue;
+   const hx=o.w*.5+radius+.45,hz=o.d*.5+radius+.45;
+   add(o.x-hx,o.z,o);add(o.x+hx,o.z,o);add(o.x,o.z-hz,o);add(o.x,o.z+hz,o);
+  }
+  ud.randomAvoidanceSamples=samples=created;
+  ud.randomAvoidanceSampleOrigin=origin;
  }
  for(const q of samples){
   q.valid=false;
