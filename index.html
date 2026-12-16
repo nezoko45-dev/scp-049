@@ -974,30 +974,53 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   ud.wallTracePoint=null;
  }
  const step=Math.min(speed*fd,.48,chosenDistance);
- let moveYaw=Math.atan2(chosen.x,chosen.z),moveStep=0,moved=false;
- for(const scale of [1,.55,.25]){
-  const attempt=step*scale,dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);
-  const nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
-    (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-  moveStep=attempt;moved=true;break;
+ const moveYaw=Math.atan2(chosen.x,chosen.z),forwardX=Math.sin(moveYaw),forwardZ=Math.cos(moveYaw);
+ // Try direct movement, axis slides, and tangent directions to get around
+ // corners without requiring raycasting.
+ const directions=[
+  {x:forwardX,z:forwardZ,kind:'sample-direct'},
+  {x:forwardX,z:0,kind:'sample-x-slide'},
+  {x:0,z:forwardZ,kind:'sample-z-slide'},
+  {x:forwardZ,z:-forwardX,kind:'sample-tangent-right'},
+  {x:-forwardZ,z:forwardX,kind:'sample-tangent-left'},
+  {x:forwardX*.707+forwardZ*.707,z:forwardZ*.707-forwardX*.707,kind:'sample-diagonal-right'},
+  {x:forwardX*.707-forwardZ*.707,z:forwardZ*.707+forwardX*.707,kind:'sample-diagonal-left'}
+ ];
+ let moveStep=0,moved=false,moveDX=0,moveDZ=0,moveKind='blocked',bestAttemptScore=-Infinity;
+ for(const scale of [1,.65,.35]){
+  const attempt=step*scale;
+  for(const dir of directions){
+   const len=Math.hypot(dir.x,dir.z);if(len<.001)continue;
+   const dx=dir.x/len,dz=dir.z/len,nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
+   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
+      !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
+      (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
+   const sampleX=chosen.point?chosen.point.x:p.x+chosen.x,sampleZ=chosen.point?chosen.point.z:p.z+chosen.z;
+   const before=Math.hypot(sampleX-p.x,sampleZ-p.z),after=Math.hypot(sampleX-nx,sampleZ-nz);
+   const score=(before-after)*4+(dx*forwardX+dz*forwardZ)*.08;
+   if(score>bestAttemptScore){bestAttemptScore=score;moveStep=attempt;moveDX=dx;moveDZ=dz;moveKind=dir.kind;moved=true}
+  }
+  if(moved)break;
  }
  if(!moved){
-  // The selected sample can pass its long sweep test but still fail the
-  // immediate movement step (for example at a doorway edge or stair lip).
-  // Retire that destination now so the next update selects an alternate.
-  const failedSample=ud.randomAvoidanceSelectedSample||chosen.point||null;
-  if(failedSample&&Array.isArray(ud.randomAvoidanceSamples)){
-   const index=ud.randomAvoidanceSamples.indexOf(failedSample);
-   if(index>=0)ud.randomAvoidanceSamples.splice(index,1);
-  }
-  ud.randomAvoidanceSelectedSample=null;
-  ud.randomMapAvoidanceRoute=null;
-  ud.wallTracePoint=null;
+  // Keep a selected sample through transient corner/stair failures. Only
+  // discard it after repeated blocked frames so another sample can be tried.
   ud.randomRouteCheckAt=0;
-  velocity.set(0,0,0);ud.navigationMode='wall-sample-rejected-trying-alternate';return false;
+  ud.navigationBlockedFrames=(ud.navigationBlockedFrames||0)+1;
+  if(ud.navigationBlockedFrames>=18){
+   const failedSample=ud.randomAvoidanceSelectedSample||chosen.point||null;
+   if(failedSample&&Array.isArray(ud.randomAvoidanceSamples)){
+    const index=ud.randomAvoidanceSamples.indexOf(failedSample);
+    if(index>=0)ud.randomAvoidanceSamples.splice(index,1);
+   }
+   ud.randomAvoidanceSelectedSample=null;ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;
+   ud.navigationBlockedFrames=0;ud.navigationMode='wall-sample-rejected-trying-alternate';
+  }else ud.navigationMode='wall-sample-sliding-retry';
+  velocity.set(0,0,0);return false;
  }
- const dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);p.x+=dx*moveStep;p.z+=dz*moveStep;
+ ud.navigationBlockedFrames=0;
+ const dx=moveDX,dz=moveDZ;p.x+=dx*moveStep;p.z+=dz*moveStep;
+ ud.navigationMoveKind=moveKind;
  const stairSupport=scp3DStairHeightAt(p.x,p.z,p.y);
  if(stairSupport&&ud.stairNavigation?.phase==='climb-flight'){
   p.y=stairSupport.y;const gravity=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());gravity.y=0;
