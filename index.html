@@ -883,13 +883,16 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
   add(o.x-hx,o.z,o);add(o.x+hx,o.z,o);add(o.x,o.z-hz,o);add(o.x,o.z+hz,o);
  }
  for(const q of samples){
+  q.valid=false;
   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj))continue;
   if(!scpNPCMovementSweepClear(p,q,obstacles,radius,obj))continue;
   if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)))continue;
+  q.valid=true;
   const distance=Math.hypot(q.x-p.x,q.z-p.z);
   const score=Math.hypot(target.position.x-q.x,target.position.z-q.z)+distance*.5;
   if(score<bestScore){bestScore=score;best=q}
  }
+ if(scpSensorCameraGizmosVisible)updateSCPCandidateGizmos(obj,samples,best);
  if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.randomRouteCheckAt=clock+180;return null}
  ud.randomMapAvoidanceRoute={x:best.x,y:best.y,z:best.z,source:best.source,targetX:target.position.x,targetZ:target.position.z};
  ud.randomRouteCheckAt=clock+180;ud.wallTracePoint=best;ud.navigationMode='local-random-avoidance-sampling';
@@ -918,9 +921,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   chosen=scpWallSurfaceTrace(obj,target,obstacles,radius,clipped);
   ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
   ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='wall-trace';
-  updateSCPCandidateGizmos(obj,[],null);
  }else{
   ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
+  if(scpSensorCameraGizmosVisible)updateSCPCandidateGizmos(obj,[],null);
   ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='none';
   ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
   updateSCPCandidateGizmos(obj,[],null);
@@ -2208,7 +2211,7 @@ function hit(x,z,r=.5){return nearbySolid(x,z,r).some(o=>Math.abs(x-(o.minX+o.ma
     mesh.name='ValidTargetCandidateGizmo';mesh.renderOrder=1002;group.add(mesh);markers[i]=mesh;
    }
    const c=candidates[i];mesh.position.set(c.x,obj.position.y+.18,c.z);
-   mesh.material.color.set(c===selected?0xffd54a:0x42e879);
+   mesh.material.color.set(c===selected?0xffd54a:(c.valid===false?0xff5263:0x42e879));
    mesh.scale.setScalar(c===selected?1.65:1);mesh.visible=visible;
   }
   for(let i=candidates.length;i<markers.length;i++)markers[i].visible=false;
