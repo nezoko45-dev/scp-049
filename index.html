@@ -869,7 +869,6 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // Project every obstacle into the complete camera image. Steering samples
  // the continuous screen area directly; there are no screen sections or cells.
  const projected=[];
- const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,Math.atan2(target.position.x-p.x,target.position.z-p.z),obstacles.map(o=>({minX:o.x-o.w*.5,maxX:o.x+o.w*.5,minZ:o.z-o.d*.5,maxZ:o.z+o.d*.5})),radius+.18);
  let screenObjectCount=0;
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
@@ -886,6 +885,14 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   projected.push({object:o,left:T.MathUtils.clamp(left,-1,1),right:T.MathUtils.clamp(right,-1,1),
    bottom:T.MathUtils.clamp(bottom,-1,1),top:T.MathUtils.clamp(top, -1,1)});
  }
+ // Limit expensive candidate checks to the six nearest projected obstacles.
+ // Count every visible object for diagnostics, but only process nearby blockers.
+ projected.sort((a,b)=>{
+  const da=(a.object.x-p.x)**2+(a.object.z-p.z)**2;
+  const db=(b.object.x-p.x)**2+(b.object.z-p.z)**2;
+  return da-db;
+ });
+ if(projected.length>6)projected.length=6;
  // Borrow the player's observed left/right choice only when the same
  // obstacle and this NPC's victim are both visible on the player's screen.
  // The NPC still performs its own perspective-space steering and collision checks.
@@ -936,9 +943,12 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
     candidates.push({x,z,targetDistance:candidateDistance,npcDistance:Math.hypot(x-p.x,z-p.z),object:o});
    }
   }
-  candidates.sort((a,b)=>a.targetDistance-b.targetDistance||a.npcDistance-b.npcDistance);
+  let bestCandidate=null;
+  for(const candidate of candidates){
+   if(!bestCandidate||candidate.targetDistance<bestCandidate.targetDistance||
+      (candidate.targetDistance===bestCandidate.targetDistance&&candidate.npcDistance<bestCandidate.npcDistance))bestCandidate=candidate;
+  }
   ud.validScreenCandidateCount=candidates.length;
-  const bestCandidate=candidates[0]||null;
   updateSCPCandidateGizmos(obj,candidates,bestCandidate);
   if(bestCandidate){
    const best=bestCandidate;
