@@ -892,6 +892,8 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
     });
    }
   }
+  visibleObstacleSet.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
+  if(visibleObstacleSet.length>6)visibleObstacleSet.length=6;
   ud.randomAvoidanceVisibleObjects=visibleObstacleSet;
   // Add camera-aimed samples at stair landings when they fall inside the
   // perspective view, so vertical transitions remain reachable.
@@ -913,7 +915,8 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
   const isLocked=q===ud.randomAvoidanceSelectedSample;
   // Validate the destination, not a long straight sweep from the NPC.
   // Actual movement remains protected by short collision-checked steps.
-  const navClear=pointClear&&(isLocked||!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
+  const approachClear=pointClear&&scpNPCMovementSweepClear(p,q,obstacles,radius,obj);
+  const navClear=approachClear&&(isLocked||!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
   if(!navClear){samples.splice(i,1);continue}
   // Keep only points that the NPC can actually approach; nearby ring samples
   // are evaluated from the current position, not treated as distant goals.
@@ -1029,7 +1032,9 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
    // Follow the selected world-space sample with short endpoint-checked
    // steps. The full sweep test was rejecting every step at tight corners,
    // leaving NPCs frozen even when a nearby sample was visibly clear.
+   // Sweep the entire short movement segment so the NPC cannot clip into a wall.
    if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
+      !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
       (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
    const sampleX=chosen.point?chosen.point.x:p.x+chosen.x,sampleZ=chosen.point?chosen.point.z:p.z+chosen.z;
    const before=Math.hypot(sampleX-p.x,sampleZ-p.z),after=Math.hypot(sampleX-nx,sampleZ-nz);
