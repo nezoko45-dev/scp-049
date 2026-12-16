@@ -870,10 +870,16 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
    for(const q of created)if((q.x-x)**2+(q.z-z)**2<.36)return;
    created.push({x,y:p.y,z,source,valid:false});
   };
-  // Generate one fixed local sample cloud instead of rolling new positions on every retry.
-  for(let i=0;i<20;i++){
-   const angle=Math.random()*Math.PI*2,range=2+Math.random()*12;
-   add(origin.x+Math.cos(angle)*range,origin.z+Math.sin(angle)*range);
+  // Build a dense, nearby ring so at least some samples are usually
+  // reachable from the NPC without crossing the obstacle that blocked pursuit.
+  // The fixed cloud remains in place until the NPC leaves this local area.
+  const sampleRings=[1.35,2.25,3.6,5.2];
+  for(let ring=0;ring<sampleRings.length;ring++){
+   const count=ring<2?16:12,offset=ring%2?Math.PI/count:0;
+   for(let i=0;i<count;i++){
+    const angle=i*Math.PI*2/count+offset,range=sampleRings[ring];
+    add(origin.x+Math.cos(angle)*range,origin.z+Math.sin(angle)*range);
+   }
   }
   for(const stair of scp3DStairs){
    const cx=(stair.minX+stair.maxX)*.5,cz=(stair.minZ+stair.maxZ)*.5;
@@ -897,6 +903,8 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
   const sweepClear=pointClear&&scpNPCMovementSweepClear(p,q,obstacles,radius,obj);
   const navClear=sweepClear&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)));
   if(!navClear){samples.splice(i,1);continue}
+  // Keep only points that the NPC can actually approach; nearby ring samples
+  // are evaluated from the current position, not treated as distant goals.
   q.valid=true;
   const distance=Math.hypot(q.x-p.x,q.z-p.z);
   const score=Math.hypot(target.position.x-q.x,target.position.z-q.z)+distance*.5;
