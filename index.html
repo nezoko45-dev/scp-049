@@ -843,60 +843,73 @@ function getNPCStairTarget(obj,target){
  ud.stairNavigation={from:stair.fromY,to:stair.toY,phase:inside||nearLanding?'climb-flight':'approach-landing'};
  return {position:goal};
 }
-function scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead=1.05){
+function scpWallSurfaceTrace(obj,target,obstacles,radius,pointSpacing=.38){
  const p=obj.position,ud=obj.userData||(obj.userData={});
  const tx=target.position.x-p.x,tz=target.position.z-p.z,td=Math.hypot(tx,tz)||1,ux=tx/td,uz=tz/td;
  let blocker=null,blockT=Infinity;
- // Segment-vs-expanded-AABB test catches diagonal approaches and already-overlapping starts.
+ // Find the first obstacle intersecting the current chase corridor.
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  const hx=o.w*.5+radius+.28,hz=o.d*.5+radius+.28;
+  const hx=o.w*.5+radius+.44,hz=o.d*.5+radius+.44;
   const minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
   let enter=0,leave=td,valid=true;
   for(const [origin,dir,min,max] of [[p.x,ux,minX,maxX],[p.z,uz,minZ,maxZ]]){
    if(Math.abs(dir)<1e-8){if(origin<min||origin>max){valid=false;break}continue}
-   let t0=(min-origin)/dir,t1=(max-origin)/dir;
-   if(t0>t1){const q=t0;t0=t1;t1=q}
-   enter=Math.max(enter,t0);leave=Math.min(leave,t1);
+   let a=(min-origin)/dir,b=(max-origin)/dir;
+   if(a>b){const q=a;a=b;b=q}
+   enter=Math.max(enter,a);leave=Math.min(leave,b);
    if(enter>leave){valid=false;break}
   }
   if(valid&&leave>=0&&enter<=td&&Math.max(0,enter)<blockT){
    blockT=Math.max(0,enter);blocker={o,hx,hz};
   }
  }
- if(!blocker){ud.wallSurfaceTrace=null;ud.wallTraceWaypoint=null;return null}
- const {o,hx,hz}=blocker,margin=.16;
+ if(!blocker){ud.wallSurfaceTrace=null;ud.wallTracePoint=null;return null}
+ const {o,hx,hz}=blocker,clearance=.18;
  let state=ud.wallSurfaceTrace;
  if(!state||state.obstacle!==o){
-  // Choose the closest reachable face, accounting for the face's finite span.
-  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-  const faces=[
-   {side:0,x:o.x-hx-margin,z:clamp(p.z,o.z-hz+margin,o.z+hz-margin)},
-   {side:1,x:clamp(p.x,o.x-hx+margin,o.x+hx-margin),z:o.z+hz+margin},
-   {side:2,x:o.x+hx+margin,z:clamp(p.z,o.z-hz+margin,o.z+hz-margin)},
-   {side:3,x:clamp(p.x,o.x-hx+margin,o.x+hx-margin),z:o.z-hz-margin}
-  ];
-  let face=faces[0],best=(face.x-p.x)**2+(face.z-p.z)**2;
-  for(let i=1;i<4;i++){const f=faces[i],d=(f.x-p.x)**2+(f.z-p.z)**2;if(d<best){best=d;face=f}}
-  state=ud.wallSurfaceTrace={obstacle:o,side:face.side,dir:0};
+  // Build discrete points directly on the expanded obstacle perimeter.
+  const left=o.x-hx-clearance,right=o.x+hx+clearance;
+  const near=o.z-hz-clearance,far=o.z+hz+clearance;
+  const w=right-left,d=far-near,perimeter=2*(w+d);
+  const count=Math.max(8,Math.ceil(perimeter/Math.max(.25,pointSpacing)));
+  const points=[];
+  for(let i=0;i<count;i++){
+   const q=i/count*perimeter;
+   let x,z;
+   if(q<w){x=left+q;z=near}
+   else if(q<w+d){x=right;z=near+(q-w)}
+   else if(q<2*w+d){x=right-(q-w-d);z=far}
+   else{x=left;z=far-(q-2*w-d)}
+   points.push({x,y:p.y,z});
+  }
+  // Pick the perimeter point and travel direction with the lowest
+  // surface-distance-plus-target-distance score.
+  let bestIndex=0,bestDir=1,bestScore=Infinity;
+  for(let i=0;i<count;i++){
+   const q=points[i],toTarget=Math.hypot(target.position.x-q.x,target.position.z-q.z);
+   const prev=(i-1+count)%count,next=(i+1)%count;
+   for(const dir of [-1,1]){
+    const neighbor=points[dir>0?next:prev];
+    const alignment=(neighbor.x-q.x)*ux+(neighbor.z-q.z)*uz;
+    const score=toTarget+(alignment<0?.35:0);
+    if(score<bestScore){bestScore=score;bestIndex=i;bestDir=dir}
+   }
+  }
+  state=ud.wallSurfaceTrace={obstacle:o,points,index:bestIndex,dir:bestDir};
  }
- const side=state.side,horizontal=side===0||side===2;
- const faceCoord=side===0?o.x-hx-margin:side===2?o.x+hx+margin:side===1?o.z+hz+margin:o.z-hz-margin;
- const min=horizontal?o.z-hz+margin:o.x-hx+margin,max=horizontal?o.z+hz-margin:o.x+hx-margin;
- const current=horizontal?p.z:p.x,tangentTarget=horizontal?uz:ux;
- if(!state.dir)state.dir=tangentTarget>=0?1:-1;
- const onFace=Math.abs((horizontal?p.x:p.z)-faceCoord)<Math.max(.4,radius*.65);
- let along=Math.max(min,Math.min(max,current));
- if(onFace)along=Math.max(min,Math.min(max,current+state.dir*Math.min(lookAhead,Math.max(.4,radius*.55))));
- if(onFace&&Math.abs(along-current)<.08){
-  state.side=(side+(state.dir>0?1:3))%4;state.dir=0;
-  // Corner transition is handled on the next update to avoid recursive face oscillation.
-  return scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead);
+ const points=state.points,count=points.length;
+ let point=points[state.index];
+ // Advance one adjacent surface point at a time; never jump to a distant
+ // corner target. The perimeter index wraps naturally around corners.
+ let guard=0;
+ while(Math.hypot(point.x-p.x,point.z-p.z)<.34&&guard++<count){
+  state.index=(state.index+state.dir+count)%count;
+  point=points[state.index];
  }
- const waypoint=horizontal?{x:faceCoord,y:p.y,z:along}:{x:along,y:p.y,z:faceCoord};
- const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
- ud.wallTraceWaypoint=waypoint;ud.navigationMode='point-by-point-wall-surface';
- return {x:dx/len,z:dz/len,waypoint,obstacle:o};
+ ud.wallTracePoint=point;
+ ud.navigationMode='point-by-point-surface-points';
+ return {x:point.x-p.x,z:point.z-p.z,point,obstacle:o};
 }
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
@@ -920,10 +933,10 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  if(directBlocked){
   chosen=scpWallSurfaceTrace(obj,target,obstacles,radius);
   ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
-  ud.activeObjectWaypoint=chosen?.waypoint||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='wall-trace';
+  ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='wall-trace';
   updateSCPCandidateGizmos(obj,[],null);
  }else{
-  ud.wallSurfaceTrace=null;ud.wallTraceWaypoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
+  ud.wallSurfaceTrace=null;ud.wallTracePoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
   ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='none';
   ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
   updateSCPCandidateGizmos(obj,[],null);
