@@ -899,112 +899,52 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  const directBlocked=!scpCandidatePointClear(directPoint.x,directPoint.z,p.y,obstacles,radius,obj)||
   !scpNPCMovementSweepClear(p,directPoint,obstacles,radius,obj)||
   (clipped&&!scpClippedNavSegmentClear(p.x,p.z,directPoint.x,directPoint.z,.14,scp3DLevel(p.y)));
- // A projected object only triggers a detour when it actually covers
- // the victim's central sight corridor. Objects off to either side must not
- // make the NPC orbit its target.
- const screenBlocksTarget=projected.some(rect=>
-  rect.left<=.14&&rect.right>=-.14&&rect.bottom<=.42&&rect.top>=-.42);
- const needsDetour=directBlocked||screenBlocksTarget;
- ud.screenBlocksTarget=screenBlocksTarget;
- const detourNow=performance.now();
- if(!needsDetour){
-  chosen={x:toTarget.x,z:toTarget.z,score:10};
- }else{
-  // Eight player-like WASD choices, expressed relative to this NPC's
-  // real PerspectiveCamera. Diagonals are normalized like keyboard input.
-  const cameraForward=new T.Vector3(),cameraRight=new T.Vector3();
-  viewCam.getWorldDirection(cameraForward);cameraForward.y=0;
-  cameraRight.setFromMatrixColumn(viewCam.matrixWorld,0);cameraRight.y=0;
-  if(cameraForward.lengthSq()<.0001)cameraForward.set(toTarget.x,0,toTarget.z);
-  cameraForward.normalize();cameraRight.normalize();
-  const directions=[
-   [1,0,'forward'],[-1,0,'backward'],[0,-1,'left'],[0,1,'right'],
-   [Math.SQRT1_2,-Math.SQRT1_2,'forward-left'],
-   [Math.SQRT1_2,Math.SQRT1_2,'forward-right'],
-   [-Math.SQRT1_2,-Math.SQRT1_2,'back-left'],
-   [-Math.SQRT1_2,Math.SQRT1_2,'back-right']
-  ];
-  const tanHalf=Math.tan(T.MathUtils.degToRad(viewCam.fov*.5))*viewCam.aspect;
-  let bestScore=-Infinity;
-  for(const [f,r,name] of directions){
+ // Any obstacle projected into this NPC's camera triggers a simple
+ // diagonal left/right dodge. No generated world-space waypoint candidates.
+ const screenHasObject=projected.length>0;
+ ud.screenBlocksTarget=screenHasObject;
+ ud.visibleCandidateObjectCount=screenObjectCount;
+ ud.candidateScanActive=false;
+ ud.validScreenCandidateCount=0;
+ ud.activeObjectWaypoint=null;
+ ud.selectedScreenCandidate=null;
+ const cameraForward=new T.Vector3(),cameraRight=new T.Vector3();
+ viewCam.getWorldDirection(cameraForward);cameraForward.y=0;
+ cameraRight.setFromMatrixColumn(viewCam.matrixWorld,0);cameraRight.y=0;
+ if(cameraForward.lengthSq()<.0001)cameraForward.set(toTarget.x,0,toTarget.z);
+ cameraForward.normalize();cameraRight.normalize();
+ if(screenHasObject||directBlocked){
+  // Measure how much of each screen half is occupied. Prefer the side
+  // with more visible empty space, then try the opposite side if blocked.
+  let leftCover=0,rightCover=0;
+  for(const rect of projected){
+   const leftWidth=Math.max(0,Math.min(rect.right,0)-Math.max(rect.left,-1));
+   const rightWidth=Math.max(0,Math.min(rect.right,1)-Math.max(rect.left,0));
+   leftCover+=leftWidth*Math.max(0,rect.top-rect.bottom);
+   rightCover+=rightWidth*Math.max(0,rect.top-rect.bottom);
+  }
+  const leftFirst=leftCover<=rightCover;
+  const diagonal=Math.SQRT1_2;
+  const dodgeDirs=leftFirst?
+   [[diagonal,-diagonal,'left'],[diagonal,diagonal,'right'],[0,-1,'left'],[0,1,'right']]:
+   [[diagonal,diagonal,'right'],[diagonal,-diagonal,'left'],[0,1,'right'],[0,-1,'left']];
+  const dodgeStep=Math.min(speed*fd,.72,targetDistance);
+  for(const [f,r,side] of dodgeDirs){
    const dir=new T.Vector3(cameraForward.x*f+cameraRight.x*r,0,cameraForward.z*f+cameraRight.z*r);
    if(dir.lengthSq()<.0001)continue;
    dir.normalize();
-   const progress=dir.x*toTarget.x+dir.z*toTarget.z;
-   const depth=dir.x*cameraForward.x+dir.z*cameraForward.z;
-   const side=dir.x*cameraRight.x+dir.z*cameraRight.z;
-   const sx=depth>.08?T.MathUtils.clamp(side/(depth*tanHalf),-1,1):null;
-   let empty=.35;
-   if(sx!==null){
-    const intervals=[];
-    for(const rect of projected)if(sx>=rect.left-.025&&sx<=rect.right+.025)
-     intervals.push([Math.max(-1,rect.bottom-.01),Math.min(1,rect.top+.01)]);
-    intervals.sort((u,v)=>u[0]-v[0]);
-    let covered=0,lo=-2,hi=-2;
-    for(const v of intervals){
-     if(v[0]>hi){if(hi>=-1)covered+=Math.max(0,hi-lo);lo=v[0];hi=v[1]}
-     else hi=Math.max(hi,v[1]);
-    }
-    if(hi>=-1)covered+=Math.max(0,hi-lo);
-    empty=1-Math.min(1,covered/2);
-   }
-   const step=Math.min(speed*fd,.72,targetDistance);
-   const next={x:p.x+dir.x*step,y:p.y,z:p.z+dir.z*step};
+   const next={x:p.x+dir.x*dodgeStep,y:p.y,z:p.z+dir.z*dodgeStep};
    if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)||
       !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
       (clipped&&!scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y))))continue;
-   const wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(dir.x,dir.z)-wallTraceYaw));
-   const sideStep=dir.x*toTarget.z-dir.z*toTarget.x;
-   const score=empty*2.4+progress*6.2+wallBias*.35;
-   if(score>bestScore){bestScore=score;chosen={x:dir.x,z:dir.z,score,empty,screenX:sx,sideStep}}
+   chosen={x:dir.x,z:dir.z,score:0,dodgeSide:side};
+   ud.screenDodgeSide=side;
+   break;
   }
+ }else{
+  chosen={x:toTarget.x,z:toTarget.z,score:10};
+  ud.screenDodgeSide='none';
  }
- // Generate world-space waypoints around every object actually visible to this
- // NPC camera. Reject points inside geometry and paths that collide on the way.
- ud.visibleCandidateObjectCount=projected.length;
- ud.candidateScanActive=projected.length>0;
- ud.validScreenCandidateCount=0;
- if(projected.length){
-  const waypointStep=Math.min(speed*fd,.72,targetDistance);
-  let bestWaypoint=null,bestWaypointScore=-Infinity;
-  for(const item of projected){
-   const o=item.object;if(!o)continue;
-   const pad=radius+.72;
-   const cx=o.x,cz=o.z,rx=o.w*.5+pad,rz=o.d*.5+pad;
-   const around=[
-    [cx-rx,cz],[cx+rx,cz],[cx,cz-rz],[cx,cz+rz],
-    [cx-rx*.78,cz-rz*.78],[cx+rx*.78,cz-rz*.78],
-    [cx-rx*.78,cz+rz*.78],[cx+rx*.78,cz+rz*.78]
-   ];
-   for(const [wx,wz] of around){
-    if(!scpCandidatePointClear(wx,wz,p.y,obstacles,radius,obj))continue;
-    if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,wx,wz,.14,scp3DLevel(p.y)))continue;
-    const dx=wx-p.x,dz=wz-p.z,dist=Math.hypot(dx,dz);
-    if(dist<.15)continue;
-    const dirX=dx/dist,dirZ=dz/dist;
-    const progress=dirX*toTarget.x+dirZ*toTarget.z;
-    const screenPoint=new T.Vector3(wx,p.y+1.1,wz).project(viewCam);
-    if(screenPoint.z< -1||screenPoint.z>1||Math.abs(screenPoint.x)>1||Math.abs(screenPoint.y)>1)continue;
-    const firstStep=Math.min(waypointStep,dist);
-    const next={x:p.x+dirX*firstStep,y:p.y,z:p.z+dirZ*firstStep};
-    if(!scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)||
-       !scpNPCMovementSweepClear(p,next,obstacles,radius,obj))continue;
-    ud.validScreenCandidateCount++;
-    // Select the farthest collision-safe candidate that remains inside this
-    // NPC's own perspective-camera frustum.
-    const waypointScore=dist+progress*.001;
-    if(waypointScore>bestWaypointScore){
-     bestWaypointScore=waypointScore;
-     bestWaypoint={x:dirX,z:dirZ,score:waypointScore,waypoint:{x:wx,z:wz}};
-    }
-   }
-  }
-  if(bestWaypoint){
-   chosen=bestWaypoint;
-   ud.activeObjectWaypoint=bestWaypoint.waypoint;
-   ud.selectedScreenCandidate={x:bestWaypoint.waypoint.x,z:bestWaypoint.waypoint.z,score:bestWaypoint.score};
-  }else {ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;}
- }else {ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;}
  if(!chosen){
   const step=Math.min(speed*fd,.5,targetDistance);
   const next={x:p.x+toTarget.x*step,y:p.y,z:p.z+toTarget.z*step};
@@ -1072,7 +1012,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  turnSCPTowardMove(obj,chosen.x,chosen.z,fd,ud);
  ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=screenObjectCount;
  ud.emptyScreenBlockedColumns=[];
- ud.navigationMode=screenObjectCount?'continuous-full-screen-empty-space':'continuous-target-chase';
+ ud.navigationMode=screenHasObject?'camera-projected-diagonal-dodge':'continuous-target-chase';
  return step>.0001;
 }
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
