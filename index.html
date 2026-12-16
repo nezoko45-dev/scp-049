@@ -843,6 +843,60 @@ function getNPCStairTarget(obj,target){
  ud.stairNavigation={from:stair.fromY,to:stair.toY,phase:inside||nearLanding?'climb-flight':'approach-landing'};
  return {position:goal};
 }
+function scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead=1.05){
+ const p=obj.position,ud=obj.userData||(obj.userData={});
+ const tx=target.position.x-p.x,tz=target.position.z-p.z,td=Math.hypot(tx,tz)||1,ux=tx/td,uz=tz/td;
+ const reach=Math.max(radius+.28,.72);
+ let blocker=null,blockT=Infinity;
+ // Find the closest expanded obstacle intersecting the direct target corridor.
+ for(const o of obstacles){
+  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
+  const hx=o.w*.5+radius+.18,hz=o.d*.5+radius+.18;
+  const vx=o.x-p.x,vz=o.z-p.z,t=Math.max(0,Math.min(td,vx*ux+vz*uz));
+  const cx=p.x+ux*t,cz=p.z+uz*t;
+  if(Math.abs(cx-o.x)>hx||Math.abs(cz-o.z)>hz)continue;
+  if(t<blockT){blockT=t;blocker={o,hx,hz};}
+ }
+ if(!blocker){ud.wallSurfaceTrace=null;return null}
+ const {o,hx,hz}=blocker;
+ let state=ud.wallSurfaceTrace;
+ if(!state||state.obstacle!==o){
+  const distances=[
+   {side:0,d:Math.abs((p.x)-(o.x-hx))},
+   {side:1,d:Math.abs((p.z)-(o.z+hz))},
+   {side:2,d:Math.abs((p.x)-(o.x+hx))},
+   {side:3,d:Math.abs((p.z)-(o.z-hz))}
+  ].sort((a,b)=>a.d-b.d);
+  state=ud.wallSurfaceTrace={obstacle:o,side:distances[0].side,dir:0};
+ }
+ // Surface sides are ordered clockwise: west, north, east, south.
+ const side=state.side;
+ let tangent;
+ if(side===0)tangent={x:0,z:1};
+ else if(side===1)tangent={x:1,z:0};
+ else if(side===2)tangent={x:0,z:-1};
+ else tangent={x:-1,z:0};
+ const along=tangent.x*ux+tangent.z*uz;
+ if(!state.dir)state.dir=along>=0?1:-1;
+ let dx=tangent.x*state.dir,dz=tangent.z*state.dir;
+ // Point-by-point trace: advance along the current face, then turn around
+ // the rectangle's corner when the face endpoint is reached.
+ const margin=.16,step=Math.min(lookAhead,Math.max(.35,radius+.45));
+ let waypoint;
+ if(side===0)waypoint={x:o.x-hx-margin,z:T.MathUtils.clamp(p.z+dz*step,o.z-hz+margin,o.z+hz-margin)};
+ else if(side===1)waypoint={x:T.MathUtils.clamp(p.x+dx*step,o.x-hx+margin,o.x+hx-margin),z:o.z+hz+margin};
+ else if(side===2)waypoint={x:o.x+hx+margin,z:T.MathUtils.clamp(p.z+dz*step,o.z-hz+margin,o.z+hz-margin)};
+ else waypoint={x:T.MathUtils.clamp(p.x+dx*step,o.x-hx+margin,o.x+hx-margin),z:o.z-hz-margin};
+ const atEnd=(side===0||side===2)?Math.abs(waypoint.z-p.z)<.08:Math.abs(waypoint.x-p.x)<.08;
+ if(atEnd){
+  state.side=(side+(state.dir>0?1:3))%4;
+  return scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead);
+ }
+ const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
+ ud.wallTraceWaypoint={x:waypoint.x,y:p.y,z:waypoint.z};
+ ud.navigationMode='point-by-point-wall-surface';
+ return {x:vx/len,z:vz/len,waypoint,obstacle:o};
+}
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
@@ -850,190 +904,60 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  target=getNPCStairTarget(obj,target);
  viewCam.position.set(p.x,p.y+1.25,p.z);
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
- // The perspective camera is a navigation sensor only; it looks toward the target.
  const victimAim=new T.Vector3(target.position.x,(target.position.y??p.y)+1.05,target.position.z);
- viewCam.up.set(0,1,0);viewCam.lookAt(victimAim);
- viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
- let nearestWall=null,nearestWallD=Infinity;
- for(const o of obstacles){
-  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
-  if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  const wx=T.MathUtils.clamp(p.x,o.x-o.w*.5,o.x+o.w*.5);
-  const wz=T.MathUtils.clamp(p.z,o.z-o.d*.5,o.z+o.d*.5);
-  const wy=T.MathUtils.clamp(p.y+1.25,o.y-o.h*.5,o.y+o.h*.5);
-  const d=(wx-p.x)**2+(wz-p.z)**2+(wy-(p.y+1.25))**2;
-  if(d>.0001&&d<nearestWallD){nearestWallD=d;nearestWall=new T.Vector3(wx,wy,wz)}
- }
- ud.nearestWallAimPoint=nearestWall?{x:nearestWall.x,y:nearestWall.y,z:nearestWall.z}:null;
- viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
- // Project every obstacle into the complete camera image. Steering samples
- // the continuous screen area directly; there are no screen sections or cells.
- const projected=[];
- let screenObjectCount=0;
- for(const o of obstacles){
-  if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d))continue;
-  if(o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
-  for(const x of [o.x-o.w*.5,o.x+o.w*.5])for(const y of [o.y-o.h*.5,o.y+o.h*.5])for(const z of [o.z-o.d*.5,o.z+o.d*.5]){
-   const q=new T.Vector3(x,y,z).project(viewCam);
-   if(q.z< -1||q.z>1)continue;
-   front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);
-   bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
-  }
-  if(!front||right< -1||left>1||top< -1||bottom>1)continue;
-  screenObjectCount++;
-  projected.push({object:o,left:T.MathUtils.clamp(left,-1,1),right:T.MathUtils.clamp(right,-1,1),
-   bottom:T.MathUtils.clamp(bottom,-1,1),top:T.MathUtils.clamp(top, -1,1)});
- }
- // Limit expensive candidate checks to the six nearest projected obstacles.
- // Count every visible object for diagnostics, but only process nearby blockers.
- projected.sort((a,b)=>{
-  const da=(a.object.x-p.x)**2+(a.object.z-p.z)**2;
-  const db=(b.object.x-p.x)**2+(b.object.z-p.z)**2;
-  return da-db;
- });
- if(projected.length>3)projected.length=3;
- // Borrow the player's observed left/right choice only when the same
- // obstacle and this NPC's victim are both visible on the player's screen.
- // The NPC still performs its own perspective-space steering and collision checks.
-  const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z);
+ viewCam.up.set(0,1,0);viewCam.lookAt(victimAim);viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+ const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z);
  const targetDistance=toTarget.length();
  if(targetDistance<.001){velocity.set(0,0,0);return false}
  toTarget.normalize();
- let chosen=null;
  const directProbe=Math.min(Math.max(radius+.32,.55),Math.max(.55,speed*fd*2));
  const directPoint={x:p.x+toTarget.x*directProbe,y:p.y,z:p.z+toTarget.z*directProbe};
  const directBlocked=!scpCandidatePointClear(directPoint.x,directPoint.z,p.y,obstacles,radius,obj)||
   !scpNPCMovementSweepClear(p,directPoint,obstacles,radius,obj)||
   (clipped&&!scpClippedNavSegmentClear(p.x,p.z,directPoint.x,directPoint.z,.14,scp3DLevel(p.y)));
- // Restore object-relative candidate selection whenever an obstacle is
- // visible in the perspective camera or the direct movement probe is blocked.
- // Pick the collision-safe candidate with the shortest remaining distance
- // to the target; use distance from this NPC only as a tie-breaker.
- const screenHasObject=projected.length>0;
- ud.screenBlocksTarget=screenHasObject;
- ud.visibleCandidateObjectCount=screenObjectCount;
- ud.candidateScanActive=screenHasObject||directBlocked;
- ud.activeObjectWaypoint=null;
- ud.selectedScreenCandidate=null;
- ud.screenDodgeSide='none';
- if(screenHasObject||directBlocked){
-  const candidates=[];
-  const seen=new Set();
-  const offsets=[
-   [0,-1],[1,-1],[1,0],[1,1],
-   [0,1],[-1,1],[-1,0],[-1,-1]
-  ];
-  const margin=radius+.42;
-  for(const item of projected){
-   const o=item.object;
-   const hx=o.w*.5+margin,hz=o.d*.5+margin;
-   for(const [ox,oz] of offsets){
-    const x=o.x+ox*hx,z=o.z+oz*hz;
-    const key=Math.round(x*100)+','+Math.round(z*100);
-    if(seen.has(key))continue;
-    seen.add(key);
-    const point={x,y:p.y,z};
-    const candidateDistance=Math.hypot(target.position.x-x,target.position.z-z);
-    const currentDistance=targetDistance;
-    if(candidateDistance>=currentDistance-.025)continue;
-    if(!scpCandidatePointClear(x,z,p.y,obstacles,radius,obj))continue;
-    if(!scpNPCMovementSweepClear(p,point,obstacles,radius,obj))continue;
-    if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,x,z,.14,scp3DLevel(p.y)))continue;
-    candidates.push({x,z,targetDistance:candidateDistance,npcDistance:Math.hypot(x-p.x,z-p.z),object:o});
-   }
-  }
-  let bestCandidate=null;
-  for(const candidate of candidates){
-   if(!bestCandidate||candidate.targetDistance<bestCandidate.targetDistance||
-      (candidate.targetDistance===bestCandidate.targetDistance&&candidate.npcDistance<bestCandidate.npcDistance))bestCandidate=candidate;
-  }
-  ud.validScreenCandidateCount=candidates.length;
-  updateSCPCandidateGizmos(obj,candidates,bestCandidate);
-  if(bestCandidate){
-   const best=bestCandidate;
-   const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz)||1;
-   chosen={x:dx/len,z:dz/len,score:targetDistance-best.targetDistance,candidate:true};
-   ud.activeObjectWaypoint={x:best.x,y:p.y,z:best.z};
-   ud.selectedScreenCandidate={x:best.x,y:p.y,z:best.z,targetDistance:best.targetDistance};
-   ud.navigationMode='closest-target-candidate';
-  }
- }else{
-  ud.validScreenCandidateCount=0;
+ let chosen=null;
+ if(directBlocked){
+  chosen=scpWallSurfaceTrace(obj,target,obstacles,radius);
+  ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
+  ud.activeObjectWaypoint=chosen?.waypoint||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='wall-trace';
   updateSCPCandidateGizmos(obj,[],null);
-  chosen={x:toTarget.x,z:toTarget.z,score:10};
-  ud.navigationMode='continuous-target-chase';
+ }else{
+  ud.wallSurfaceTrace=null;ud.wallTraceWaypoint=null;ud.screenBlocksTarget=false;ud.candidateScanActive=false;
+  ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='none';
+  ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
+  updateSCPCandidateGizmos(obj,[],null);
+  chosen={x:toTarget.x,z:toTarget.z};ud.navigationMode='continuous-target-chase';
  }
  if(!chosen){
-  const step=Math.min(speed*fd,.5,targetDistance);
-  const next={x:p.x+toTarget.x*step,y:p.y,z:p.z+toTarget.z*step};
-  if(scpCandidatePointClear(next.x,next.z,p.y,obstacles,radius,obj)&&
-     scpNPCMovementSweepClear(p,next,obstacles,radius,obj)&&
-     (!clipped||scpClippedNavSegmentClear(p.x,p.z,next.x,next.z,.14,scp3DLevel(p.y))))
-   chosen={x:toTarget.x,z:toTarget.z,score:0,fallback:true};
+  velocity.set(0,0,0);ud.navigationMode='wall-surface-no-route';return false;
  }
- // If no camera-derived heading is collision-safe, continue with a
- // lightweight, collision-checked ground-heading fallback.
- if(!chosen){
-  const probeStep=Math.min(speed*fd,.42,targetDistance);
-  let bestHeading=null,bestHeadingScore=-Infinity;
-  const preferred=Math.atan2(toTarget.x,toTarget.z);
-  for(let i=0;i<12;i++){
-   const angle=preferred+i*(Math.PI*2/12),vx=Math.sin(angle),vz=Math.cos(angle);
-   for(const scale of [1,.45]){
-    const distance=probeStep*scale,nx=p.x+vx*distance,nz=p.z+vz*distance,next={x:nx,y:p.y,z:nz};
-    if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
-       !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
-       (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-    const progress=(nx-p.x)*toTarget.x+(nz-p.z)*toTarget.z;
-    const wallClearance=nearestWall?Math.hypot(nx-nearestWall.x,nz-nearestWall.z):0;
-    const score=progress+Math.min(2,wallClearance)*.16-distance*.01;
-    if(score>bestHeadingScore){bestHeadingScore=score;bestHeading={x:vx,z:vz,score,fallback:true,groundSweep:true}}
-    break;
-   }
-  }
-  if(bestHeading)chosen=bestHeading;
- }
- if(!chosen){
-  velocity.set(0,0,0);ud.navigationMode='no-collision-safe-ground-heading';return false;
- }
- // Use ordinary NPC movement; the perspective camera only chooses
- // the visible candidate and does not control movement through keys or mouse.
- viewCam.lookAt(victimAim);viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
- const step=Math.min(speed*fd,.72,targetDistance),baseYaw=Math.atan2(chosen.x,chosen.z);
- const offsets=[0,.35,-.35,.85,-.85,1.57,-1.57,Math.PI];
- let moveYaw=baseYaw,moveStep=0,moved=false;
+ const step=Math.min(speed*fd,.48,targetDistance);
+ let moveYaw=Math.atan2(chosen.x,chosen.z),moveStep=0,moved=false;
  for(const scale of [1,.55,.25]){
-  const attempt=step*scale;
-  for(const off of offsets){
-   const yaw=baseYaw+off,dx=Math.sin(yaw),dz=Math.cos(yaw);
-   const nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
-   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
-      (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-   moveYaw=yaw;moveStep=attempt;moved=true;break;
+  const attempt=step*scale,dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);
+  const nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&chosen.obstacle) {
+   // Keep the wall-trace waypoint just outside the expanded obstacle.
   }
-  if(moved)break;
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
+    (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
+  moveStep=attempt;moved=true;break;
  }
- if(!moved){velocity.set(0,0,0);ud.navigationMode='empty-screen-no-safe-step';return false}
- chosen.x=Math.sin(moveYaw);chosen.z=Math.cos(moveYaw);p.x+=chosen.x*moveStep;p.z+=chosen.z*moveStep;
- // Snap the NPC's feet to the continuous ramp profile while traversing stairs;
- // updateSCPGravity then maintains support on the generated treads/landings.
+ if(!moved){velocity.set(0,0,0);ud.navigationMode='wall-surface-step-blocked';return false}
+ const dx=Math.sin(moveYaw),dz=Math.cos(moveYaw);p.x+=dx*moveStep;p.z+=dz*moveStep;
  const stairSupport=scp3DStairHeightAt(p.x,p.z,p.y);
  if(stairSupport&&ud.stairNavigation?.phase==='climb-flight'){
-  p.y=stairSupport.y;
-  const gravity=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());gravity.y=0;
+  p.y=stairSupport.y;const gravity=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());gravity.y=0;
   ud.grounded=true;ud.groundHeight=stairSupport.y;
  }
- velocity.set(chosen.x*speed,0,chosen.z*speed);
- ud.navigationVector={x:chosen.x,z:chosen.z};
-
- turnSCPTowardMove(obj,chosen.x,chosen.z,fd,ud);
- ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=screenObjectCount;
+ velocity.set(dx*speed,0,dz*speed);ud.navigationVector={x:dx,z:dz};
+ turnSCPTowardMove(obj,dx,dz,fd,ud);
+ ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=0;
  ud.emptyScreenBlockedColumns=[];
- ud.navigationMode=screenHasObject?'camera-projected-diagonal-dodge':'continuous-target-chase';
- return step>.0001;
+ return moveStep>.0001;
 }
+
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  return scpMoveByEmptyScreenSpace(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
