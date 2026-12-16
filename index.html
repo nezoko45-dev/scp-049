@@ -847,50 +847,55 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead=1.05){
  const p=obj.position,ud=obj.userData||(obj.userData={});
  const tx=target.position.x-p.x,tz=target.position.z-p.z,td=Math.hypot(tx,tz)||1,ux=tx/td,uz=tz/td;
  let blocker=null,blockT=Infinity;
- // Find the first expanded solid intersecting the target corridor.
+ // Segment-vs-expanded-AABB test catches diagonal approaches and already-overlapping starts.
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.h+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  const hx=o.w*.5+radius+.22,hz=o.d*.5+radius+.22;
-  const vx=o.x-p.x,vz=o.z-p.z,t=Math.max(0,Math.min(td,vx*ux+vz*uz));
-  const cx=p.x+ux*t,cz=p.z+uz*t;
-  if(Math.abs(cx-o.x)>hx||Math.abs(cz-o.z)>hz)continue;
-  if(t<blockT){blockT=t;blocker={o,hx,hz};}
+  const hx=o.w*.5+radius+.28,hz=o.d*.5+radius+.28;
+  const minX=o.x-hx,maxX=o.x+hx,minZ=o.z-hz,maxZ=o.z+hz;
+  let enter=0,leave=td,valid=true;
+  for(const [origin,dir,min,max] of [[p.x,ux,minX,maxX],[p.z,uz,minZ,maxZ]]){
+   if(Math.abs(dir)<1e-8){if(origin<min||origin>max){valid=false;break}continue}
+   let t0=(min-origin)/dir,t1=(max-origin)/dir;
+   if(t0>t1){const q=t0;t0=t1;t1=q}
+   enter=Math.max(enter,t0);leave=Math.min(leave,t1);
+   if(enter>leave){valid=false;break}
+  }
+  if(valid&&leave>=0&&enter<=td&&Math.max(0,enter)<blockT){
+   blockT=Math.max(0,enter);blocker={o,hx,hz};
+  }
  }
  if(!blocker){ud.wallSurfaceTrace=null;ud.wallTraceWaypoint=null;return null}
- const {o,hx,hz}=blocker,margin=.12;
+ const {o,hx,hz}=blocker,margin=.16;
  let state=ud.wallSurfaceTrace;
  if(!state||state.obstacle!==o){
+  // Choose the closest reachable face, accounting for the face's finite span.
+  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
   const faces=[
-   {side:0,d:Math.abs(p.x-(o.x-hx-margin))},
-   {side:1,d:Math.abs(p.z-(o.z+hz+margin))},
-   {side:2,d:Math.abs(p.x-(o.x+hx+margin))},
-   {side:3,d:Math.abs(p.z-(o.z-hz-margin))}
+   {side:0,x:o.x-hx-margin,z:clamp(p.z,o.z-hz+margin,o.z+hz-margin)},
+   {side:1,x:clamp(p.x,o.x-hx+margin,o.x+hx-margin),z:o.z+hz+margin},
+   {side:2,x:o.x+hx+margin,z:clamp(p.z,o.z-hz+margin,o.z+hz-margin)},
+   {side:3,x:clamp(p.x,o.x-hx+margin,o.x+hx-margin),z:o.z-hz-margin}
   ];
-  let face=faces[0];for(let i=1;i<4;i++)if(faces[i].d<face.d)face=faces[i];
+  let face=faces[0],best=(face.x-p.x)**2+(face.z-p.z)**2;
+  for(let i=1;i<4;i++){const f=faces[i],d=(f.x-p.x)**2+(f.z-p.z)**2;if(d<best){best=d;face=f}}
   state=ud.wallSurfaceTrace={obstacle:o,side:face.side,dir:0};
  }
- const side=state.side;
- const horizontal=side===0||side===2;
+ const side=state.side,horizontal=side===0||side===2;
  const faceCoord=side===0?o.x-hx-margin:side===2?o.x+hx+margin:side===1?o.z+hz+margin:o.z-hz-margin;
- const min=horizontal?o.z-hz+margin:o.x-hx+margin;
- const max=horizontal?o.z+hz-margin:o.x+hx-margin;
- const current=horizontal?p.z:p.x;
- const tangentTarget=horizontal?uz:ux;
+ const min=horizontal?o.z-hz+margin:o.x-hx+margin,max=horizontal?o.z+hz-margin:o.x+hx-margin;
+ const current=horizontal?p.z:p.x,tangentTarget=horizontal?uz:ux;
  if(!state.dir)state.dir=tangentTarget>=0?1:-1;
- // First approach the current wall face; then advance along it point by point.
- let along=T.MathUtils.clamp(current,min,max);
- const onFace=Math.abs((horizontal?p.x:p.z)-faceCoord)<.28;
- if(onFace)along=T.MathUtils.clamp(current+state.dir*Math.min(lookAhead,Math.max(.35,radius+.45)),min,max);
- const atCorner=onFace&&Math.abs(along-current)<.06;
- if(atCorner){
-  state.side=(side+(state.dir>0?1:3))%4;
-  state.dir=0;
+ const onFace=Math.abs((horizontal?p.x:p.z)-faceCoord)<Math.max(.4,radius*.65);
+ let along=Math.max(min,Math.min(max,current));
+ if(onFace)along=Math.max(min,Math.min(max,current+state.dir*Math.min(lookAhead,Math.max(.4,radius*.55))));
+ if(onFace&&Math.abs(along-current)<.08){
+  state.side=(side+(state.dir>0?1:3))%4;state.dir=0;
+  // Corner transition is handled on the next update to avoid recursive face oscillation.
   return scpWallSurfaceTrace(obj,target,obstacles,radius,lookAhead);
  }
  const waypoint=horizontal?{x:faceCoord,y:p.y,z:along}:{x:along,y:p.y,z:faceCoord};
  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
- ud.wallTraceWaypoint=waypoint;
- ud.navigationMode='point-by-point-wall-surface';
+ ud.wallTraceWaypoint=waypoint;ud.navigationMode='point-by-point-wall-surface';
  return {x:dx/len,z:dz/len,waypoint,obstacle:o};
 }
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
