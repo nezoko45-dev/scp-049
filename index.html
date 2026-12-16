@@ -844,61 +844,55 @@ function getNPCStairTarget(obj,target){
  return {position:goal};
 }
 function scpWallSurfaceTrace(obj,target,obstacles,radius,clipped=false){
- const p=obj.position,ud=obj.userData||(obj.userData={});
- const now=ud.randomMapAvoidanceRoute;
- const targetMoved=now&&Math.hypot(target.position.x-now.targetX,target.position.z-now.targetZ)>4;
+ const p=obj.position,ud=obj.userData||(obj.userData={}),now=ud.randomMapAvoidanceRoute;
+ const clock=performance.now();
+ const targetMoved=now&&Math.hypot(target.position.x-now.targetX,target.position.z-now.targetZ)>5;
+ // Reuse a clear route briefly; avoid repeating expensive collision queries every frame.
+ if(now&&!targetMoved&&Math.hypot(now.x-p.x,now.z-p.z)>.55&&clock<(ud.randomRouteCheckAt||0)){
+  return {x:now.x-p.x,z:now.z-p.z,point:now,obstacle:now.source||null};
+ }
  if(now&&!targetMoved&&Math.hypot(now.x-p.x,now.z-p.z)>.55&&
     scpCandidatePointClear(now.x,now.z,p.y,obstacles,radius,obj)&&
     scpNPCMovementSweepClear(p,now,obstacles,radius,obj)&&
     (!clipped||scpClippedNavSegmentClear(p.x,p.z,now.x,now.z,.14,scp3DLevel(p.y)))){
+  ud.randomRouteCheckAt=clock+180;
   return {x:now.x-p.x,z:now.z-p.z,point:now,obstacle:now.source||null};
  }
- // Derive the complete map sampling bounds from its registered walkable floors.
- let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
- for(const floor of scp3DGroundSurfaces){
-  minX=Math.min(minX,floor.minX);maxX=Math.max(maxX,floor.maxX);
-  minZ=Math.min(minZ,floor.minZ);maxZ=Math.max(maxZ,floor.maxZ);
- }
- if(!Number.isFinite(minX+maxX+minZ+maxZ))return null;
+ let best=null,bestScore=Infinity;
  const samples=[],add=(x,z,source=null)=>{
-  if(!Number.isFinite(x+z)||x<minX||x>maxX||z<minZ||z>maxZ)return;
-  if(samples.some(q=>(q.x-x)**2+(q.z-z)**2<.16))return;
+  if(!Number.isFinite(x+z)||Math.hypot(x-p.x,z-p.z)>14||Math.hypot(x-p.x,z-p.z)<.8)return;
+  for(const q of samples)if((q.x-x)**2+(q.z-z)**2<.36)return;
   samples.push({x,y:p.y,z,source});
  };
- // Uniform random samples cover the entire map, not just the local obstacle.
- for(let i=0;i<112;i++)add(minX+Math.random()*(maxX-minX),minZ+Math.random()*(maxZ-minZ));
- // Add samples around every stair flight and its landings so floor changes
- // remain reachable even when a random map sample misses the stairwell.
+ // Small local random search: candidates stay near this NPC instead of scanning the whole map.
+ for(let i=0;i<20;i++){
+  const angle=Math.random()*Math.PI*2,range=2+Math.random()*12;
+  add(p.x+Math.cos(angle)*range,p.z+Math.sin(angle)*range);
+ }
+ // Include nearby stair landings only, not every stair in the level.
  for(const stair of scp3DStairs){
   const cx=(stair.minX+stair.maxX)*.5,cz=(stair.minZ+stair.maxZ)*.5;
-  const offsets=[[0,-1.1],[0,1.1],[-1.1,0],[1.1,0],[0,-3],[0,3]];
-  for(const [dx,dz] of offsets)add(cx+dx,cz+dz,stair);
+  if(Math.hypot(cx-p.x,cz-p.z)>16)continue;
+  add(cx,stair.minZ+.8,stair);add(cx,stair.maxZ-.8,stair);
  }
- // Also sample the perimeter around objects, providing escape points beside
- // walls, pillars, furniture and other blocking geometry.
+ // Add a few nearby object-edge escape positions.
  for(const o of obstacles){
   if(!o||!Number.isFinite(o.x+o.y+o.z+o.w+o.d)||o.y+o.h*.5<=p.y+.05||o.y-o.h*.5>=p.y+2.05)continue;
-  const hx=o.w*.5+radius+.5,hz=o.d*.5+radius+.5;
-  const cx=[-1,0,1],cz=[-1,0,1];
-  for(const a of cx)for(const b of cz)if(a||b)add(o.x+a*hx,o.z+b*hz,o);
+  if(Math.abs(o.x-p.x)>15||Math.abs(o.z-p.z)>15)continue;
+  const hx=o.w*.5+radius+.45,hz=o.d*.5+radius+.45;
+  add(o.x-hx,o.z,o);add(o.x+hx,o.z,o);add(o.x,o.z-hz,o);add(o.x,o.z+hz,o);
  }
- let best=null,bestScore=Infinity;
  for(const q of samples){
-  if(Math.hypot(q.x-p.x,q.z-p.z)<.65)continue;
   if(!scpCandidatePointClear(q.x,q.z,p.y,obstacles,radius,obj))continue;
   if(!scpNPCMovementSweepClear(p,q,obstacles,radius,obj))continue;
-  if(!scpCandidateSegmentClear(p,q,obstacles,radius,obj))continue;
   if(clipped&&!scpClippedNavSegmentClear(p.x,p.z,q.x,q.z,.14,scp3DLevel(p.y)))continue;
-  const currentDistance=Math.hypot(q.x-p.x,q.z-p.z);
-  const targetDistance=Math.hypot(target.position.x-q.x,target.position.z-q.z);
-  // Prefer points that make progress toward the target without requiring
-  // a long exposed traverse across the map.
-  const score=targetDistance+currentDistance*.42;
+  const distance=Math.hypot(q.x-p.x,q.z-p.z);
+  const score=Math.hypot(target.position.x-q.x,target.position.z-q.z)+distance*.5;
   if(score<bestScore){bestScore=score;best=q}
  }
- if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;return null}
+ if(!best){ud.randomMapAvoidanceRoute=null;ud.wallTracePoint=null;ud.randomRouteCheckAt=clock+180;return null}
  ud.randomMapAvoidanceRoute={x:best.x,y:best.y,z:best.z,source:best.source,targetX:target.position.x,targetZ:target.position.z};
- ud.wallTracePoint=best;ud.navigationMode='random-whole-map-avoidance-sampling';
+ ud.randomRouteCheckAt=clock+180;ud.wallTracePoint=best;ud.navigationMode='local-random-avoidance-sampling';
  return {x:best.x-p.x,z:best.z-p.z,point:best,obstacle:best.source||null};
 }
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
