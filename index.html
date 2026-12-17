@@ -3543,6 +3543,24 @@ function moveSCPPolygonAI(obj,target,speed,dt){
    ud.wallTangentVector.set(bestTangent.x,bestTangent.z).normalize();
    ud.wallRaySide=bestTangent.side;
   }
+  // Test beyond the visible wall edge. If a short tangent step reaches a
+  // point with clear LOS to the target, head for that opening instead of
+  // continuing to trace the wall indefinitely.
+  if(losBlocked&&bestTangent){
+   let endRoute=null,endScore=-Infinity;
+   for(const distance of [1.1,1.8,2.7,3.8]){
+    const ex=p.x+bestTangent.x*distance,ez=p.z+bestTangent.z*distance;
+    if(!scpBridgeClear(p.x,p.z,ex,ez,radius))continue;
+    if(!scpBridgeClear(ex,ez,target.position.x,target.position.z,radius))continue;
+    const progress=goalDistance-Math.hypot(target.position.x-ex,target.position.z-ez);
+    if(progress>endScore){endScore=progress;endRoute={x:ex-p.x,z:ez-p.z}}
+   }
+   if(endRoute){
+    const length=Math.hypot(endRoute.x,endRoute.z)||1;
+    ud.wallEndDirection||(ud.wallEndDirection=new T.Vector2());
+    ud.wallEndDirection.set(endRoute.x/length,endRoute.z/length);
+   }else ud.wallEndDirection=null;
+  }else ud.wallEndDirection=null;
  }
  // When the target ray is blocked, use the nearest-wall tangent as the steering
  // ray. The wall scan itself remains active even when the wall is far away.
@@ -3645,7 +3663,10 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // When an object bound enters SCP's 90-degree FOV and target LOS is
  // blocked, commit to the clearest direction inside that FOV. Hold it until
  // target LOS clears (or the eight-second lock window expires).
- if(!ud.stuckPausedBypass&&losBlocked&&ud.wallFollowVector){
+ if(!ud.stuckPausedBypass&&losBlocked&&ud.wallEndDirection){
+  ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallEndDirection);
+  ud.bypassVectorUntil=now+250;
+ }else if(!ud.stuckPausedBypass&&losBlocked&&ud.wallFollowVector){
   ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallFollowVector);
  }else if(!ud.stuckPausedBypass&&((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked)){
   // Lock the best candidate only after checking its near-term swept corridor.
