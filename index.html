@@ -1012,21 +1012,8 @@ function scpRaycastFloor(obj,dx,dz,reach){
  scpNavigationRaycaster.near=0;scpNavigationRaycaster.far=Math.max(4.2,reach*1.6);
  return scpNavigationRaycaster.intersectObjects(scpFloorMaskMeshes,false)[0]||null;
 }
-function scpFloorMaskRing(obj,radius=1.12,count=16){
- const p=obj.position,level=p.y,ray=scpNavigationRaycaster;
- const probe=(x,z)=>{
-  ray.set(new T.Vector3(x,level+2.1,z),new T.Vector3(0,-1,0));
-  ray.near=0;ray.far=5.2;
-  const hits=ray.intersectObjects(scpFloorMaskMeshes,false);
-  return hits.find(h=>Math.abs(h.point.y-level)<.9)||null;
- };
- const center=!!probe(p.x,p.z),samples=[];
- for(let i=0;i<count;i++){
-  const a=i/count*Math.PI*2,x=p.x+Math.sin(a)*radius,z=p.z+Math.cos(a)*radius;
-  samples.push({angle:a,hit:!!probe(x,z)});
- }
- return {center,samples,missing:samples.filter(s=>!s.hit).length};
-}
+function scpFloorMaskPointAt(x,z,level){const ray=scpNavigationRaycaster;ray.set(new T.Vector3(x,level+3,z),new T.Vector3(0,-1,0));ray.near=0;ray.far=7;const hits=ray.intersectObjects(scpFloorMaskMeshes,false);return hits.find(h=>Math.abs(h.point.y-level)<.9)||null}
+function scpFloorMaskSegmentClear(x1,z1,x2,z2,level,spacing=.14){const distance=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(distance/spacing));for(let i=1;i<=steps;i++){const t=i/steps;if(!scpFloorMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level))return false}return true}
 function scpRaycastTarget(obj,target,obstacles,radius){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
@@ -1056,25 +1043,26 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
  const gx=dx/dist,gz=dz/dist,targetHit=scpRaycastTarget(obj,target,obstacles,radius);
  const state=ud.floorRayLock||(ud.floorRayLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
- const ring=scpFloorMaskRing(obj,Math.max(.92,radius+.42),16),underfoot=ring.center;
- const targetAngle=Math.atan2(gx,gz);
- const frontMissing=ring.samples.some(s=>!s.hit&&Math.abs(Math.atan2(Math.sin(s.angle-targetAngle),Math.cos(s.angle-targetAngle)))<Math.PI*.39);
- const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
+ const underfoot=!!scpFloorMaskPointAt(p.x,p.z,scp3DLevel(p.y));
+  const targetAngle=Math.atan2(gx,gz);
+  const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
+  const directMaskClear=scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,scp3DLevel(p.y));
+  const frontMissing=!directMaskClear;
  const moveHeading=(vx,vz,mode)=>{
   const nx=p.x+vx*step,nz=p.z+vz*step,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))return false;
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))||!scpFloorMaskSegmentClear(p.x,p.z,nx,nz,scp3DLevel(p.y)))return false;
   p.x=nx;p.z=nz;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode=mode;return true;
  };
  // Once a left/right tangent has been selected, keep that exact heading while
  // the ring still sees the cutout or the center probe is off the walkable mask.
- if(state.sideCommitted&&(frontMissing||!underfoot)){
+ if(state.sideCommitted&&frontMissing){
   if(moveHeading(state.x,state.z,'RAYCAST_SIDE_LOCKED'))return true;
   // A blocked committed side is abandoned; the opposite side is tried on the
   // next frame, never evaluated simultaneously with the failed side.
   state.sideCommitted=false;state.locked=false;state.side=-(state.side||1);
  }
  if(state.locked){
-  if(underfoot){state.locked=false;state.lockPending=false}
+  if(!targetHit&&directMaskClear){state.locked=false;state.lockPending=false}
   else{
    if(moveHeading(state.x,state.z,'RAYCAST_LOCKED_TANGENT'))return true;
    velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_LOCKED_BLOCKED';return false;
