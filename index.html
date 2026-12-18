@@ -3506,8 +3506,15 @@ function moveSCPPolygonAI(obj,target,speed,dt){
   radius
  );
  if(lockedPathBlocked){
-  bypassActive=false;
-  ud.bypassVectorUntil=Math.max(ud.bypassVectorUntil||0,now+250);
+  // The committed side failed: test only the opposite side now, then lock it.
+  const opposite=ud.wallTangentVector?.clone?.().multiplyScalar(-1);
+  if(opposite&&scpBridgeClear(p.x,p.z,p.x+opposite.x*lockProbeDistance,p.z+opposite.y*lockProbeDistance,radius)){
+   ud.wallRaySide=-(ud.wallRaySide||1);ud.wallTangentVector.copy(opposite);
+   ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(opposite);
+   bypassActive=true;
+  }else{
+   bypassActive=false;ud.bypassVector=null;ud.bypassVectorUntil=0;
+  }
  }
  const searchCenter=bypassActive?Math.atan2(ud.bypassVector.x,ud.bypassVector.y):current;
  // Two tightly paired center rays keep pointing straight ahead during normal
