@@ -1095,7 +1095,8 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  }else if(!best.direct){
   state.x=best.x;state.z=best.z;state.locked=!underfoot;state.lockPending=state.locked;
  }else{state.locked=false;state.lockPending=false;state.sideCommitted=false}
- velocity.set(best.x*speed,0,best.z*speed);turnSCPTowardMove(obj,best.x,best.z,fd,ud);
+ const vx=best.x,vz=best.z;
+ velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);
  ud.navigationMode=best.sideTangent?'RAYCAST_SIDE_SELECTED':(targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT');
  return true;
 }
