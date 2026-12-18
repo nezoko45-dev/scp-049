@@ -1022,7 +1022,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   const amount=Math.min(step,requested,reach),nx=p.x+vx*amount,nz=p.z+vz*amount;
   const next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-  const progress=vx*gx+vz*gz,score=progress*2.5+amount*.22+(v.direct?.12:0);
+  const progress=vx*gx+vz*gz,score=progress*2.5+amount*.22+(v.direct?0.12:0);
   if(score>bestScore){bestScore=score;best={x:vx,z:vz,amount,nx,nz}}
  }
  if(!best){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_WAITING_FOR_FLOOR';return false}
