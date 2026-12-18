@@ -975,7 +975,7 @@ const scpNavigationRaycaster=new T.Raycaster();
 function scpRaycastFloor(obj,dx,dz,reach){
  const p=obj.position,origin=new T.Vector3(p.x,p.y+1.35,p.z);
  scpNavigationRaycaster.set(origin,new T.Vector3(dx,-.4,dz).normalize());
- scpNavigationRaycaster.near=0;scpNavigationRaycaster.far=Math.max(2,reach*1.6);
+ scpNavigationRaycaster.near=0;scpNavigationRaycaster.far=Math.max(4.2,reach*1.6);
  return scpNavigationRaycaster.intersectObjects(scpFloorMaskMeshes,false)[0]||null;
 }
 function scpRaycastTarget(obj,target,obstacles,radius){
