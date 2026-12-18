@@ -1038,7 +1038,7 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  const moveHeading=(vx,vz,mode)=>{
   const nx=p.x+vx*step,nz=p.z+vz*step,next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))return false;
-  p.x=nx;p.z=nz;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode=mode;return true;
+  p.x=nx;p.z=nz;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode=mode;return true;
  };
  // Once a left/right tangent has been selected, keep that exact heading while
  // the ring still sees the cutout or the center probe is off the walkable mask.
@@ -1095,7 +1095,7 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  }else if(!best.direct){
   state.x=best.x;state.z=best.z;state.locked=!underfoot;state.lockPending=state.locked;
  }else{state.locked=false;state.lockPending=false;state.sideCommitted=false}
- velocity.set(best.x*speed,0,best.z*speed);turnSCPTowardMove(obj,velocity,fd);
+ velocity.set(best.x*speed,0,best.z*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);
  ud.navigationMode=best.sideTangent?'RAYCAST_SIDE_SELECTED':(targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT');
  return true;
 }
@@ -3723,14 +3723,21 @@ function scpTargetOnPerspectiveCamera(observer,target){
 // tracking the victim it has selected.
 function scpFaceLiveTarget(observer,target,dt,rate=7){
  if(!observer?.position||!target?.position)return false;
+ const ud=observer.userData||(observer.userData={}),lock=ud.floorRayLock,velocity=ud.velocity;
+ // During a committed navmesh detour, face the actual locked travel heading.
+ // Do not let target-facing overwrite the left/right tangent rotation.
+ if((lock?.sideCommitted||lock?.locked)&&velocity&&Math.hypot(velocity.x,velocity.z)>.04){
+  const desired=Math.atan2(velocity.x,velocity.z),current=observer.rotation.y||0;
+  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
+  observer.rotation.y=current+delta*(1-Math.exp(-Math.max(0,dt)*Math.max(rate,9)));
+  ud.facingTarget=null;ud.facingTargetYaw=desired;return true;
+ }
  const dx=target.position.x-observer.position.x,dz=target.position.z-observer.position.z;
  if(dx*dx+dz*dz<.0004)return false;
  const desired=Math.atan2(dx,dz),current=observer.rotation.y||0;
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
  observer.rotation.y=current+delta*(1-Math.exp(-Math.max(0,dt)*rate));
- observer.userData||(observer.userData={});
- observer.userData.facingTarget=target;
- observer.userData.facingTargetYaw=desired;
+ ud.facingTarget=target;ud.facingTargetYaw=desired;
  return true;
 }
 function scpRefreshLiveTarget(observer,target,now,kind='target'){
