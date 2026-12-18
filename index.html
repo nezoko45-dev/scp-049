@@ -3487,12 +3487,12 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  }
  // When the target ray is blocked, use the nearest-wall tangent as the steering
  // ray. The wall scan itself remains active even when the wall is far away.
- if(losBlocked&&nearestWall&&ud.wallTangentVector.lengthSq()>.001){
+ if(losBlocked&&nearestWall&&ud.wallTangentVector.lengthSq()>.001&&!ud.bypassVector){
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
   ud.bypassVector.copy(ud.wallTangentVector);
-  ud.bypassVectorUntil=now+250;
+  ud.bypassVectorUntil=Number.POSITIVE_INFINITY;
  }else if(!losBlocked){
-  ud.bypassVectorUntil=0;ud.bypassVector=null;
+  ud.bypassVectorUntil=0;ud.bypassVector=null;ud.wallRaySide=0;ud.wallEndDirection=null;
  }
  ud.losWasBlocked=losBlocked;
  let bypassActive=losBlocked&&(ud.bypassVectorUntil||0)>now&&!!ud.bypassVector;
@@ -3586,16 +3586,11 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  // When an object bound enters SCP's 90-degree FOV and target LOS is
  // blocked, commit to the clearest direction inside that FOV. Hold it until
  // target LOS clears (or the eight-second lock window expires).
- if(!ud.stuckPausedBypass&&losBlocked&&ud.wallEndDirection){
-  ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallEndDirection);
-  ud.bypassVectorUntil=now+250;
- }else if(!ud.stuckPausedBypass&&losBlocked&&ud.wallFollowVector){
-  ud.bypassVector||(ud.bypassVector=new T.Vector2());ud.bypassVector.copy(ud.wallFollowVector);
- }else if(!ud.stuckPausedBypass&&((fovObstacleDetected&&losBlocked&&!bypassActive)||lockedPathBlocked)){
-  // Lock the best candidate only after checking its near-term swept corridor.
-  // Never capture raw repulsion if it points into the obstacle itself.
+ if(!ud.stuckPausedBypass&&losBlocked&&!ud.bypassVector&&(fovObstacleDetected||lockedPathBlocked)){
+  // Capture one validated heading once; keep it until target line-of-sight returns.
   ud.bypassVector||(ud.bypassVector=new T.Vector2());
   ud.bypassVector.set(Math.sin(bestAngle),Math.cos(bestAngle)).normalize();
+  ud.bypassVectorUntil=Number.POSITIVE_INFINITY;
  }
  if(!losBlocked||(ud.bypassVectorUntil||0)<=now)ud.bypassVector=null;
  // Re-evaluate after capturing on this frame, so the lock takes effect immediately.
