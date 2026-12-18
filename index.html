@@ -1011,7 +1011,7 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
  ud.randomRouteCheckAt=clock+180;ud.wallTracePoint=best;ud.navigationMode='local-random-avoidance-sampling';
  return {x:best.x-p.x,z:best.z-p.z,point:best,obstacle:best.source||null};
 }
-function scpRaycastTarget(obj,target,obstacles,radius){
+function scpFindObstacleInMovementCorridor(obj,target,obstacles,radius){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
  const vx=dx/dist,vz=dz/dist,originY=p.y+.85;
@@ -1039,8 +1039,8 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  target=getNPCStairTarget(obj,target);
  const dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
- const gx=dx/dist,gz=dz/dist,targetHit=scpRaycastTarget(obj,target,obstacles,radius);
- const state=ud.floorRayLock||(ud.floorRayLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
+ const gx=dx/dist,gz=dz/dist,targetHit=scpFindObstacleInMovementCorridor(obj,target,obstacles,radius);
+ const state=ud.floorGeometryLock||(ud.floorGeometryLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
  const level=scp3DLevel(p.y),underfoot=!!scpFloorMaskPointAt(p.x,p.z,level);
   const targetAngle=Math.atan2(gx,gz);
   const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
@@ -1061,8 +1061,7 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))||!scpFloorMaskSegmentClear(p.x,p.z,nx,nz,scp3DLevel(p.y)))return false;
   p.x=nx;p.z=nz;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode=mode;return true;
  };
- // Once a left/right tangent has been selected, keep that exact heading while
- // the ring still sees the cutout or the center probe is off the walkable mask.
+ // Once a tangent has been selected, keep that heading while the movement corridor remains blocked by the cutout.
  if(state.sideCommitted&&frontMissing){
   if(moveHeading(state.x,state.z,'GEOMETRY_SIDE_LOCKED'))return true;
   // A blocked committed side is abandoned; the opposite side is tried on the
@@ -3745,7 +3744,7 @@ function scpTargetOnPerspectiveCamera(observer,target){
 // tracking the victim it has selected.
 function scpFaceLiveTarget(observer,target,dt,rate=7){
  if(!observer?.position||!target?.position)return false;
- const ud=observer.userData||(observer.userData={}),lock=ud.floorRayLock,velocity=ud.velocity;
+ const ud=observer.userData||(observer.userData={}),lock=ud.floorGeometryLock,velocity=ud.velocity;
  // During a committed navmesh detour, face the actual locked travel heading.
  // Do not let target-facing overwrite the left/right tangent rotation.
  if((lock?.sideCommitted||lock?.locked)&&velocity&&Math.hypot(velocity.x,velocity.z)>.04){
