@@ -977,24 +977,27 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  let chosen=null,bestFloorScore=-Infinity;
  // Continuous downward-camera scan: intersect screen rays with this floor and
  // reject every direction that fails the live swept-collision checks.
- for(let i=0;i<31;i++){
-  const sx=-.96+i*.064,floorPoint=scpScreenFloorPosition(viewCam,sx,-.82,p.y);if(!floorPoint)continue;
-  const gx=floorPoint.x-p.x,gz=floorPoint.z-p.z,len=Math.hypot(gx,gz);
-  if(len<.3)continue;
-  const vx=gx/len,vz=gz/len,reach=Math.min(1.2,Math.max(.5,targetDistance)),nx=p.x+vx*reach,nz=p.z+vz*reach,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-  const screen=floorPoint.clone().setY(p.y+.02).project(viewCam);let occlusion=0;
-  for(const o of obstacles){
-   const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
-   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
-   for(const x of [minX,maxX])for(const y of [minY,maxY])for(const z of [minZ,maxZ]){
-    const q=new T.Vector3(x,y,z).project(viewCam);if(q.z< -1||q.z>1)continue;
-    front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
+ // Sweep the full 2D screen and project every usable pixel position to floor.
+ for(let sy=-.98;sy<=.9801;sy+=.06){
+  for(let sx=-.98;sx<=.9801;sx+=.06){
+   const floorPoint=scpScreenFloorPosition(viewCam,sx,sy,p.y);if(!floorPoint)continue;
+   const gx=floorPoint.x-p.x,gz=floorPoint.z-p.z,len=Math.hypot(gx,gz);
+   if(len<.3)continue;
+   const vx=gx/len,vz=gz/len,reach=Math.min(1.2,Math.max(.5,targetDistance)),nx=p.x+vx*reach,nz=p.z+vz*reach,next={x:nx,y:p.y,z:nz};
+   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
+   const screen=floorPoint.clone().setY(p.y+.02).project(viewCam);let occlusion=0;
+   for(const o of obstacles){
+    const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
+    let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
+    for(const x of [minX,maxX])for(const y of [minY,maxY])for(const z of [minZ,maxZ]){
+     const q=new T.Vector3(x,y,z).project(viewCam);if(q.z< -1||q.z>1)continue;
+     front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
+    }
+    if(front&&screen.x>=left-.035&&screen.x<=right+.035&&screen.y>=bottom-.035&&screen.y<=top+.035)occlusion++;
    }
-   if(front&&screen.x>=left-.035&&screen.x<=right+.035&&screen.y>=bottom-.035&&screen.y<=top+.035)occlusion++;
+   const progress=vx*toTarget.x+vz*toTarget.z,score=progress*2.2-occlusion*1.4-Math.abs(sx)*.012-Math.abs(sy)*.004;
+   if(score>bestFloorScore){bestFloorScore=score;chosen={x:vx*reach,z:vz*reach,point:null,floorScan:true}}
   }
-  const progress=vx*toTarget.x+vz*toTarget.z,score=progress*2.2-occlusion*1.4-Math.abs(sx)*.012;
-  if(score>bestFloorScore){bestFloorScore=score;chosen={x:vx*reach,z:vz*reach,point:null,floorScan:true}}
  }
  const activeStair=ud.activeStair;
  if(activeStair&&ud.stairNavigation?.phase==='climb-flight'){
