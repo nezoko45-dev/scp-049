@@ -17,6 +17,15 @@ let scpClippedNavTriangles=[];
 let scpClippedNavSignature='';
 let scpClippedNavRevision=0;
 let scpClippedNavBuildTimer=0,scpClippedNavBuiltSourceCount=-1;
+function scpRebuildJoinedFloorMask(){
+ const positions=[],indices=[];
+ for(const mesh of scpFloorMaskMeshes){mesh.updateWorldMatrix(true,false);const a=mesh.geometry.attributes.position,base=positions.length/3,v=new T.Vector3();for(let i=0;i<a.count;i++){v.fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld);positions.push(v.x,v.y,v.z)}const ix=mesh.geometry.index;if(ix)for(let i=0;i<ix.count;i++)indices.push(base+ix.getX(i));else for(let i=0;i<a.count;i++)indices.push(base+i)}
+ if(!positions.length)return;
+ const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
+ for(const mesh of scpFloorMaskMeshes){scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose()}
+ const joined=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:scpFloorMasksVisible?.32:0,depthWrite:false}));
+ joined.name='SCP_JoinedConnectedCutoutFloorMask';Object.assign(joined.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});joined.frustumCulled=false;scene.add(joined);scpFloorMaskMeshes.length=0;scpFloorMaskMeshes.push(joined);
+}
 function scheduleSCPClippedNavBuild(){
  clearTimeout(scpClippedNavBuildTimer);
  scpClippedNavBuildTimer=setTimeout(()=>{
@@ -119,6 +128,7 @@ function scpClippedNavBuild(){
    for(let h=1;h<poly.length;h++){const ring=poly[h];if(ring.length<4)continue;const hole=new T.Path();hole.moveTo(ring[0][0],-ring[0][1]);for(let i=1;i<ring.length-1;i++)hole.lineTo(ring[i][0],-ring[i][1]);hole.closePath();shape.holes.push(hole)}
    const mask=new T.Mesh(new T.ShapeGeometry(shape),new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:0,depthWrite:false}));mask.rotation.x=-Math.PI/2;mask.position.y=layer.level+.012;mask.userData.navigationFloorMask=true;mask.userData.navigationOnly=true;mask.userData.noCollision=true;mask.userData.raycastOnly=true;mask.frustumCulled=false;mask.userData.navigationOnly=true;mask.userData.noCollision=true;mask.userData.raycastOnly=true;mask.frustumCulled=false;scene.add(mask);scpFloorMaskMeshes.push(mask);
   }
+  scpRebuildJoinedFloorMask();
   scpClippedNavRegions=scpClippedNavLayers.find(l=>l.level===0)?.regions||[];
  scpClippedNavTriangles=[];
  scpClippedNavLayers.forEach((layer,i)=>scpBuildClippedPortalGraph(layer.regions,layer.level,i>0));
