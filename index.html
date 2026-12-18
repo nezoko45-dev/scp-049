@@ -969,36 +969,44 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  target=getNPCStairTarget(obj,target);
  viewCam.position.set(p.x,p.y+1.25,p.z);
  viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
- const victimAim=new T.Vector3(target.position.x,(target.position.y??p.y)+1.05,target.position.z);
- viewCam.up.set(0,1,0);viewCam.lookAt(victimAim);viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
- const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z);
- const targetDistance=toTarget.length();
+ const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z),targetDistance=toTarget.length();
  if(targetDistance<.001){velocity.set(0,0,0);return false}
  toTarget.normalize();
- // Always follow a world-space sample. As each sample is reached it is
- // consumed, and the next sample is selected toward the live target. This
- // creates a rolling breadcrumb trail instead of direct target steering.
- let chosen=null;
- const lockedSample=ud.randomAvoidanceSelectedSample;
- const keepFollowingSample=!!(lockedSample&&Array.isArray(ud.randomAvoidanceSamples)&&ud.randomAvoidanceSamples.includes(lockedSample));
- chosen=keepFollowingSample
-  ? {x:lockedSample.x-p.x,z:lockedSample.z-p.z,point:lockedSample,obstacle:lockedSample.source||null}
-  : scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped);
- // On a stair flight, follow the stair centerline to its opposite landing
- // instead of chasing an unrelated obstacle-perimeter waypoint.
+ const floorAim=new T.Vector3(p.x+toTarget.x*8,p.y-.28,p.z+toTarget.z*8);
+ viewCam.up.set(0,1,0);viewCam.lookAt(floorAim);viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
+ let chosen=null,bestFloorScore=-Infinity;
+ // Continuous downward-camera scan: intersect screen rays with this floor and
+ // reject every direction that fails the live swept-collision checks.
+ for(let i=0;i<31;i++){
+  const sx=-.96+i*.064,far=new T.Vector3(sx,-.82,.5).unproject(viewCam),ray=far.sub(viewCam.position);
+  if(ray.y>=-.015)continue;
+  const t=(p.y-viewCam.position.y)/ray.y;if(!Number.isFinite(t)||t<.8||t>30)continue;
+  const floorPoint=viewCam.position.clone().addScaledVector(ray,t),gx=floorPoint.x-p.x,gz=floorPoint.z-p.z,len=Math.hypot(gx,gz);
+  if(len<.3)continue;
+  const vx=gx/len,vz=gz/len,reach=Math.min(1.2,Math.max(.5,targetDistance)),nx=p.x+vx*reach,nz=p.z+vz*reach,next={x:nx,y:p.y,z:nz};
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
+  const screen=floorPoint.clone().setY(p.y+.02).project(viewCam);let occlusion=0;
+  for(const o of obstacles){
+   const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
+   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
+   for(const x of [minX,maxX])for(const y of [minY,maxY])for(const z of [minZ,maxZ]){
+    const q=new T.Vector3(x,y,z).project(viewCam);if(q.z< -1||q.z>1)continue;
+    front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
+   }
+   if(front&&screen.x>=left-.035&&screen.x<=right+.035&&screen.y>=bottom-.035&&screen.y<=top+.035)occlusion++;
+  }
+  const progress=vx*toTarget.x+vz*toTarget.z,score=progress*2.2-occlusion*1.4-Math.abs(sx)*.012;
+  if(score>bestFloorScore){bestFloorScore=score;chosen={x:vx*reach,z:vz*reach,point:null,floorScan:true}}
+ }
  const activeStair=ud.activeStair;
  if(activeStair&&ud.stairNavigation?.phase==='climb-flight'){
   const direction=Math.sign(activeStair.toY-activeStair.fromY)||1;
-  const stairExit={x:(activeStair.minX+activeStair.maxX)*.5,z:direction>0?activeStair.maxZ-.35:activeStair.minZ+.35,y:direction>0?activeStair.toY:activeStair.fromY,source:activeStair,stairWaypoint:true};
-  chosen={x:stairExit.x-p.x,z:stairExit.z-p.z,point:stairExit,obstacle:null};
-  ud.randomAvoidanceSelectedSample=null;
-  ud.randomMapAvoidanceRoute=null;
+  const stairExit={x:(activeStair.minX+activeStair.maxX)*.5,z:direction>0?activeStair.maxZ-.35:activeStair.minZ+.35,y:direction>0?activeStair.toY:activeStair.fromY};
+  chosen={x:stairExit.x-p.x,z:stairExit.z-p.z,point:stairExit,stairWaypoint:true};
  }
- ud.screenBlocksTarget=true;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=0;ud.validScreenCandidateCount=0;
- ud.activeObjectWaypoint=chosen?.point||null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='sample-follow';
- if(!chosen){
-  velocity.set(0,0,0);ud.navigationMode='wall-surface-no-route';return false;
- }
+ ud.screenBlocksTarget=!chosen;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=obstacles.length;ud.validScreenCandidateCount=chosen?1:0;
+ ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='floor-camera';
+ if(!chosen){velocity.set(0,0,0);ud.navigationMode='no-clear-floor-direction';return false;}
  if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
  let chosenDistance=Math.hypot(chosen.x,chosen.z);
  if(chosen.point&&chosenDistance<.9){
@@ -1055,42 +1063,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
   if(moved)break;
  }
  if(!moved){
-  // Keep a selected sample through transient corner/stair failures. Only
-  // discard it after repeated blocked frames so another sample can be tried.
-  ud.randomRouteCheckAt=0;
   ud.navigationBlockedFrames=(ud.navigationBlockedFrames||0)+1;
-  if(ud.navigationBlockedFrames>=3){
-   const failedSample=ud.randomAvoidanceSelectedSample||chosen.point||null;
-   const samples=Array.isArray(ud.randomAvoidanceSamples)?ud.randomAvoidanceSamples:[];
-   if(failedSample){
-    const index=samples.indexOf(failedSample);
-    if(index>=0)samples.splice(index,1);
-   }
-   // Immediately promote the best remaining clear sample instead of waiting
-   // for another navigation cycle to rediscover an alternate.
-   let alternate=null,alternateScore=Infinity;
-   for(const sample of samples){
-    if(!sample||!scpCandidatePointClear(sample.x,sample.z,p.y,obstacles,radius,obj))continue;
-    const distance=Math.hypot(sample.x-p.x,sample.z-p.z);
-    if(distance<.65)continue;
-    const targetDistance=Math.hypot(target.position.x-sample.x,target.position.z-sample.z);
-    const score=targetDistance+distance*.35;
-    if(score<alternateScore){alternateScore=score;alternate=sample;}
-   }
-   ud.randomAvoidanceSamples=samples;
-   if(Array.isArray(ud.randomAvoidanceSampleQueue)){
-    ud.randomAvoidanceSampleQueue=ud.randomAvoidanceSampleQueue.filter(q=>q!==failedSample&&samples.includes(q));
-   }
-   ud.randomAvoidanceSelectedSample=alternate;
-   if(alternate&&Array.isArray(ud.randomAvoidanceSampleQueue)){
-    ud.randomAvoidanceSampleQueue=ud.randomAvoidanceSampleQueue.filter(q=>q!==alternate);
-    ud.randomAvoidanceSampleQueue.unshift(alternate);
-   }
-   ud.randomMapAvoidanceRoute=alternate?{x:alternate.x,y:alternate.y,z:alternate.z,source:alternate.source,targetX:target.position.x,targetZ:target.position.z}:null;
-   ud.wallTracePoint=alternate;ud.randomRouteCheckAt=0;
-   ud.navigationBlockedFrames=0;
-   ud.navigationMode=alternate?'blocked-sample-switched-to-alternate':'no-clear-alternate-sample';
-  }else ud.navigationMode='wall-sample-sliding-retry';
+  ud.navigationMode='floor-scan-step-blocked';
   velocity.set(0,0,0);return false;
  }
  ud.navigationBlockedFrames=0;
