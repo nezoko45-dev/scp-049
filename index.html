@@ -971,127 +971,66 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
  ud.randomRouteCheckAt=clock+180;ud.wallTracePoint=best;ud.navigationMode='local-random-avoidance-sampling';
  return {x:best.x-p.x,z:best.z-p.z,point:best,obstacle:best.source||null};
 }
+const scpNavigationRaycaster=new T.Raycaster();
+function scpRaycastFloor(obj,dx,dz,reach){
+ const p=obj.position,origin=new T.Vector3(p.x,p.y+1.35,p.z);
+ scpNavigationRaycaster.set(origin,new T.Vector3(dx,-.4,dz).normalize());
+ scpNavigationRaycaster.near=0;scpNavigationRaycaster.far=Math.max(2,reach*1.6);
+ return scpNavigationRaycaster.intersectObjects(scpFloorMaskMeshes,false)[0]||null;
+}
+function scpRaycastTarget(obj,target,obstacles,radius){
+ const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return null;
+ const vx=dx/dist,vz=dz/dist,originY=p.y+.85;
+ let best=null,bestT=dist;
+ for(const o of obstacles){
+  if(scp3DIsStairTreadObstacle(o)||originY<o.y-o.h*.5||originY>o.y+o.h*.5+1.1)continue;
+  const minX=o.x-o.w*.5-radius,maxX=o.x+o.w*.5+radius,minZ=o.z-o.d*.5-radius,maxZ=o.z+o.d*.5+radius;
+  let enter=0,leave=dist,normal=null,valid=true;
+  for(const [origin,dir,min,max,axis] of [[p.x,vx,minX,maxX,0],[p.z,vz,minZ,maxZ,1]]){
+   if(Math.abs(dir)<1e-8){if(origin<min||origin>max){valid=false;break}continue}
+   let a=(min-origin)/dir,b=(max-origin)/dir,side=dir>0?-1:1;
+   if(a>b){const q=a;a=b;b=q}
+   if(a>enter){enter=a;normal=axis===0?{x:side,z:0}:{x:0,z:side}}
+   leave=Math.min(leave,b);if(leave<enter){valid=false;break}
+  }
+  if(valid&&enter>=0&&enter<bestT&&leave>=0){bestT=enter;best={distance:enter,normal,obstacle:o}}
+ }
+ return best;
+}
 function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
  target=getNPCStairTarget(obj,target);
- viewCam.position.set(p.x,p.y+1.25,p.z);
- viewCam.aspect=1.5;viewCam.fov=100;viewCam.near=.12;viewCam.far=42;
- const toTarget=new T.Vector3(target.position.x-p.x,0,target.position.z-p.z),targetDistance=toTarget.length();
- if(targetDistance<.001){velocity.set(0,0,0);return false}
- toTarget.normalize();
- const floorAim=new T.Vector3(p.x+toTarget.x*8,p.y-.28,p.z+toTarget.z*8);
- viewCam.up.set(0,1,0);viewCam.lookAt(floorAim);viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
- let chosen=null,bestFloorScore=-Infinity;
- // Continuous downward-camera scan: intersect screen rays with this floor and
- // reject every direction that fails the live swept-collision checks.
- // Sweep the full 2D screen and project every usable pixel position to floor.
- for(let sy=-.98;sy<=.9801;sy+=.06){
-  for(let sx=-.98;sx<=.9801;sx+=.06){
-   const floorPoint=scpScreenFloorPosition(viewCam,sx,sy,p.y);if(!floorPoint)continue;
-   const gx=floorPoint.x-p.x,gz=floorPoint.z-p.z,len=Math.hypot(gx,gz);
-   if(len<.3)continue;
-   const vx=gx/len,vz=gz/len,reach=Math.min(1.2,Math.max(.5,targetDistance)),nx=p.x+vx*reach,nz=p.z+vz*reach,next={x:nx,y:p.y,z:nz};
-   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-   const screen=floorPoint.clone().setY(p.y+.02).project(viewCam);let occlusion=0;
-   for(const o of obstacles){
-    const minX=o.x-o.w*.5,maxX=o.x+o.w*.5,minY=o.y-o.h*.5,maxY=o.y+o.h*.5,minZ=o.z-o.d*.5,maxZ=o.z+o.d*.5;
-    let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
-    for(const x of [minX,maxX])for(const y of [minY,maxY])for(const z of [minZ,maxZ]){
-     const q=new T.Vector3(x,y,z).project(viewCam);if(q.z< -1||q.z>1)continue;
-     front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
-    }
-    if(front&&screen.x>=left-.035&&screen.x<=right+.035&&screen.y>=bottom-.035&&screen.y<=top+.035)occlusion++;
-   }
-   const progress=vx*toTarget.x+vz*toTarget.z,score=progress*2.2-occlusion*1.4-Math.abs(sx)*.012-Math.abs(sy)*.004;
-   if(score>bestFloorScore){bestFloorScore=score;chosen={x:vx*reach,z:vz*reach,point:null,floorScan:true}}
-  }
+ const dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
+ const gx=dx/dist,gz=dz/dist,targetHit=scpRaycastTarget(obj,target,obstacles,radius);
+ const dirs=[];
+ if(!targetHit&&scpRaycastFloor(obj,gx,gz,Math.min(8,dist)))dirs.push({x:gx,z:gz,direct:true});
+ if(targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
+ const base=Math.atan2(gz,gx);
+ for(const deg of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
+  const a=base+deg*Math.PI/180;dirs.push({x:Math.cos(a),z:Math.sin(a)});
  }
- const activeStair=ud.activeStair;
- if(activeStair&&ud.stairNavigation?.phase==='climb-flight'){
-  const direction=Math.sign(activeStair.toY-activeStair.fromY)||1;
-  const stairExit={x:(activeStair.minX+activeStair.maxX)*.5,z:direction>0?activeStair.maxZ-.35:activeStair.minZ+.35,y:direction>0?activeStair.toY:activeStair.fromY};
-  chosen={x:stairExit.x-p.x,z:stairExit.z-p.z,point:stairExit,stairWaypoint:true};
+ let best=null,bestScore=-Infinity;
+ const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
+ for(const v of dirs){
+  const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
+  const floor=scpRaycastFloor(obj,vx,vz,requested);if(!floor)continue;
+  const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z));
+  const amount=Math.min(step,requested,reach),nx=p.x+vx*amount,nz=p.z+vz*amount;
+  const next={x:nx,y:p.y,z:nz};
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
+  const progress=vx*gx+vz*gz,score=progress*2.5+amount*.22+(v.direct?.12:0);
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz,amount,nx,nz}}
  }
- ud.screenBlocksTarget=!chosen;ud.candidateScanActive=false;ud.visibleCandidateObjectCount=obstacles.length;ud.validScreenCandidateCount=chosen?1:0;
- ud.activeObjectWaypoint=null;ud.selectedScreenCandidate=null;ud.screenDodgeSide='floor-camera';
- if(!chosen){velocity.set(0,0,0);ud.navigationMode='no-clear-floor-direction';return false;}
- if(debugCam){debugCam.position.copy(viewCam.position);debugCam.quaternion.copy(viewCam.quaternion);debugCam.updateProjectionMatrix();debugCam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,debugCam)}
- let chosenDistance=Math.hypot(chosen.x,chosen.z);
- if(chosen.point&&chosenDistance<.9){
-  const reachedSample=chosen.point;
-  if(Array.isArray(ud.randomAvoidanceSamples)){
-   const reachedIndex=ud.randomAvoidanceSamples.indexOf(reachedSample);
-   if(reachedIndex>=0)ud.randomAvoidanceSamples.splice(reachedIndex,1);
-  }
-  if(Array.isArray(ud.randomAvoidanceSampleQueue)){
-   ud.randomAvoidanceSampleQueue=ud.randomAvoidanceSampleQueue.filter(q=>q!==reachedSample);
-  }
-  ud.randomAvoidanceSelectedSample=null;
-  ud.randomMapAvoidanceRoute=null;
-  ud.wallTracePoint=null;
-  ud.randomRouteCheckAt=0;
-  // Immediately request the next queued waypoint. This prevents the NPC
-  // from spending another frame steering toward an already-consumed point.
-  chosen=scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped);
-  if(!chosen){velocity.set(0,0,0);ud.navigationMode='sample-sequence-awaiting-next';return false;}
-  chosenDistance=Math.hypot(chosen.x,chosen.z);
-  ud.activeObjectWaypoint=chosen.point||null;
- }
- const step=Math.min(speed*fd,.48,chosenDistance);
- const moveYaw=Math.atan2(chosen.x,chosen.z),forwardX=Math.sin(moveYaw),forwardZ=Math.cos(moveYaw);
- // Try direct movement, axis slides, and tangent directions to get around
- // corners without requiring raycasting.
- const directions=[
-  {x:forwardX,z:forwardZ,kind:'sample-direct'},
-  {x:forwardX,z:0,kind:'sample-x-slide'},
-  {x:0,z:forwardZ,kind:'sample-z-slide'},
-  {x:forwardZ,z:-forwardX,kind:'sample-tangent-right'},
-  {x:-forwardZ,z:forwardX,kind:'sample-tangent-left'},
-  {x:forwardX*.707+forwardZ*.707,z:forwardZ*.707-forwardX*.707,kind:'sample-diagonal-right'},
-  {x:forwardX*.707-forwardZ*.707,z:forwardZ*.707+forwardX*.707,kind:'sample-diagonal-left'}
- ];
- let moveStep=0,moved=false,moveDX=0,moveDZ=0,moveKind='blocked',bestAttemptScore=-Infinity;
- for(const scale of [1,.65,.35]){
-  const attempt=step*scale;
-  for(const dir of directions){
-   const len=Math.hypot(dir.x,dir.z);if(len<.001)continue;
-   const dx=dir.x/len,dz=dir.z/len,nx=p.x+dx*attempt,nz=p.z+dz*attempt,next={x:nx,y:p.y,z:nz};
-   // Follow the selected world-space sample with short endpoint-checked
-   // steps. The full sweep test was rejecting every step at tight corners,
-   // leaving NPCs frozen even when a nearby sample was visibly clear.
-   // Sweep the entire short movement segment so the NPC cannot clip into a wall.
-   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||
-      !scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||
-      (clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-   const sampleX=chosen.point?chosen.point.x:p.x+chosen.x,sampleZ=chosen.point?chosen.point.z:p.z+chosen.z;
-   const before=Math.hypot(sampleX-p.x,sampleZ-p.z),after=Math.hypot(sampleX-nx,sampleZ-nz);
-   const score=(before-after)*4+(dx*forwardX+dz*forwardZ)*.08;
-   if(score>bestAttemptScore){bestAttemptScore=score;moveStep=attempt;moveDX=dx;moveDZ=dz;moveKind=dir.kind;moved=true}
-  }
-  if(moved)break;
- }
- if(!moved){
-  ud.navigationBlockedFrames=(ud.navigationBlockedFrames||0)+1;
-  ud.navigationMode='floor-scan-step-blocked';
-  velocity.set(0,0,0);return false;
- }
- ud.navigationBlockedFrames=0;
- const dx=moveDX,dz=moveDZ;p.x+=dx*moveStep;p.z+=dz*moveStep;
- ud.navigationMoveKind=moveKind;
- const stairSupport=scp3DStairHeightAt(p.x,p.z,p.y);
- if(stairSupport&&ud.stairNavigation?.phase==='climb-flight'){
-  p.y=stairSupport.y;const gravity=ud.gravityVelocity||(ud.gravityVelocity=new T.Vector3());gravity.y=0;
-  ud.grounded=true;ud.groundHeight=stairSupport.y;
- }
- velocity.set(dx*speed,0,dz*speed);ud.navigationVector={x:dx,z:dz};
- turnSCPTowardMove(obj,dx,dz,fd,ud);
- ud.perspectiveObjectCount=obstacles.length;ud.screenSteeringObstacleCount=0;
- ud.emptyScreenBlockedColumns=[];
- return moveStep>.0001;
+ if(!best){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_WAITING_FOR_FLOOR';return false}
+ p.x=best.nx;p.z=best.nz;velocity.set(best.x*speed,0,best.z*speed);
+ turnSCPTowardMove(obj,velocity,fd);
+ ud.navigationMode=targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT';
+ return true;
 }
-
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  return scpMoveByEmptyScreenSpace(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
