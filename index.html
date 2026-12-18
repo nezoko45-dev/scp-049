@@ -1034,6 +1034,11 @@ function scpRaycastTarget(obj,target,obstacles,radius){
  }
  return best;
 }
+function scpFindNearestRemainingMaskPoint(x,z,level,maxDistance=5.5){
+ let best=null,bestD=Infinity;
+ for(let i=0;i<36;i++){const a=i*Math.PI*2/36,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const hit=scpFloorMaskPointAt(x+dx*d,z+dz*d,level);if(hit){if(d<bestD){bestD=d;best={x:hit.point.x,z:hit.point.z,distance:d}}break}}}
+ return best;
+}
 function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
@@ -1043,11 +1048,21 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
  const gx=dx/dist,gz=dz/dist,targetHit=scpRaycastTarget(obj,target,obstacles,radius);
  const state=ud.floorRayLock||(ud.floorRayLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
- const underfoot=!!scpFloorMaskPointAt(p.x,p.z,scp3DLevel(p.y));
+ const level=scp3DLevel(p.y),underfoot=!!scpFloorMaskPointAt(p.x,p.z,level);
   const targetAngle=Math.atan2(gx,gz);
   const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
-  const directMaskClear=scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,scp3DLevel(p.y));
+  const directMaskClear=underfoot&&scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,level);
   const frontMissing=!directMaskClear;
+ if(!underfoot){
+  if(state.recoveryHeading===undefined)state.recoveryHeading=null;
+  if(state.recoveryHeading===null){const nearest=scpFindNearestRemainingMaskPoint(p.x,p.z,level,5.5);if(!nearest){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='OFF_MASK_NO_REMAINING_FLOOR';return false}state.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
+  const rx=Math.sin(state.recoveryHeading),rz=Math.cos(state.recoveryHeading),amount=Math.min(step,Math.max(.08,dist)),nx=p.x+rx*amount,nz=p.z+rz*amount,next={x:nx,y:p.y,z:nz};
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){state.recoveryHeading=null;velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='OFF_MASK_RECOVERY_BLOCKED';return false}
+  p.x=nx;p.z=nz;velocity.set(rx*speed,0,rz*speed);turnSCPTowardMove(obj,rx,rz,fd,ud);ud.navigationMode='OFF_MASK_RETURN_TO_REMAINING_MASK';
+  if(scpFloorMaskPointAt(p.x,p.z,level)){state.recoveryHeading=null;state.locked=false;state.sideCommitted=false;state.side=1}
+  return true;
+ }
+ state.recoveryHeading=null;
  const moveHeading=(vx,vz,mode)=>{
   const nx=p.x+vx*step,nz=p.z+vz*step,next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))||!scpFloorMaskSegmentClear(p.x,p.z,nx,nz,scp3DLevel(p.y)))return false;
