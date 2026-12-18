@@ -127,6 +127,21 @@ function scpClippedNavBuild(){
    for(let h=1;h<poly.length;h++){const ring=poly[h];if(ring.length<4)continue;const hole=new T.Path();hole.moveTo(ring[0][0],-ring[0][1]);for(let i=1;i<ring.length-1;i++)hole.lineTo(ring[i][0],-ring[i][1]);hole.closePath();shape.holes.push(hole)}
    const mask=new T.Mesh(new T.ShapeGeometry(shape),new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:0,depthWrite:false}));mask.rotation.x=-Math.PI/2;mask.position.y=layer.level+.04;mask.userData.navigationFloorMask=true;mask.userData.navigationOnly=true;mask.userData.noCollision=true;mask.userData.raycastOnly=true;mask.frustumCulled=false;mask.userData.navigationOnly=true;mask.userData.noCollision=true;mask.userData.raycastOnly=true;mask.frustumCulled=false;scene.add(mask);scpFloorMaskMeshes.push(mask);
   }
+  // Add continuous sloped navigation-mask strips for every generated stair flight.
+  // Each strip overlaps its lower and upper landing so downward floor probes can
+  // follow one connected walkable surface from one storey to the next.
+  for(const stair of scp3DStairs||[]){
+   const x0=(stair.minX+stair.maxX)*.5,w=Math.min(4.8,stair.maxX-stair.minX),z0=stair.minZ+.25,z1=stair.maxZ-.25,span=Math.max(.001,stair.maxZ-stair.minZ),segments=24;
+   const positions=[],indices=[];
+   for(let i=0;i<=segments;i++){
+    const t=i/segments,z=z0+(z1-z0)*t,levelT=T.MathUtils.clamp((z-(stair.minZ+.6))/12,0,1),y=stair.fromY+(stair.toY-stair.fromY)*levelT+.045;
+    positions.push(x0-w*.5,y,z,x0+w*.5,y,z);
+    if(i<segments){const a=i*2,b=a+1,c=a+2,d=a+3;indices.push(a,c,b,b,c,d)}
+   }
+   const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
+   const rampMask=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:0,depthWrite:false}));
+   rampMask.name='SCP_Stair_Continuous_Navigation_Mask';rampMask.userData.navigationFloorMask=true;rampMask.userData.navigationOnly=true;rampMask.userData.noCollision=true;rampMask.userData.raycastOnly=true;rampMask.frustumCulled=false;scene.add(rampMask);scpFloorMaskMeshes.push(rampMask);
+  }
   scpRebuildJoinedFloorMask();
   scpClippedNavRegions=scpClippedNavLayers.find(l=>l.level===0)?.regions||[];
  scpClippedNavTriangles=[];
