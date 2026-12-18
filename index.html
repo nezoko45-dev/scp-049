@@ -1047,7 +1047,8 @@ function scpNearestCameraMaskPoint(obj,target,maxDistance=5.5){
  const p=obj.position;let best=null,bestD=Infinity;for(const q of scpCameraMaskPoints(obj,target)){const d=Math.hypot(q.x-p.x,q.z-p.z)+Math.abs(q.y-p.y)*.35;if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
 }
 function scpFindNearestRemainingMaskPoint(x,z,level,maxDistance=5.5){let best=null,bestD=Infinity;for(const t of scpFloorMaskTriangles){if(level<t.minY-.9||level>t.maxY+.9)continue;const inside=scpPointInTriangleXZ(x,z,t),candidates=inside?[{x,z}]:[scpClosestPointOnMaskEdge(x,z,t.a,t.b),scpClosestPointOnMaskEdge(x,z,t.b,t.c),scpClosestPointOnMaskEdge(x,z,t.c,t.a)];for(const q of candidates){const d=Math.hypot(q.x-x,q.z-z);if(d<bestD&&d<=maxDistance&&scpFloorMaskPointAt(q.x,q.z,level)){bestD=d;best={x:q.x,z:q.z,distance:d}}}}return best}
-function scpNearestGeneratedMaskPoint(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of scpBuildGeneratedMaskPositions().points){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<.9){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}\nfunction scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
+function scpNearestGeneratedMaskPoint(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of scpBuildGeneratedMaskPositions().points){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<.9){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
+function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
