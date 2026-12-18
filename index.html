@@ -978,10 +978,8 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
  // Continuous downward-camera scan: intersect screen rays with this floor and
  // reject every direction that fails the live swept-collision checks.
  for(let i=0;i<31;i++){
-  const sx=-.96+i*.064,far=new T.Vector3(sx,-.82,.5).unproject(viewCam),ray=far.sub(viewCam.position);
-  if(ray.y>=-.015)continue;
-  const t=(p.y-viewCam.position.y)/ray.y;if(!Number.isFinite(t)||t<.8||t>30)continue;
-  const floorPoint=viewCam.position.clone().addScaledVector(ray,t),gx=floorPoint.x-p.x,gz=floorPoint.z-p.z,len=Math.hypot(gx,gz);
+  const sx=-.96+i*.064,floorPoint=scpScreenFloorPosition(viewCam,sx,-.82,p.y);if(!floorPoint)continue;
+  const gx=floorPoint.x-p.x,gz=floorPoint.z-p.z,len=Math.hypot(gx,gz);
   if(len<.3)continue;
   const vx=gx/len,vz=gz/len,reach=Math.min(1.2,Math.max(.5,targetDistance)),nx=p.x+vx*reach,nz=p.z+vz*reach,next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
@@ -3340,6 +3338,8 @@ function scpVictimVisible(obj,target){
    Every candidate is evaluated against the nearby streamed AABB cutouts.
    Progress and target alignment pull toward the victim; turn cost keeps
    motion smooth; clearance penalties make the agent arc around solid bounds. */
+
+function scpScreenFloorPosition(camera,sx,sy,floorY){const f=new T.Vector3(),r=new T.Vector3(),u=new T.Vector3();camera.getWorldDirection(f);r.setFromMatrixColumn(camera.matrixWorld,0);u.setFromMatrixColumn(camera.matrixWorld,1);const t=Math.tan(T.MathUtils.degToRad(camera.fov*.5)),d=f.addScaledVector(r,sx*t*camera.aspect).addScaledVector(u,sy*t).normalize();if(d.y>=-.001)return null;const n=(floorY-camera.position.y)/d.y;if(!Number.isFinite(n)||n<=0||n>60)return null;return camera.position.clone().addScaledVector(d,n)}
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  const frameDt=Math.max(0,Math.min(dt,.05));
