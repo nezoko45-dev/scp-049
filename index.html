@@ -3380,7 +3380,7 @@ function scpVictimVisible(obj,target){
    Progress and target alignment pull toward the victim; turn cost keeps
    motion smooth; clearance penalties make the agent arc around solid bounds. */
 
-const scpFloorMaskRaycaster=new T.Raycaster();function scpScreenFloorPosition(camera,sx,sy,floorY){scpFloorMaskRaycaster.setFromCamera(new T.Vector2(sx,sy),camera);const hit=scpFloorMaskRaycaster.intersectObjects(scpFloorMaskMeshes,false)[0];return hit?hit.point.clone():null}
+function scpScreenFloorPosition(camera,sx,sy,floorY){const near=new T.Vector3(sx,sy,-1).unproject(camera),far=new T.Vector3(sx,sy,1).unproject(camera),dir=far.sub(near);if(Math.abs(dir.y)<1e-7)return null;const t=(floorY-near.y)/dir.y;return t>=0?near.addScaledVector(dir,t):null}
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  const frameDt=Math.max(0,Math.min(dt,.05));
