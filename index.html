@@ -1017,6 +1017,7 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  const gx=dx/dist,gz=dz/dist,targetHit=scpRaycastTarget(obj,target,obstacles,radius);
  const state=ud.floorRayLock||(ud.floorRayLock={x:0,z:0,locked:false});
  if(state.locked){
+  if(state.lockPending){state.lockPending=false;const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested),nx=p.x+state.x*step,nz=p.z+state.z*step,next={x:nx,y:p.y,z:nz};if(scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&scpNPCMovementSweepClear(p,next,obstacles,radius,obj)&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))){p.x=nx;p.z=nz;velocity.set(state.x*speed,0,state.z*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode='RAYCAST_LOCKED_TANGENT';return true}}
   const lockedFloor=scpRaycastFloor(obj,state.x,state.z,Math.min(8,dist));
   if(lockedFloor)state.locked=false;
   else{
@@ -1045,7 +1046,7 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
   if(score>bestScore){bestScore=score;best={x:vx,z:vz,amount,nx,nz}}
  }
  if(!best){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_WAITING_FOR_FLOOR';return false}
- p.x=best.nx;p.z=best.nz;if(!best.direct){state.x=best.x;state.z=best.z;state.locked=true}velocity.set(best.x*speed,0,best.z*speed);
+ p.x=best.nx;p.z=best.nz;if(!best.direct){state.x=best.x;state.z=best.z;state.locked=true;state.lockPending=true}velocity.set(best.x*speed,0,best.z*speed);
  turnSCPTowardMove(obj,velocity,fd);
  ud.navigationMode=targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT';
  return true;
