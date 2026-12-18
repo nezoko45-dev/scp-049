@@ -1076,7 +1076,6 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
   const rx=Math.sin(state.recoveryHeading),rz=Math.cos(state.recoveryHeading),amount=Math.min(step,Math.max(.08,dist)),nx=p.x+rx*amount,nz=p.z+rz*amount,next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){state.recoveryHeading=null;velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='OFF_MASK_RECOVERY_BLOCKED';return false}
   p.x=nx;p.z=nz;velocity.set(rx*speed,0,rz*speed);turnSCPTowardMove(obj,rx,rz,fd,ud);ud.navigationMode='OFF_MASK_RETURN_TO_REMAINING_MASK';
-  if((scpNearestCameraMaskPoint(obj,target,.62)?.distance??Infinity)<.62){state.recoveryHeading=null;state.locked=false;state.sideCommitted=false;state.side=1}
   return true;
  }
  state.recoveryHeading=null;
