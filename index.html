@@ -19,9 +19,20 @@ let scpClippedNavRevision=0;
 let scpClippedNavBuildTimer=0,scpClippedNavBuiltSourceCount=-1;
 function scpBuildFloorMaskTriangleCache(geo){scpFloorMaskTriangles=[];const a=geo?.attributes?.position,ix=geo?.index;if(!a)return;const count=ix?ix.count:a.count;for(let i=0;i+2<count;i+=3){const tri=[];for(let k=0;k<3;k++){const vi=ix?ix.getX(i+k):i+k;tri.push(new T.Vector3().fromBufferAttribute(a,vi))}const q={a:tri[0],b:tri[1],c:tri[2]};q.minX=Math.min(q.a.x,q.b.x,q.c.x);q.maxX=Math.max(q.a.x,q.b.x,q.c.x);q.minZ=Math.min(q.a.z,q.b.z,q.c.z);q.maxZ=Math.max(q.a.z,q.b.z,q.c.z);q.minY=Math.min(q.a.y,q.b.y,q.c.y);q.maxY=Math.max(q.a.y,q.b.y,q.c.y);scpFloorMaskTriangles.push(q)}}
 function scpPointInTriangleXZ(x,z,t){const ax=t.a.x,az=t.a.z,bx=t.b.x,bz=t.b.z,cx=t.c.x,cz=t.c.z,den=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(den)<1e-10)return null;const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/den,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/den,w=1-u-v;return u>=-1e-5&&v>=-1e-5&&w>=-1e-5?{u,v,w}:null}
-function scpFloorMaskPointAt(x,z,level){for(const t of scpFloorMaskTriangles){if(x<t.minX-1e-5||x>t.maxX+1e-5||z<t.minZ-1e-5||z>t.maxZ+1e-5||level<t.minY-.9||level>t.maxY+.9)continue;const q=scpPointInTriangleXZ(x,z,t);if(!q)continue;const y=q.u*t.a.y+q.v*t.b.y+q.w*t.c.y;if(Math.abs(y-level)<=.9)return {point:new T.Vector3(x,y,z),walkable:true}}return null}
+
+let scpGeneratedMaskPositions=null,scpGeneratedMaskRevision=-1;
+function scpBuildGeneratedMaskPositions(){
+ if(scpGeneratedMaskPositions&&scpGeneratedMaskRevision===scpClippedNavRevision)return scpGeneratedMaskPositions;
+ const points=[],cell=.16,grid=new Map(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
+ for(const t of scpFloorMaskTriangles){const e=Math.max(Math.hypot(t.a.x-t.b.x,t.a.y-t.b.y,t.a.z-t.b.z),Math.hypot(t.b.x-t.c.x,t.b.y-t.c.y,t.b.z-t.c.z),Math.hypot(t.c.x-t.a.x,t.c.y-t.a.y,t.c.z-t.a.z)),n=Math.max(1,Math.ceil(e/cell));for(let u=0;u<=n;u++)for(let v=0;v<=n-u;v++){const b=u/n,c=v/n,d=1-b-c;add(t.a.x*d+t.b.x*b+t.c.x*c,t.a.y*d+t.b.y*b+t.c.y*c,t.a.z*d+t.b.z*b+t.c.z*c)}}
+ scpGeneratedMaskRevision=scpClippedNavRevision;scpGeneratedMaskPositions={points,grid,cell};return scpGeneratedMaskPositions;
+}
+function scpGeneratedMaskPointAt(x,z,level,maxDistance=.24){const idx=scpBuildGeneratedMaskPositions(),cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<.9&&d<bd){bd=d;best={point:new T.Vector3(q.x,q.y,q.z),x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
+function scpMaskTargetRayClear(x1,z1,x2,z2,level){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!scpGeneratedMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.24))return false}return true}
+
+function scpFloorMaskPointAt(x,z,level){return scpGeneratedMaskPointAt(x,z,level,.24);}
 function scpFloorMaskReach(obj,dx,dz,reach,level){const p=obj.position,steps=Math.max(1,Math.ceil(reach/.12));let last=null;for(let i=1;i<=steps;i++){const d=reach*i/steps,hit=scpFloorMaskPointAt(p.x+dx*d,p.z+dz*d,level);if(!hit)break;last=hit}return last}
-function scpFloorMaskSegmentClear(x1,z1,x2,z2,level,spacing=.14){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/spacing));for(let i=1;i<=n;i++){const t=i/n;if(!scpFloorMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level))return false}return true}
+function scpFloorMaskSegmentClear(x1,z1,x2,z2,level,spacing=.14){return scpMaskTargetRayClear(x1,z1,x2,z2,level);}
 function scpClosestPointOnMaskEdge(x,z,a,b){const dx=b.x-a.x,dz=b.z-a.z,len=dx*dx+dz*dz,t=len>1e-10?T.MathUtils.clamp(((x-a.x)*dx+(z-a.z)*dz)/len,0,1):0;return {x:a.x+dx*t,z:a.z+dz*t}}
 function scpRebuildJoinedFloorMask(){
  const positions=[],indices=[],weld=new Map();
@@ -1031,23 +1042,7 @@ function scpFindObstacleInMovementCorridor(obj,target,obstacles,radius){
  }
  return best;
 }
-function scpCameraMaskPoints(obj,target){
- const p=obj.position,ud=obj.userData||(obj.userData={}),now=performance.now(),gx=target?.position?.x??target?.x??p.x,gz=target?.position?.z??target?.z??p.z,cache=ud.cameraMaskCache;
- if(cache&&now-cache.at<180&&Math.hypot(cache.goal.x-gx,cache.goal.z-gz)<1.2)return cache.points;
- const cam=ud.maskPerspectiveCamera||(ud.maskPerspectiveCamera=new T.PerspectiveCamera(100,1.35,.08,68));
- cam.position.set(p.x,p.y+1.65,p.z);cam.lookAt(gx,target?.position?.y??target?.y??p.y,gz);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const points=[],step=.05;
- for(const t of scpFloorMaskTriangles){
-  const pa=t.a,pb=t.b,pc=t.c,A=pa.clone().project(cam),B=pb.clone().project(cam),C=pc.clone().project(cam),area=(B.y-C.y)*(A.x-C.x)+(C.x-B.x)*(A.y-C.y);if(Math.abs(area)<1e-8)continue;
-  if(A.z>1&&B.z>1&&C.z>1||A.z< -1&&B.z< -1&&C.z< -1)continue;
-  const x0=Math.max(-1,Math.min(A.x,B.x,C.x)),x1=Math.min(1,Math.max(A.x,B.x,C.x)),y0=Math.max(-1,Math.min(A.y,B.y,C.y)),y1=Math.min(1,Math.max(A.y,B.y,C.y));
-  for(let sy=Math.ceil(y0/step)*step;sy<=y1;sy+=step)for(let sx=Math.ceil(x0/step)*step;sx<=x1;sx+=step){
-   const u=((B.y-C.y)*(sx-C.x)+(C.x-B.x)*(sy-C.y))/area,v=((C.y-A.y)*(sx-C.x)+(A.x-C.x)*(sy-C.y))/area,w=1-u-v;if(u<-.002||v<-.002||w<-.002)continue;
-   const q=pa.clone().multiplyScalar(u).addScaledVector(pb,v).addScaledVector(pc,w);if(Math.abs(q.y-p.y)>2.2)continue;if(q.clone().project(cam).z< -1||q.clone().project(cam).z>1)continue;points.push({x:q.x,y:q.y,z:q.z});
-  }
- }
- ud.cameraMaskCache={at:now,goal:{x:gx,z:gz},points};return points;
-}
+function scpCameraMaskPoints(obj,target){return scpBuildGeneratedMaskPositions().points;}
 function scpNearestCameraMaskPoint(obj,target,maxDistance=5.5){
  const p=obj.position;let best=null,bestD=Infinity;for(const q of scpCameraMaskPoints(obj,target)){const d=Math.hypot(q.x-p.x,q.z-p.z)+Math.abs(q.y-p.y)*.35;if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
 }
@@ -1068,7 +1063,7 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  const underfoot=state.maskOn;
   const targetAngle=Math.atan2(gx,gz);
   const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
-  const directMaskClear=underfoot&&scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,level);
+  const directMaskClear=underfoot&&scpMaskTargetRayClear(p.x,p.z,target.position.x,target.position.z,level)&&scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,level);
   const frontMissing=!directMaskClear;
  if(!underfoot){
   if(state.recoveryHeading===undefined)state.recoveryHeading=null;
