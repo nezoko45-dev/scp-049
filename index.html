@@ -1053,7 +1053,8 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
  target=getNPCStairTarget(obj,target);
- const targetOnMask=!!scpGeneratedMaskPointAt(target.position.x,target.position.z,scp3DLevel(p.y),.24),targetMaskPoint=targetOnMask?null:scpNearestGeneratedMaskPoint(target.position.x,target.position.z,scp3DLevel(p.y),8),navTargetX=targetOnMask?target.position.x:(targetMaskPoint?.x??target.position.x),navTargetZ=targetOnMask?target.position.z:(targetMaskPoint?.z??target.position.z);\n const dx=navTargetX-p.x,dz=navTargetZ-p.z,dist=Math.hypot(dx,dz);
+ const targetOnMask=!!scpGeneratedMaskPointAt(target.position.x,target.position.z,scp3DLevel(p.y),.24),targetMaskPoint=targetOnMask?null:scpNearestGeneratedMaskPoint(target.position.x,target.position.z,scp3DLevel(p.y),8),navTargetX=targetOnMask?target.position.x:(targetMaskPoint?.x??target.position.x),navTargetZ=targetOnMask?target.position.z:(targetMaskPoint?.z??target.position.z);
+ const dx=navTargetX-p.x,dz=navTargetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
  const gx=dx/dist,gz=dz/dist,targetHit=scpFindObstacleInMovementCorridor(obj,target,obstacles,radius);
  const state=ud.floorGeometryLock||(ud.floorGeometryLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
