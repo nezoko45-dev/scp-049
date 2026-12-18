@@ -1043,7 +1043,9 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  if(state.locked){
   if(state.lockPending){state.lockPending=false;const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested),nx=p.x+state.x*step,nz=p.z+state.z*step,next={x:nx,y:p.y,z:nz};if(scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&scpNPCMovementSweepClear(p,next,obstacles,radius,obj)&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))){p.x=nx;p.z=nz;velocity.set(state.x*speed,0,state.z*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode='RAYCAST_LOCKED_TANGENT';return true}}
   const lockedFloor=scpRaycastFloor(obj,state.x,state.z,Math.min(8,dist));
-  if(lockedFloor)state.locked=false;
+  // A forward slanted ray may hit the mask farther ahead; release the heading
+  // lock only when the vertical center probe confirms the actor is back on it.
+  if(underfoot)state.locked=false;
   else{
    const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested),reach=Math.max(.18,Math.hypot(lockedFloor?.point?.x-p.x||requested*state.x,lockedFloor?.point?.z-p.z||requested*state.z)),amount=Math.min(step,requested,reach),nx=p.x+state.x*amount,nz=p.z+state.z*amount,next={x:nx,y:p.y,z:nz};
    if(amount>.001&&scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&scpNPCMovementSweepClear(p,next,obstacles,radius,obj)&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))){p.x=nx;p.z=nz;velocity.set(state.x*speed,0,state.z*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode='RAYCAST_LOCKED_TANGENT';return true}
