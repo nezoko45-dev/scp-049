@@ -10,20 +10,26 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 // Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
 let scpClippedNavRegions=[];
-let scpFloorMaskMeshes=[];let scpFloorMasksVisible=false;
+let scpFloorMaskMeshes=[];let scpFloorMasksVisible=false;let scpFloorMaskTriangles=[];
 let scpClippedNavLayers=[];
 let scpClippedNavBoundaryEdges=[];
 let scpClippedNavTriangles=[];
 let scpClippedNavSignature='';
 let scpClippedNavRevision=0;
 let scpClippedNavBuildTimer=0,scpClippedNavBuiltSourceCount=-1;
+function scpBuildFloorMaskTriangleCache(geo){scpFloorMaskTriangles=[];const a=geo?.attributes?.position,ix=geo?.index;if(!a)return;const count=ix?ix.count:a.count;for(let i=0;i+2<count;i+=3){const tri=[];for(let k=0;k<3;k++){const vi=ix?ix.getX(i+k):i+k;tri.push(new T.Vector3().fromBufferAttribute(a,vi))}const q={a:tri[0],b:tri[1],c:tri[2]};q.minX=Math.min(q.a.x,q.b.x,q.c.x);q.maxX=Math.max(q.a.x,q.b.x,q.c.x);q.minZ=Math.min(q.a.z,q.b.z,q.c.z);q.maxZ=Math.max(q.a.z,q.b.z,q.c.z);q.minY=Math.min(q.a.y,q.b.y,q.c.y);q.maxY=Math.max(q.a.y,q.b.y,q.c.y);scpFloorMaskTriangles.push(q)}}
+function scpPointInTriangleXZ(x,z,t){const ax=t.a.x,az=t.a.z,bx=t.b.x,bz=t.b.z,cx=t.c.x,cz=t.c.z,den=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(den)<1e-10)return null;const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/den,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/den,w=1-u-v;return u>=-1e-5&&v>=-1e-5&&w>=-1e-5?{u,v,w}:null}
+function scpFloorMaskPointAt(x,z,level){for(const t of scpFloorMaskTriangles){if(x<t.minX-1e-5||x>t.maxX+1e-5||z<t.minZ-1e-5||z>t.maxZ+1e-5||level<t.minY-.9||level>t.maxY+.9)continue;const q=scpPointInTriangleXZ(x,z,t);if(!q)continue;const y=q.u*t.a.y+q.v*t.b.y+q.w*t.c.y;if(Math.abs(y-level)<=.9)return {point:new T.Vector3(x,y,z),walkable:true}}return null}
+function scpFloorMaskReach(obj,dx,dz,reach,level){const p=obj.position,steps=Math.max(1,Math.ceil(reach/.12));let last=null;for(let i=1;i<=steps;i++){const d=reach*i/steps,hit=scpFloorMaskPointAt(p.x+dx*d,p.z+dz*d,level);if(!hit)break;last=hit}return last}
+function scpFloorMaskSegmentClear(x1,z1,x2,z2,level,spacing=.14){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/spacing));for(let i=1;i<=n;i++){const t=i/n;if(!scpFloorMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level))return false}return true}
+function scpClosestPointOnMaskEdge(x,z,a,b){const dx=b.x-a.x,dz=b.z-a.z,len=dx*dx+dz*dz,t=len>1e-10?T.MathUtils.clamp(((x-a.x)*dx+(z-a.z)*dz)/len,0,1):0;return {x:a.x+dx*t,z:a.z+dz*t}}
 function scpRebuildJoinedFloorMask(){
  const positions=[],indices=[],weld=new Map();
  for(const mesh of scpFloorMaskMeshes){mesh.updateWorldMatrix(true,false);const a=mesh.geometry.attributes.position,v=new T.Vector3(),ix=mesh.geometry.index,baseMap=[];for(let i=0;i<a.count;i++){v.fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld);const key=[v.x,v.y,v.z].map(n=>Math.round(n*1e4)).join(',');let id=weld.get(key);if(id===undefined){id=positions.length/3;weld.set(key,id);positions.push(v.x,v.y,v.z)}baseMap.push(id)}if(ix)for(let i=0;i<ix.count;i++)indices.push(baseMap[ix.getX(i)]);else for(const id of baseMap)indices.push(id)}
  if(!positions.length)return;const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();
  for(const mesh of scpFloorMaskMeshes){scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose()}
  const joined=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:scpFloorMasksVisible?.32:0,depthWrite:false}));
- joined.name='SCP_SingleGroundPlane_WithCutouts';Object.assign(joined.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});joined.frustumCulled=false;scene.add(joined);scpFloorMaskMeshes.length=0;scpFloorMaskMeshes.push(joined);
+ joined.name='SCP_SingleGroundPlane_WithCutouts';Object.assign(joined.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});joined.frustumCulled=false;scene.add(joined);scpFloorMaskMeshes.length=0;scpFloorMaskMeshes.push(joined);scpBuildFloorMaskTriangleCache(geo);
 }
 function scheduleSCPClippedNavBuild(){
  clearTimeout(scpClippedNavBuildTimer);
@@ -1005,15 +1011,6 @@ function scpWallSurfaceTrace(obj,target,obstacles,radius,viewCam,clipped=false){
  ud.randomRouteCheckAt=clock+180;ud.wallTracePoint=best;ud.navigationMode='local-random-avoidance-sampling';
  return {x:best.x-p.x,z:best.z-p.z,point:best,obstacle:best.source||null};
 }
-const scpNavigationRaycaster=new T.Raycaster();
-function scpRaycastFloor(obj,dx,dz,reach){
- const p=obj.position,origin=new T.Vector3(p.x,p.y+1.35,p.z);
- scpNavigationRaycaster.set(origin,new T.Vector3(dx,-.4,dz).normalize());
- scpNavigationRaycaster.near=0;scpNavigationRaycaster.far=Math.max(4.2,reach*1.6);
- return scpNavigationRaycaster.intersectObjects(scpFloorMaskMeshes,false)[0]||null;
-}
-function scpFloorMaskPointAt(x,z,level){const ray=scpNavigationRaycaster;ray.set(new T.Vector3(x,level+3,z),new T.Vector3(0,-1,0));ray.near=0;ray.far=7;const hits=ray.intersectObjects(scpFloorMaskMeshes,false);return hits.find(h=>Math.abs(h.point.y-level)<.9)||null}
-function scpFloorMaskSegmentClear(x1,z1,x2,z2,level,spacing=.14){const distance=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(distance/spacing));for(let i=1;i<=steps;i++){const t=i/steps;if(!scpFloorMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level))return false}return true}
 function scpRaycastTarget(obj,target,obstacles,radius){
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
@@ -1034,12 +1031,8 @@ function scpRaycastTarget(obj,target,obstacles,radius){
  }
  return best;
 }
-function scpFindNearestRemainingMaskPoint(x,z,level,maxDistance=5.5){
- let best=null,bestD=Infinity;
- for(let i=0;i<36;i++){const a=i*Math.PI*2/36,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const hit=scpFloorMaskPointAt(x+dx*d,z+dz*d,level);if(hit){if(d<bestD){bestD=d;best={x:hit.point.x,z:hit.point.z,distance:d}}break}}}
- return best;
-}
-function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
+function scpFindNearestRemainingMaskPoint(x,z,level,maxDistance=5.5){let best=null,bestD=Infinity;for(const t of scpFloorMaskTriangles){if(level<t.minY-.9||level>t.maxY+.9)continue;const inside=scpPointInTriangleXZ(x,z,t),candidates=inside?[{x,z}]:[scpClosestPointOnMaskEdge(x,z,t.a,t.b),scpClosestPointOnMaskEdge(x,z,t.b,t.c),scpClosestPointOnMaskEdge(x,z,t.c,t.a)];for(const q of candidates){const d=Math.hypot(q.x-x,q.z-z);if(d<bestD&&d<=maxDistance&&scpFloorMaskPointAt(q.x,q.z,level)){bestD=d;best={x:q.x,z:q.z,distance:d}}}}return best}
+function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
@@ -1071,7 +1064,7 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  // Once a left/right tangent has been selected, keep that exact heading while
  // the ring still sees the cutout or the center probe is off the walkable mask.
  if(state.sideCommitted&&frontMissing){
-  if(moveHeading(state.x,state.z,'RAYCAST_SIDE_LOCKED'))return true;
+  if(moveHeading(state.x,state.z,'GEOMETRY_SIDE_LOCKED'))return true;
   // A blocked committed side is abandoned; the opposite side is tried on the
   // next frame, never evaluated simultaneously with the failed side.
   state.sideCommitted=false;state.locked=false;state.side=-(state.side||1);
@@ -1079,12 +1072,12 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  if(state.locked){
   if(!targetHit&&directMaskClear){state.locked=false;state.lockPending=false}
   else{
-   if(moveHeading(state.x,state.z,'RAYCAST_LOCKED_TANGENT'))return true;
-   velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_LOCKED_BLOCKED';return false;
+   if(moveHeading(state.x,state.z,'GEOMETRY_LOCKED_TANGENT'))return true;
+   velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='GEOMETRY_LOCKED_BLOCKED';return false;
   }
  }
  const dirs=[];
- if(!frontMissing&&!targetHit&&scpRaycastFloor(obj,gx,gz,Math.min(8,dist)))dirs.push({x:gx,z:gz,direct:true});
+ if(!frontMissing&&!targetHit&&scpFloorMaskReach(obj,gx,gz,Math.min(8,dist),level))dirs.push({x:gx,z:gz,direct:true});
  if(!frontMissing&&targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
  // Choose one tangent side, validate it, and only then commit. If it fails,
  // flip the side and retry on a later frame.
@@ -1105,7 +1098,7 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  let best=null,bestScore=-Infinity;
  for(const v of dirs){
   const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
-  const floor=scpRaycastFloor(obj,vx,vz,requested);if(!floor)continue;
+  const floor=scpFloorMaskReach(obj,vx,vz,requested,scp3DLevel(p.y));if(!floor)continue;
   const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z));
   const amount=Math.min(step,requested,reach),nx=p.x+vx*amount,nz=p.z+vz*amount,next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
@@ -1113,8 +1106,8 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
   if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz,direct:!!v.direct,sideTangent:!!v.sideTangent};
  }
  if(!best){
-  if(selectingSide){state.side=-side;ud.navigationMode='RAYCAST_TRY_OTHER_SIDE'}
-  velocity.multiplyScalar(Math.exp(-6*fd));if(!selectingSide)ud.navigationMode='RAYCAST_WAITING_FOR_FLOOR';return false;
+  if(selectingSide){state.side=-side;ud.navigationMode='GEOMETRY_TRY_OTHER_SIDE'}
+  velocity.multiplyScalar(Math.exp(-6*fd));if(!selectingSide)ud.navigationMode='GEOMETRY_WAITING_FOR_FLOOR';return false;
  }
  p.x=best.nx;p.z=best.nz;
  if(best.sideTangent){
@@ -1125,12 +1118,12 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  }else{state.locked=false;state.lockPending=false;state.sideCommitted=false}
  const vx=best.x,vz=best.z;
  velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);
- ud.navigationMode=best.sideTangent?'RAYCAST_SIDE_SELECTED':(targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT');
+ ud.navigationMode=best.sideTangent?'GEOMETRY_SIDE_SELECTED':(targetHit?'GEOMETRY_TANGENT':'GEOMETRY_DIRECT');
  return true;
 }
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y),velocity=ud.velocity||(ud.velocity=new T.Vector3());
- return scpMoveByFloorRaycast(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
+ return scpMoveByFloorGeometry(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
  let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.18){
   ud.scpVisibleMeshLastTriangleId=ud.scpVisibleMeshWaypointTriangleId??ud.scpVisibleMeshLastTriangleId;
@@ -1306,7 +1299,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  if(!ud.scpCandidateScan&&!ud.scpVisibleMeshScan){cam.rotation.copy(viewCam.rotation)}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
- return scpMoveByFloorRaycast(obj,target,speed,fd,obstacles,radius,viewCam,cam,false);
+ return scpMoveByFloorGeometry(obj,target,speed,fd,obstacles,radius,viewCam,cam,false);
  const direct=false; // Legacy candidate navigation is bypassed; movement uses live empty screen space.
  if(mainChaser&&scpClippedNavTriangles.length)return moveSCPByVisibleClippedMesh(obj,target,speed,fd,obstacles,radius,cam,viewCam);
  if(direct){ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null}
