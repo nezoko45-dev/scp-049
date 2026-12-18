@@ -40,7 +40,7 @@ function scpClippedNavHull(points){
  for(let i=points.length-1;i>=0;i--){const p=points[i];while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=1e-7)hi.pop();hi.push(p)}
  lo.pop();hi.pop();return lo.concat(hi);
 }
-const SCP_NAV_OBSTACLE_CLEARANCE=.35;
+const SCP_NAV_OBSTACLE_CLEARANCE=.08;
 function scpClippedNavFootprint(mesh){
  mesh.updateMatrixWorld(true);const g=mesh.geometry;if(!g)return null;const pos=g.attributes.position;if(!pos)return null;
  const idx=g.index,triCount=idx?Math.floor(idx.count/3):Math.floor(pos.count/3),triangles=[],allPoints=[];
