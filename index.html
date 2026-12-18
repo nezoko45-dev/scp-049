@@ -3450,24 +3450,22 @@ function moveSCPPolygonAI(obj,target,speed,dt){
  ud.nearestWallDistance=nearestWallDistance;
  ud.targetDistance=goalDistance;
  ud.wallTangentVector||(ud.wallTangentVector=new T.Vector2());
+ let bestTangent=null;
  if(nearestWallPoint){
   const wallLength=Math.hypot(nearestWallPoint.x,nearestWallPoint.z)||1;
   ud.wallRay.set(nearestWallPoint.x/wallLength,nearestWallPoint.z/wallLength);
-  // The nearest wall determines the side dynamically. Choose its tangent that
-  // keeps SCP moving toward the target, and switch sides when another wall is nearer.
-  const tx=-ud.wallRay.y,tz=ud.wallRay.x;
-  let bestTangent=null,bestTangentScore=-Infinity;
-  for(const sign of [-1,1]){
-   const vx=tx*sign,vz=tz*sign,probe=Math.max(1.2,Math.min(2.5,speed*.6));
-   if(!scpBridgeClear(p.x,p.z,p.x+vx*probe,p.z+vz*probe,radius))continue;
-   const progress=goalDistance-Math.hypot(target.position.x-(p.x+vx*probe),target.position.z-(p.z+vz*probe));
-   const score=progress+(ud.wallRaySide===sign?.12:0);
-   if(score>bestTangentScore){bestTangentScore=score;bestTangent={x:vx,z:vz,side:sign}}
+  // Commit to one tangent side; only test the opposite after the locked side fails.
+  const tx=-ud.wallRay.y,tz=ud.wallRay.x,probe=Math.max(1.2,Math.min(2.5,speed*.6));
+  if(!ud.wallRaySide)ud.wallRaySide=1;
+  let vx=tx*ud.wallRaySide,vz=tz*ud.wallRaySide;
+  if(!scpBridgeClear(p.x,p.z,p.x+vx*probe,p.z+vz*probe,radius)){
+   ud.wallRaySide=-ud.wallRaySide;vx=tx*ud.wallRaySide;vz=tz*ud.wallRaySide;
   }
-  if(bestTangent){
-   ud.wallTangentVector.set(bestTangent.x,bestTangent.z).normalize();
-   ud.wallRaySide=bestTangent.side;
+  if(scpBridgeClear(p.x,p.z,p.x+vx*probe,p.z+vz*probe,radius)){
+   bestTangent={x:vx,z:vz,side:ud.wallRaySide};
+   ud.wallTangentVector.set(vx,vz).normalize();
   }
+ }
   // Test beyond the visible wall edge. If a short tangent step reaches a
   // point with clear LOS to the target, head for that opening instead of
   // continuing to trace the wall indefinitely.
