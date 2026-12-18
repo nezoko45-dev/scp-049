@@ -142,6 +142,16 @@ function scpClippedNavBuild(){
    const rampMask=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:0,depthWrite:false}));
    rampMask.name='SCP_Stair_Continuous_Navigation_Mask';rampMask.userData.navigationFloorMask=true;rampMask.userData.navigationOnly=true;rampMask.userData.noCollision=true;rampMask.userData.raycastOnly=true;rampMask.frustumCulled=false;scene.add(rampMask);scpFloorMaskMeshes.push(rampMask);
   }
+  // Fill the entire upper stair landing with a flat mask, overlapping the ramp
+  // so the top transition is continuous and the mask reaches the full platform.
+  for(const stair of scp3DStairs||[]){
+   const x0=(stair.minX+stair.maxX)*.5,topZ=stair.minZ+12.6-0.6;
+   const halfW=2.4,halfD=1.6,y=stair.toY+.045;
+   const positions=[x0-halfW,y,topZ-halfD,x0+halfW,y,topZ-halfD,x0+halfW,y,topZ+halfD,x0-halfW,y,topZ+halfD];
+   const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex([0,2,1,0,3,2]);geo.computeVertexNormals();
+   const landingMask=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:0,depthWrite:false}));
+   landingMask.name='SCP_Stair_Top_Landing_Navigation_Mask';landingMask.userData.navigationFloorMask=true;landingMask.userData.navigationOnly=true;landingMask.userData.noCollision=true;landingMask.userData.raycastOnly=true;landingMask.frustumCulled=false;scene.add(landingMask);scpFloorMaskMeshes.push(landingMask);
+  }
   scpRebuildJoinedFloorMask();
   scpClippedNavRegions=scpClippedNavLayers.find(l=>l.level===0)?.regions||[];
  scpClippedNavTriangles=[];
