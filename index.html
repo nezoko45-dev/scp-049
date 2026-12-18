@@ -1030,64 +1030,73 @@ function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debu
  const dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
  const gx=dx/dist,gz=dz/dist,targetHit=scpRaycastTarget(obj,target,obstacles,radius);
- const state=ud.floorRayLock||(ud.floorRayLock={x:0,z:0,locked:false,side:1});
- const ring=scpFloorMaskRing(obj,Math.max(.92,radius+.42),16);
- const underfoot=ring.center;
+ const state=ud.floorRayLock||(ud.floorRayLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
+ const ring=scpFloorMaskRing(obj,Math.max(.92,radius+.42),16),underfoot=ring.center;
  const targetAngle=Math.atan2(gx,gz);
  const frontMissing=ring.samples.some(s=>!s.hit&&Math.abs(Math.atan2(Math.sin(s.angle-targetAngle),Math.cos(s.angle-targetAngle)))<Math.PI*.39);
- let earlyTangent=null;
- if(frontMissing){
-  const tangentAngle=targetAngle+((state.side||1)*Math.PI*.5);
-  earlyTangent={x:Math.sin(tangentAngle),z:Math.cos(tangentAngle)};
+ const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
+ const moveHeading=(vx,vz,mode)=>{
+  const nx=p.x+vx*step,nz=p.z+vz*step,next={x:nx,y:p.y,z:nz};
+  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))return false;
+  p.x=nx;p.z=nz;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode=mode;return true;
+ };
+ // Once a left/right tangent has been selected, keep that exact heading while
+ // the ring still sees the cutout or the center probe is off the walkable mask.
+ if(state.sideCommitted&&(frontMissing||!underfoot)){
+  if(moveHeading(state.x,state.z,'RAYCAST_SIDE_LOCKED'))return true;
+  // A blocked committed side is abandoned; the opposite side is tried on the
+  // next frame, never evaluated simultaneously with the failed side.
+  state.sideCommitted=false;state.locked=false;state.side=-(state.side||1);
  }
  if(state.locked){
-  if(state.lockPending){state.lockPending=false;const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested),nx=p.x+state.x*step,nz=p.z+state.z*step,next={x:nx,y:p.y,z:nz};if(scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&scpNPCMovementSweepClear(p,next,obstacles,radius,obj)&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))){p.x=nx;p.z=nz;velocity.set(state.x*speed,0,state.z*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode='RAYCAST_LOCKED_TANGENT';return true}}
-  const lockedFloor=scpRaycastFloor(obj,state.x,state.z,Math.min(8,dist));
-  // A forward slanted ray may hit the mask farther ahead; release the heading
-  // lock only when the vertical center probe confirms the actor is back on it.
-  if(underfoot)state.locked=false;
+  if(underfoot){state.locked=false;state.lockPending=false}
   else{
-   const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested),reach=Math.max(.18,Math.hypot(lockedFloor?.point?.x-p.x||requested*state.x,lockedFloor?.point?.z-p.z||requested*state.z)),amount=Math.min(step,requested,reach),nx=p.x+state.x*amount,nz=p.z+state.z*amount,next={x:nx,y:p.y,z:nz};
-   if(amount>.001&&scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)&&scpNPCMovementSweepClear(p,next,obstacles,radius,obj)&&(!clipped||scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))){p.x=nx;p.z=nz;velocity.set(state.x*speed,0,state.z*speed);turnSCPTowardMove(obj,velocity,fd);ud.navigationMode='RAYCAST_LOCKED_TANGENT';return true}
+   if(moveHeading(state.x,state.z,'RAYCAST_LOCKED_TANGENT'))return true;
    velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_LOCKED_BLOCKED';return false;
   }
  }
  const dirs=[];
- // The full ring detects a missing navmesh edge before the body reaches it.
- // While still on-mask, commit only to the remembered tangent side for early
- // steering; the heading becomes hard-locked only after the center probe misses.
- if(earlyTangent)dirs.push({...earlyTangent,earlyTangent:true});
  if(!frontMissing&&!targetHit&&scpRaycastFloor(obj,gx,gz,Math.min(8,dist)))dirs.push({x:gx,z:gz,direct:true});
- if(!earlyTangent&&targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
- const base=Math.atan2(gz,gx);
- const offsets=earlyTangent?[35,65,90]:[35,-35,65,-65,90,-90,125,-125,155,-155,180];
- for(const deg of offsets){
-  const a=base+deg*Math.PI/180;dirs.push({x:Math.cos(a),z:Math.sin(a)});
+ if(!frontMissing&&targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
+ // Choose one tangent side, validate it, and only then commit. If it fails,
+ // flip the side and retry on a later frame.
+ const selectingSide=frontMissing||!!targetHit;
+ const side=state.side||1;
+ if(selectingSide){
+  const tx=Math.sin(targetAngle+side*Math.PI*.5),tz=Math.cos(targetAngle+side*Math.PI*.5);
+  for(const deg of [0,20,40,60]){
+   const blend=deg*Math.PI/180,vx=tx*Math.cos(blend)+gx*Math.sin(blend),vz=tz*Math.cos(blend)+gz*Math.sin(blend),len=Math.hypot(vx,vz)||1;
+   dirs.push({x:vx/len,z:vz/len,sideTangent:true,side});
+  }
+ }else{
+  const base=Math.atan2(gz,gx);
+  for(const deg of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
+   const angle=base+deg*Math.PI/180;dirs.push({x:Math.cos(angle),z:Math.sin(angle)});
+  }
  }
  let best=null,bestScore=-Infinity;
- const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
  for(const v of dirs){
   const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
   const floor=scpRaycastFloor(obj,vx,vz,requested);if(!floor)continue;
   const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z));
-  const amount=Math.min(step,requested,reach),nx=p.x+vx*amount,nz=p.z+vz*amount;
-  const next={x:nx,y:p.y,z:nz};
+  const amount=Math.min(step,requested,reach),nx=p.x+vx*amount,nz=p.z+vz*amount,next={x:nx,y:p.y,z:nz};
   if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-  const progress=vx*gx+vz*gz,score=progress*2.5+amount*.22+(v.direct?0.12:0)+(v.earlyTangent?1.35:0);
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz,amount,nx,nz}}
+  const progress=vx*gx+vz*gz,score=progress*2.5+amount*.22+(v.direct?.12:0)+(v.sideTangent?1.35:0);
+  if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz,direct:!!v.direct,sideTangent:!!v.sideTangent};
  }
- if(!best){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='RAYCAST_WAITING_FOR_FLOOR';return false}
+ if(!best){
+  if(selectingSide){state.side=-side;ud.navigationMode='RAYCAST_TRY_OTHER_SIDE'}
+  velocity.multiplyScalar(Math.exp(-6*fd));if(!selectingSide)ud.navigationMode='RAYCAST_WAITING_FOR_FLOOR';return false;
+ }
  p.x=best.nx;p.z=best.nz;
- if(!best.direct){
-  state.x=best.x;state.z=best.z;
-  // Keep steering responsive while the center ray is still on the mask.
-  // Only lock traversal direction after the actor actually loses the mask.
+ if(best.sideTangent){
+  state.x=best.x;state.z=best.z;state.side=side;state.sideCommitted=true;
   state.locked=!underfoot;state.lockPending=state.locked;
-  if(frontMissing&&best.earlyTangent)state.side=state.side||1;
- }else{state.locked=false;state.lockPending=false}
- velocity.set(best.x*speed,0,best.z*speed);
- turnSCPTowardMove(obj,velocity,fd);
- ud.navigationMode=targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT';
+ }else if(!best.direct){
+  state.x=best.x;state.z=best.z;state.locked=!underfoot;state.lockPending=state.locked;
+ }else{state.locked=false;state.lockPending=false;state.sideCommitted=false}
+ velocity.set(best.x*speed,0,best.z*speed);turnSCPTowardMove(obj,velocity,fd);
+ ud.navigationMode=best.sideTangent?'RAYCAST_SIDE_SELECTED':(targetHit?'RAYCAST_TANGENT':'RAYCAST_DIRECT');
  return true;
 }
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
