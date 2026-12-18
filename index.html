@@ -3504,7 +3504,6 @@ function moveSCPPolygonAI(obj,target,speed,dt){
     ud.wallEndDirection.set(endRoute.x/length,endRoute.z/length);
    }else ud.wallEndDirection=null;
   }else ud.wallEndDirection=null;
- }
  // When the target ray is blocked, use the nearest-wall tangent as the steering
  // ray. The wall scan itself remains active even when the wall is far away.
  if(losBlocked&&nearestWall&&ud.wallTangentVector.lengthSq()>.001&&!ud.bypassVector){
