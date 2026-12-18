@@ -1061,7 +1061,11 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
  const gx=dx/dist,gz=dz/dist,targetHit=scpFindObstacleInMovementCorridor(obj,target,obstacles,radius);
  const state=ud.floorGeometryLock||(ud.floorGeometryLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
- const level=scp3DLevel(p.y),cameraMaskPoint=scpNearestCameraMaskPoint(obj,target,.62),underfoot=!!cameraMaskPoint&&cameraMaskPoint.distance<.62;
+ const level=scp3DLevel(p.y),cameraMaskPoint=scpNearestCameraMaskPoint(obj,target,1.5),rawOnMask=!!cameraMaskPoint&&cameraMaskPoint.distance<.62;
+ if(state.maskOn===undefined)state.maskOn=rawOnMask;
+ if(rawOnMask){state.maskHitFrames=(state.maskHitFrames||0)+1;state.maskMissFrames=0;if(state.maskHitFrames>=2)state.maskOn=true}
+ else{state.maskMissFrames=(state.maskMissFrames||0)+1;state.maskHitFrames=0;if(state.maskMissFrames>=4)state.maskOn=false}
+ const underfoot=state.maskOn;
   const targetAngle=Math.atan2(gx,gz);
   const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
   const directMaskClear=underfoot&&scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,level);
@@ -1083,14 +1087,14 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  };
  // Once a tangent has been selected, keep that heading while the movement corridor remains blocked by the cutout.
  if(state.sideCommitted&&frontMissing){
-  if(moveHeading(state.x,state.z,'GEOMETRY_SIDE_LOCKED'))return true;
-  // A blocked committed side is abandoned; the opposite side is tried on the
-  // next frame, never evaluated simultaneously with the failed side.
-  state.sideCommitted=false;state.locked=false;state.side=-(state.side||1);
+  if(moveHeading(state.x,state.z,'GEOMETRY_SIDE_LOCKED')){state.sideFailFrames=0;return true}
+  state.sideFailFrames=(state.sideFailFrames||0)+1;
+  if(state.sideFailFrames<4){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='GEOMETRY_SIDE_HELD_AFTER_TRANSIENT_BLOCK';return false}
+  state.sideCommitted=false;state.locked=false;state.side=-(state.side||1);state.sideFailFrames=0;
  }
  if(state.locked){
-  if(!targetHit&&directMaskClear){state.locked=false;state.lockPending=false}
-  else{
+  if(!targetHit&&directMaskClear){state.directClearFrames=(state.directClearFrames||0)+1;if(state.directClearFrames>=3){state.locked=false;state.lockPending=false;state.directClearFrames=0}else{if(moveHeading(state.x,state.z,'GEOMETRY_LOCKED_TANGENT'))return true;velocity.multiplyScalar(Math.exp(-6*fd));return false}}
+  else{state.directClearFrames=0;
    if(moveHeading(state.x,state.z,'GEOMETRY_LOCKED_TANGENT'))return true;
    velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='GEOMETRY_LOCKED_BLOCKED';return false;
   }
@@ -1125,9 +1129,10 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
   if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz,direct:!!v.direct,sideTangent:!!v.sideTangent};
  }
  if(!best){
-  if(selectingSide){state.side=-side;ud.navigationMode='GEOMETRY_TRY_OTHER_SIDE'}
+  if(selectingSide){state.sideFailFrames=(state.sideFailFrames||0)+1;if(state.sideFailFrames>=4){state.side=-side;state.sideFailFrames=0;ud.navigationMode='GEOMETRY_TRY_OTHER_SIDE'}else ud.navigationMode='GEOMETRY_SIDE_HELD_AFTER_TRANSIENT_BLOCK'}
   velocity.multiplyScalar(Math.exp(-6*fd));if(!selectingSide)ud.navigationMode='GEOMETRY_WAITING_FOR_FLOOR';return false;
  }
+ state.sideFailFrames=0;
  p.x=best.nx;p.z=best.nz;
  if(best.sideTangent){
   state.x=best.x;state.z=best.z;state.side=side;state.sideCommitted=true;
