@@ -23,7 +23,7 @@ function scpRebuildJoinedFloorMask(){
  if(!positions.length)return;const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
  for(const mesh of scpFloorMaskMeshes){scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose()}
  const joined=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x55e6ff,side:T.DoubleSide,transparent:true,opacity:scpFloorMasksVisible?.32:0,depthWrite:false}));
- joined.name='SCP_JoinedConnectedCutoutFloorMask';Object.assign(joined.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});joined.frustumCulled=false;scene.add(joined);scpFloorMaskMeshes.length=0;scpFloorMaskMeshes.push(joined);
+ joined.name='SCP_SingleGroundPlane_WithCutouts';Object.assign(joined.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});joined.frustumCulled=false;scene.add(joined);scpFloorMaskMeshes.length=0;scpFloorMaskMeshes.push(joined);
 }
 function scheduleSCPClippedNavBuild(){
  clearTimeout(scpClippedNavBuildTimer);
