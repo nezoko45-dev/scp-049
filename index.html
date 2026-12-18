@@ -10,6 +10,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 // Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
 let scpClippedNavRegions=[];
+let scpFloorMaskMeshes=[];
 let scpClippedNavLayers=[];
 let scpClippedNavBoundaryEdges=[];
 let scpClippedNavTriangles=[];
@@ -110,7 +111,15 @@ function scpClippedNavBuild(){
   if(clips.length&&regions.length)regions=polygonClipping.difference(regions,polygonClipping.union(...clips));
   return {level,regions};
  });
- scpClippedNavRegions=scpClippedNavLayers.find(l=>l.level===0)?.regions||[];
+ // Materialize the clipped walkable polygons as invisible physical floor meshes.
+  for(const mesh of scpFloorMaskMeshes){scene.remove(mesh);mesh.geometry.dispose()}scpFloorMaskMeshes.length=0;
+  for(const layer of scpClippedNavLayers)for(const poly of layer.regions){
+   if(!poly.length||poly[0].length<4)continue;
+   const shape=new T.Shape(),outer=poly[0];shape.moveTo(outer[0][0],-outer[0][1]);for(let i=1;i<outer.length-1;i++)shape.lineTo(outer[i][0],-outer[i][1]);shape.closePath();
+   for(let h=1;h<poly.length;h++){const ring=poly[h];if(ring.length<4)continue;const hole=new T.Path();hole.moveTo(ring[0][0],-ring[0][1]);for(let i=1;i<ring.length-1;i++)hole.lineTo(ring[i][0],-ring[i][1]);hole.closePath();shape.holes.push(hole)}
+   const mask=new T.Mesh(new T.ShapeGeometry(shape),new T.MeshBasicMaterial({color:0xffffff,side:T.DoubleSide,visible:false}));mask.rotation.x=-Math.PI/2;mask.position.y=layer.level+.012;mask.userData.navigationFloorMask=true;scene.add(mask);scpFloorMaskMeshes.push(mask);
+  }
+  scpClippedNavRegions=scpClippedNavLayers.find(l=>l.level===0)?.regions||[];
  scpClippedNavTriangles=[];
  scpClippedNavLayers.forEach((layer,i)=>scpBuildClippedPortalGraph(layer.regions,layer.level,i>0));
  scpClippedNavRevision++;
@@ -3342,7 +3351,7 @@ function scpVictimVisible(obj,target){
    Progress and target alignment pull toward the victim; turn cost keeps
    motion smooth; clearance penalties make the agent arc around solid bounds. */
 
-function scpScreenFloorPosition(camera,sx,sy,floorY){const f=new T.Vector3(),r=new T.Vector3(),u=new T.Vector3();camera.getWorldDirection(f);r.setFromMatrixColumn(camera.matrixWorld,0);u.setFromMatrixColumn(camera.matrixWorld,1);const t=Math.tan(T.MathUtils.degToRad(camera.fov*.5)),d=f.addScaledVector(r,sx*t*camera.aspect).addScaledVector(u,sy*t).normalize();if(d.y>=-.001)return null;const n=(floorY-camera.position.y)/d.y;if(!Number.isFinite(n)||n<=0||n>60)return null;return camera.position.clone().addScaledVector(d,n)}
+const scpFloorMaskRaycaster=new T.Raycaster();function scpScreenFloorPosition(camera,sx,sy,floorY){scpFloorMaskRaycaster.setFromCamera(new T.Vector2(sx,sy),camera);const hit=scpFloorMaskRaycaster.intersectObjects(scpFloorMaskMeshes,false)[0];return hit?hit.point.clone():null}
 function moveSCPPolygonAI(obj,target,speed,dt){
  const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  const frameDt=Math.max(0,Math.min(dt,.05));
