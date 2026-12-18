@@ -998,7 +998,7 @@ function scpRaycastTarget(obj,target,obstacles,radius){
  }
  return best;
 }
-function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
+function scpMoveByFloorRaycast(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
  const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
  const velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
@@ -1033,7 +1033,7 @@ function scpMoveByEmptyScreenSpace(obj,target,speed,dt,obstacles,radius,viewCam,
 }
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y),velocity=ud.velocity||(ud.velocity=new T.Vector3());
- return scpMoveByEmptyScreenSpace(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
+ return scpMoveByFloorRaycast(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
  let waypoint=ud.scpVisibleMeshWaypoint||null,scan=ud.scpVisibleMeshScan||null;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.18){
   ud.scpVisibleMeshLastTriangleId=ud.scpVisibleMeshWaypointTriangleId??ud.scpVisibleMeshLastTriangleId;
@@ -1209,7 +1209,7 @@ function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser
  viewCam.updateProjectionMatrix();viewCam.updateMatrixWorld(true);
  if(!ud.scpCandidateScan&&!ud.scpVisibleMeshScan){cam.rotation.copy(viewCam.rotation)}
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);ensureSCPCandidateFrustumHelper(obj,cam);
- return scpMoveByEmptyScreenSpace(obj,target,speed,fd,obstacles,radius,viewCam,cam,false);
+ return scpMoveByFloorRaycast(obj,target,speed,fd,obstacles,radius,viewCam,cam,false);
  const direct=false; // Legacy candidate navigation is bypassed; movement uses live empty screen space.
  if(mainChaser&&scpClippedNavTriangles.length)return moveSCPByVisibleClippedMesh(obj,target,speed,fd,obstacles,radius,cam,viewCam);
  if(direct){ud.scpVisibleMeshWaypoint=null;ud.scpVisibleMeshScan=null}
