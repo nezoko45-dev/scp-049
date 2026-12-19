@@ -401,6 +401,53 @@ function scp3DNearbyObstacles(x,z,radius=12){const out=[],seen=new Set(),x0=Math
 function B(x,y,z,w,h,d,m=1,coll=true){let a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);if(coll){solid.push({x,z,w,d,y,h});addSCPObstacle(x,z,w,d,y,h);navMeshes.push(a)}}
 function B3D(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);addSCPObstacle(x,z,w,d,y,h);return a}
 function B3DWall(x,y,z,w,h,d,m=1){const a=new T.Mesh(new T.BoxGeometry(w,h,d),mats[m]);a.position.set(x,y,z);scene.add(a);solid.push({x,z,w,d,y,h});addSCPObstacle(x,z,w,d,y,h);return a}
+/* Endless procedural facility. Chunks are 40m square and remain loaded once
+   discovered, so navigation/collision data stays valid for NPCs and players. */
+const FACILITY_CHUNK_SIZE=40,FACILITY_STREAM_RADIUS=1;
+const facilityChunks=new Set();
+let facilityStreamCX=NaN,facilityStreamCZ=NaN;
+function facilitySeed(ix,iz){let n=Math.imul(ix|0,374761393)+Math.imul(iz|0,668265263);n=Math.imul(n^(n>>>13),1274126177);return (n^(n>>>16))>>>0}
+function facilityRandom(seed){let n=seed>>>0;return ()=>{n=(n+0x6D2B79F5)|0;let t=Math.imul(n^(n>>>15),1|n);t^=t+Math.imul(t^(t>>>7),61|t);return ((t^(t>>>14))>>>0)/4294967296}}
+function facilityWallX(x,z,w){if(w>0.2)B(x,1.5,z,w,3,.32,1,true)}
+function facilityWallZ(x,z,d){if(d>0.2)B(x,1.5,z,.32,3,d,1,true)}
+function generateFacilityChunk(ix,iz){
+ const x0=ix*FACILITY_CHUNK_SIZE,z0=iz*FACILITY_CHUNK_SIZE,cx=x0+20,cz=z0+20,key=x0+','+z0;
+ if(facilityChunks.has(key))return;
+ facilityChunks.add(key);
+ const floor=new T.Mesh(new T.BoxGeometry(40,.4,40),mats[2]);
+ floor.position.set(cx,-.22,cz);scene.add(floor);
+ addSCPGroundSurface(cx,cz,40,40,0);
+ // Four edge walls have aligned 8m openings, connecting every chunk.
+ const gap=4;
+ facilityWallX(cx,z0,20-gap);facilityWallX(cx+10+gap,z0,20-gap);
+ facilityWallX(cx,z0+40,20-gap);facilityWallX(cx+10+gap,z0+40,20-gap);
+ facilityWallZ(x0,cz,20-gap);facilityWallZ(x0,cz+10+gap,20-gap);
+ facilityWallZ(x0+40,cz,20-gap);facilityWallZ(x0+40,cz+10+gap,20-gap);
+ // Internal cross-partitions form four large rooms with open central doors.
+ facilityWallX(cx-10,cz,12);facilityWallX(cx+10,cz,12);
+ facilityWallZ(cx,cz-10,12);facilityWallZ(cx,cz+10,12);
+ // A deterministic selection of facility equipment in room corners.
+ const rand=facilityRandom(facilitySeed(ix,iz));
+ for(let q=0;q<4;q++){
+  if(rand()>.58)continue;
+  const sx=q%2?1:-1,sz=q<2?-1:1;
+  const px=cx+sx*(10+rand()*3),pz=cz+sz*(10+rand()*3);
+  const w=1.5+rand()*1.2,d=1.2+rand()*1.1,h=1.8+rand()*.8;
+  B(px,h*.5,pz,w,h,d,rand()>.5?0:1,true);
+ }
+}
+function streamFacility(now){
+ const p=ctl.getObject().position,ix=Math.floor(p.x/FACILITY_CHUNK_SIZE),iz=Math.floor(p.z/FACILITY_CHUNK_SIZE);
+ if(ix===facilityStreamCX&&iz===facilityStreamCZ)return;
+ facilityStreamCX=ix;facilityStreamCZ=iz;
+ let added=false;
+ for(let x=ix-FACILITY_STREAM_RADIUS;x<=ix+FACILITY_STREAM_RADIUS;x++)
+  for(let z=iz-FACILITY_STREAM_RADIUS;z<=iz+FACILITY_STREAM_RADIUS;z++){
+   const before=facilityChunks.size;generateFacilityChunk(x,z);if(facilityChunks.size!==before)added=true;
+  }
+ if(added&&typeof rebuildSCPGlobalObstacleMap==='function')rebuildSCPGlobalObstacleMap();
+}
+
 // Spawn and recovery checks use the live geometry-derived walkable surface.
 function scpGroundPointWalkable(x,z,extraRadius=0){
  return scpGroundScore(x,z,extraRadius)===1&&!hit(x,z,extraRadius);
