@@ -1235,12 +1235,35 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  ud.navigationMode='perspective-camera-follow-clear-candidate';
  return step>.0001;
 }
+const scpFixedRayAnchors=new WeakMap();
+function scpFixedMaskRayGuide(obj,target,radius){
+ const p=obj.position,spacing=3.5,gx=Math.round(p.x/spacing),gz=Math.round(p.z/spacing),dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return null;
+ let anchors=scpFixedRayAnchors.get(obj);if(!anchors)scpFixedRayAnchors.set(obj,anchors=new Map());
+ const active=new Set(),candidates=[];
+ for(let oz=-2;oz<=2;oz++)for(let ox=-2;ox<=2;ox++){
+  const ax=gx+ox,az=gz+oz,x=ax*spacing,z=az*spacing;if(Math.hypot(x-p.x,z-p.z)>7.25)continue;
+  const key=ax+','+az;active.add(key);let anchor=anchors.get(key);
+  if(!anchor){const hitPoint=scpFloorMaskPointAt(x,z,p.y||0);if(!hitPoint)continue;anchor={x:hitPoint.x,y:hitPoint.y,z:hitPoint.z};anchors.set(key,anchor)}
+  const rx=p.x-anchor.x,rz=p.z-anchor.z,len=Math.hypot(rx,rz);if(len<.2)continue;
+  const vx=-rx/len,vz=-rz/len,progress=(vx*dx+vz*dz)/dist;if(progress<=.04)continue;
+  candidates.push({vx,vz,len,score:progress*len});
+ }
+ for(const key of anchors.keys())if(!active.has(key))anchors.delete(key);
+ candidates.sort((a,b)=>b.score-a.score);
+ for(const c of candidates){
+  const d=Math.min(3.5,c.len),x=p.x+c.vx*d,z=p.z+c.vz*d;
+  if(!scpFloorMaskSegmentClear(p.x,p.z,x,z,p.y||0))continue;
+  if(hit(x,z,radius))continue;
+  return {x:c.vx,z:c.vz};
+ }
+ return null;
+}
 function moveSCPWithCameraVision(obj,target,speed,dt,stopDistance=.25,mainChaser=false){
  const ud=obj.userData||(obj.userData={}),velocity=ud.velocity||(ud.velocity=new T.Vector3()),fd=Math.max(0,Math.min(dt,.05));
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-7*fd));return false}
  const p=obj.position,dx=target.position.x-p.x,dz=target.position.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<=stopDistance&&Math.abs(target.position.y-p.y)<=1.1){velocity.set(0,0,0);ud.navigationMode='target-reached';return false}if(dist<.001)return false;
- const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,radius=obj===bad?.48:.42,nearby=nearbySolid(p.x,p.z,10);let left=null,right=null;
+ const radius=obj===bad?.48:.42,rayGuide=scpFixedMaskRayGuide(obj,target,radius),fx=rayGuide?.x??dx/dist,fz=rayGuide?.z??dz/dist,lx=-fz,lz=fx,nearby=nearbySolid(p.x,p.z,10);let left=null,right=null;
  for(const o of nearby){const cx=Math.max(o.minX,Math.min(p.x,o.maxX)),cz=Math.max(o.minZ,Math.min(p.z,o.maxZ)),d=Math.hypot(cx-p.x,cz-p.z),ox=(o.minX+o.maxX)*.5-p.x,oz=(o.minZ+o.maxZ)*.5-p.z;if(d>8||ox*fx+oz*fz< -1.25)continue;const q={o,d,side:ox*lx+oz*lz};if(q.side>0&&(!left||d<left.d))left=q;else if(q.side<0&&(!right||d<right.d))right=q}
  let vx=fx,vz=fz,mode='MIDPOINT_CHASE';
  if(left&&right){const pt=q=>{const b=q.o,e=radius+.62;return {x:Math.max(b.minX-e,Math.min(p.x,b.maxX+e)),z:Math.max(b.minZ-e,Math.min(p.z,b.maxZ+e))}},a=pt(left),b=pt(right),offset=((a.x+b.x)*.5-p.x)*lx+((a.z+b.z)*.5-p.z)*lz,c=Math.max(-.9,Math.min(.9,offset*.9));vx+=lx*c;vz+=lz*c;mode='MIDPOINT_CORRIDOR'}
