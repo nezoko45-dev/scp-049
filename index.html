@@ -114,6 +114,7 @@ function floorRayGuideDirection(from,target){
  const toward=new THREE.Vector3(target.x-from.x,0,target.z-from.z);
  if(toward.lengthSq()<.001)return new THREE.Vector3();
  toward.normalize();
+ const scpAim=new THREE.Vector3(boss.ai.position.x,boss.ai.position.y+.9,boss.ai.position.z);
  let best=null,bestScore=-Infinity,drawn=0;
  for(const origin of floorRayAnchors){
   const dx=from.x-origin.x,dz=from.z-origin.z,distSq=dx*dx+dz*dz;
@@ -122,14 +123,25 @@ function floorRayGuideDirection(from,target){
   const candidate=new THREE.Vector3(origin.x-from.x,0,origin.z-from.z).normalize();
   const alignment=candidate.dot(toward);
   if(alignment<.12)continue;
-  const rayDir=new THREE.Vector3(from.x-origin.x,.78,from.z-origin.z);
-  const rayLength=rayDir.length();rayDir.multiplyScalar(1/rayLength);
-  floorRaycaster.set(new THREE.Vector3(origin.x,.12,origin.z),rayDir);
+  // Every fixed floor anchor aims at SCP-049. Raycaster tests triangle geometry,
+  // so rays stop on solid surfaces and only pass through real open doorways/gaps.
+  const rayStart=new THREE.Vector3(origin.x,.18,origin.z);
+  const rayDir=new THREE.Vector3().subVectors(scpAim,rayStart);
+  const rayLength=rayDir.length();
+  if(rayLength<.05)continue;
+  rayDir.normalize();
+  floorRaycaster.set(rayStart,rayDir);
+  floorRaycaster.near=0;
   floorRaycaster.far=rayLength;
-  const blocked=floorRaycaster.intersectObjects(colliders,false).length>0;
+  const hits=floorRaycaster.intersectObjects(colliders,false);
+  const firstHit=hits.length?hits[0]:null;
+  const blocked=!!firstHit&&firstHit.distance<rayLength-.12;
   if(showFloorRays&&drawn<floorRayAnchors.length){
-   const k=drawn*6;rayVizPositions[k]=origin.x;rayVizPositions[k+1]=.16;rayVizPositions[k+2]=origin.z;
-   rayVizPositions[k+3]=from.x;rayVizPositions[k+4]=.9;rayVizPositions[k+5]=from.z;drawn++;
+   const end=blocked?firstHit.point:scpAim;
+   const k=drawn*6;
+   rayVizPositions[k]=origin.x;rayVizPositions[k+1]=.18;rayVizPositions[k+2]=origin.z;
+   rayVizPositions[k+3]=end.x;rayVizPositions[k+4]=end.y;rayVizPositions[k+5]=end.z;
+   drawn++;
   }
   if(!blocked){const score=alignment-dist*.012;if(score>bestScore){bestScore=score;best=candidate}}
  }
