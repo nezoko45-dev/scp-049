@@ -39,6 +39,48 @@ for(let x=-20;x<=20;x+=8){box(x,2,-24,.3,4,.3);box(x,2,24,.3,4,.3)}
 for(let z=-18;z<=18;z+=9){box(0,3,z,.18,6,.18);box(-7,3,z,.18,6,.18);box(7,3,z,.18,6,.18)}
 const mats=[0x8b9aa1,0x66777e,0x9b8065];for(let i=0;i<18;i++){const x=(Math.random()-.5)*42,z=(Math.random()-.5)*42;if(Math.abs(x)>15||Math.abs(z)>22)continue;box(x,.45,z,1.3,.9,1.3,new THREE.MeshStandardMaterial({color:mats[i%3]}));}
 for(let x=-20;x<=20;x+=10){const light=new THREE.PointLight(0x9bbbd4,13,13);light.position.set(x,3.3,0);scene.add(light);box(x,3.9,0,2,.12,.35,new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.2}))}
+// Fixed floor origins: each nearby floor ray points from its permanent position toward SCP-049.
+const floorRayAnchors=[];
+for(let x=-23;x<=23;x+=2.5)for(let z=-21;z<=21;z+=2.5){
+ const point=new THREE.Vector3(x,.12,z);
+ const inside=colliders.some(c=>new THREE.Box3().setFromObject(c).expandByScalar(.18).containsPoint(new THREE.Vector3(x,.8,z)));
+ if(!inside)floorRayAnchors.push(point);
+}
+const floorRaycaster=new THREE.Raycaster();
+const rayVizPositions=new Float32Array(floorRayAnchors.length*6);
+const rayVizGeometry=new THREE.BufferGeometry();
+rayVizGeometry.setAttribute('position',new THREE.BufferAttribute(rayVizPositions,3));
+rayVizGeometry.setDrawRange(0,0);
+const rayVizMaterial=new THREE.LineBasicMaterial({color:0x55d9ff,transparent:true,opacity:.62});
+const floorRayViz=new THREE.LineSegments(rayVizGeometry,rayVizMaterial);
+floorRayViz.frustumCulled=false;floorRayViz.visible=false;scene.add(floorRayViz);
+let showFloorRays=false;
+function floorRayGuideDirection(from,target){
+ const toward=new THREE.Vector3(target.x-from.x,0,target.z-from.z);
+ if(toward.lengthSq()<.001)return new THREE.Vector3();
+ toward.normalize();
+ let best=null,bestScore=-Infinity,drawn=0;
+ for(const origin of floorRayAnchors){
+  const dx=from.x-origin.x,dz=from.z-origin.z,distSq=dx*dx+dz*dz;
+  if(distSq<1.2||distSq>81)continue;
+  const dist=Math.sqrt(distSq);
+  const candidate=new THREE.Vector3(origin.x-from.x,0,origin.z-from.z).normalize();
+  const alignment=candidate.dot(toward);
+  if(alignment<.12)continue;
+  const rayDir=new THREE.Vector3(from.x-origin.x,.78,from.z-origin.z);
+  const rayLength=rayDir.length();rayDir.multiplyScalar(1/rayLength);
+  floorRaycaster.set(new THREE.Vector3(origin.x,.12,origin.z),rayDir);
+  floorRaycaster.far=rayLength;
+  const blocked=floorRaycaster.intersectObjects(colliders,false).length>0;
+  if(showFloorRays&&drawn<floorRayAnchors.length){
+   const k=drawn*6;rayVizPositions[k]=origin.x;rayVizPositions[k+1]=.16;rayVizPositions[k+2]=origin.z;
+   rayVizPositions[k+3]=from.x;rayVizPositions[k+4]=.9;rayVizPositions[k+5]=from.z;drawn++;
+  }
+  if(!blocked){const score=alignment-dist*.012;if(score>bestScore){bestScore=score;best=candidate}}
+ }
+ if(showFloorRays){rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,drawn*2)}
+ return best||new THREE.Vector3();
+}
 const player={hp:100,stamina:100,speed:5.2};const boss={hp:1000,max:1000,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
 const loader=new GLTFLoader();
 const assetUrl=name=>new URL('../'+name,import.meta.url).href;
@@ -85,12 +127,12 @@ const zombiePromise=loader.loadAsync(assetUrl('headcrab_zombie.glb')).then(gltf=
 await Promise.allSettled([scpPromise,zombiePromise]);
 if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
 spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}if(e.code==='KeyG'){showFloorRays=!showFloorRays;floorRayViz.visible=showFloorRays;if(!showFloorRays)rayVizGeometry.setDrawRange(0,0)}});addEventListener('keyup',e=>keys[e.code]=false);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0;const ray=new THREE.Raycaster();const msg=document.querySelector('#message');
 document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
 function nearestOpenDirection(from,to){const base=new THREE.Vector3().subVectors(to,from);base.y=0;if(base.lengthSq()<.001)return new THREE.Vector3();base.normalize();const dirs=[base,base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),.55),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-.55),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),1.15),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-1.15)];for(const d of dirs){ray.set(new THREE.Vector3(from.x,.9,from.z),d);ray.far=2.8;if(!ray.intersectObjects(colliders,false).length)return d}return new THREE.Vector3()}
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,.9,next.z)))return}p.x=next.x;p.z=next.z}
-function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.mesh.position,target=camera.position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();if(dist>1.65){to.normalize();const steer=nearestOpenDirection(p,target);if(steer.lengthSq())to.copy(steer);const step=Math.min(dist-1.4,2.7*dt);const next=p.clone().addScaledVector(to,step);let blocked=false;for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.55);if(b.containsPoint(new THREE.Vector3(next.x,.9,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}const look=new THREE.Vector3(target.x,p.y,target.z);boss.mesh.lookAt(look);if(boss.mixer)boss.mixer.update(dt);if(dist<2.0&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)finish(false)}}
+function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.mesh.position,target=camera.position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();if(dist>1.65){to.normalize();const steer=floorRayGuideDirection(p,target);if(steer.lengthSq())to.copy(steer);const step=Math.min(dist-1.4,2.7*dt);const next=p.clone().addScaledVector(to,step);let blocked=false;for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.55);if(b.containsPoint(new THREE.Vector3(next.x,.9,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}const look=new THREE.Vector3(target.x,p.y,target.z);boss.mesh.lookAt(look);if(boss.mixer)boss.mixer.update(dt);if(dist<2.0&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)finish(false)}}
 function updateZombies(dt,now){
  for(let i=zombies.length-1;i>=0;i--){
   const z=zombies[i],p=z.mesh.position,to=new THREE.Vector3(camera.position.x-p.x,0,camera.position.z-p.z),dist=to.length();
