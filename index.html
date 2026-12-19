@@ -163,11 +163,10 @@ function generateFacilityChunk(ix,iz){
  const ground=new THREE.Mesh(new THREE.BoxGeometry(40,.4,40),floorMat);
  ground.position.set(cx,-.22,cz);ground.name='Facility_Chunk_Floor_'+key;scene.add(ground);
  const edge=(x,z,w,d,h=4,mat=wallMat)=>wall(x,z,w,d,h,mat);
- // Every chunk edge has the same 8m doorway, so neighboring sectors connect.
+ // Build only the north and west boundaries; adjacent chunks provide the
+ // matching edge, avoiding duplicate overlapping wall meshes and colliders.
  edge(x0+8,z0,16,.32);edge(x0+32,z0,16,.32);
- edge(x0+8,z0+40,16,.32);edge(x0+32,z0+40,16,.32);
  edge(x0,z0+8,.32,16);edge(x0,z0+32,.32,16);
- edge(x0+40,z0+8,.32,16);edge(x0+40,z0+32,.32,16);
  // Room dividers preserve a continuous 8m cross-corridor through each sector.
  for(const zz of [cz-10,cz+10]){edge(x0+8,zz,16,.24);edge(x0+32,zz,16,.24)}
  for(const xx of [cx-10,cx+10]){edge(xx,z0+8,.24,16);edge(xx,z0+32,.24,16)}
