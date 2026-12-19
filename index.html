@@ -1666,6 +1666,7 @@ function scpRefreshLiveTarget(observer,target,now,kind='target'){
  tracking.position.copy(target.position);
  return tracking.proxy;
 }
+let last=performance.now(),frameDelta=0;
 function frame(now){
  requestAnimationFrame(frame);
  let dt=Math.min(.05,(now-last)/1000);last=now;frameDelta=dt;
