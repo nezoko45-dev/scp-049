@@ -1048,99 +1048,52 @@ function scpNearestCameraMaskPoint(obj,target,maxDistance=5.5){
 }
 function scpFindNearestRemainingMaskPoint(x,z,level,maxDistance=5.5){let best=null,bestD=Infinity;for(const t of scpFloorMaskTriangles){if(level<t.minY-.9||level>t.maxY+.9)continue;const inside=scpPointInTriangleXZ(x,z,t),candidates=inside?[{x,z}]:[scpClosestPointOnMaskEdge(x,z,t.a,t.b),scpClosestPointOnMaskEdge(x,z,t.b,t.c),scpClosestPointOnMaskEdge(x,z,t.c,t.a)];for(const q of candidates){const d=Math.hypot(q.x-x,q.z-z);if(d<bestD&&d<=maxDistance&&scpFloorMaskPointAt(q.x,q.z,level)){bestD=d;best={x:q.x,z:q.z,distance:d}}}}return best}
 function scpNearestGeneratedMaskPoint(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of scpBuildGeneratedMaskPositions().points){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<.9){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
+let scpBlueMeshNav=null;
+function scpGetBlueMeshNav(){
+ const mesh=scpFloorMaskMeshes?.[0];if(!mesh?.geometry?.attributes?.position)return null;
+ mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
+ if(scpBlueMeshNav?.mesh===mesh&&scpBlueMeshNav.stamp===stamp)return scpBlueMeshNav;
+ const nodes=[],edgeMap=new Map(),cell=2,grid=new Map(),keyEdge=(a,b)=>{const p=[Math.round(a.x*1000),Math.round(a.y*1000),Math.round(a.z*1000)],q=[Math.round(b.x*1000),Math.round(b.y*1000),Math.round(b.z*1000)];return p.join(',')<q.join(',')?p.join(',')+'|'+q.join(','):q.join(',')+'|'+p.join(',')};
+ const count=ix?ix.count:a.count;
+ for(let i=0;i+2<count;i+=3){const tri=[];for(let k=0;k<3;k++){const vi=ix?ix.getX(i+k):i+k;tri.push(new T.Vector3().fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld))}
+  const [p,q,r]=tri;if(Math.abs((q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x))<1e-8)continue;
+  const n={id:nodes.length,tri,x:(p.x+q.x+r.x)/3,y:(p.y+q.y+r.y)/3,z:(p.z+q.z+r.z)/3,edges:[]};nodes.push(n);
+  for(const [u,v] of [[p,q],[q,r],[r,p]]){const key=keyEdge(u,v),old=edgeMap.get(key),mid={x:(u.x+v.x)/2,y:(u.y+v.y)/2,z:(u.z+v.z)/2};if(old!==undefined){nodes[old].edges.push({id:n.id,mid});n.edges.push({id:old,mid})}else edgeMap.set(key,n.id)}
+  for(let x=Math.floor(Math.min(p.x,q.x,r.x)/cell);x<=Math.floor(Math.max(p.x,q.x,r.x)/cell);x++)for(let z=Math.floor(Math.min(p.z,q.z,r.z)/cell);z<=Math.floor(Math.max(p.z,q.z,r.z)/cell);z++){const k=x+','+z;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(n.id)}
+ }
+ return scpBlueMeshNav={mesh,stamp,nodes,grid,cell};
+}
+function scpBlueTriangleAt(x,z,y,nav){
+ let best=-1,bestY=Infinity;
+ for(const id of nav.grid.get(Math.floor(x/nav.cell)+','+Math.floor(z/nav.cell))||[]){const n=nav.nodes[id],[a,b,c]=n.tri;
+  const den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z);if(Math.abs(den)<1e-10)continue;
+  const u=((b.z-c.z)*(x-c.x)+(c.x-b.x)*(z-c.z))/den,v=((c.z-a.z)*(x-c.x)+(a.x-c.x)*(z-c.z))/den,w=1-u-v;
+  if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5){const yy=a.y*u+b.y*v+c.y*w,d=Math.abs(yy-y);if(d<bestY){bestY=d;best=id}}
+ }return bestY<3.5?best:-1;
+}
+function scpBlueNearestTriangle(x,z,y,nav){let best=-1,score=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2+((n.y-y)*1.5)**2;if(d<score){score=d;best=n.id}}return best}
 function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,debugCam=null,clipped=false){
- const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05));
- const velocity=ud.velocity||(ud.velocity=new T.Vector3());
+ const ud=obj.userData||(obj.userData={}),p=obj.position,fd=Math.max(0,Math.min(dt,.05)),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  if(!target||speed<=0||fd<=0){velocity.multiplyScalar(Math.exp(-6*fd));return false}
  target=getNPCStairTarget(obj,target);
- const targetOnMask=!!scpGeneratedMaskPointAt(target.position.x,target.position.z,scp3DLevel(p.y),.24),targetMaskPoint=targetOnMask?null:scpNearestGeneratedMaskPoint(target.position.x,target.position.z,scp3DLevel(p.y),8),navTargetX=targetOnMask?target.position.x:(targetMaskPoint?.x??target.position.x),navTargetZ=targetOnMask?target.position.z:(targetMaskPoint?.z??target.position.z);
- const dx=navTargetX-p.x,dz=navTargetZ-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001){velocity.multiplyScalar(Math.exp(-5*fd));return false}
- const gx=dx/dist,gz=dz/dist,targetHit=scpFindObstacleInMovementCorridor(obj,target,obstacles,radius);
- const state=ud.floorGeometryLock||(ud.floorGeometryLock={x:0,z:0,locked:false,side:1,sideCommitted:false});
- const level=scp3DLevel(p.y),cameraMaskPoint=scpNearestCameraMaskPoint(obj,target,1.5),rawOnMask=!!cameraMaskPoint&&cameraMaskPoint.distance<.62;
- if(state.maskOn===undefined)state.maskOn=rawOnMask;
- if(rawOnMask){state.maskHitFrames=(state.maskHitFrames||0)+1;state.maskMissFrames=0;if(state.maskHitFrames>=2)state.maskOn=true}
- else{state.maskMissFrames=(state.maskMissFrames||0)+1;state.maskHitFrames=0;if(state.maskMissFrames>=4)state.maskOn=false}
- const underfoot=state.maskOn;
-  const targetAngle=Math.atan2(gx,gz);
-  const requested=Math.min(3.2,Math.max(.7,dist)),step=Math.min(speed*fd,requested);
-  const directMaskClear=underfoot&&scpMaskTargetRayClear(p.x,p.z,navTargetX,navTargetZ,level)&&scpFloorMaskSegmentClear(p.x,p.z,p.x+gx*step,p.z+gz*step,level);
-  const frontMissing=!directMaskClear;
- if(!underfoot){
-  if(state.recoveryHeading===undefined)state.recoveryHeading=null;
-  if(state.recoveryHeading===null){const nearest=scpNearestCameraMaskPoint(obj,target,5.5);if(!nearest){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='OFF_MASK_NO_REMAINING_FLOOR';return false}state.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
-  const rx=Math.sin(state.recoveryHeading),rz=Math.cos(state.recoveryHeading),amount=Math.min(step,Math.max(.08,dist)),nx=p.x+rx*amount,nz=p.z+rz*amount,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)){state.recoveryHeading=null;velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='OFF_MASK_RECOVERY_BLOCKED';return false}
-  p.x=nx;p.z=nz;velocity.set(rx*speed,0,rz*speed);turnSCPTowardMove(obj,rx,rz,fd,ud);ud.navigationMode='OFF_MASK_RETURN_TO_REMAINING_MASK';
-  return true;
+ const nav=scpGetBlueMeshNav();if(!nav)return false;
+ const state=ud.blueMeshFollow||(ud.blueMeshFollow={current:-1,next:-1,previous:-1,edge:null});
+ let current=scpBlueTriangleAt(p.x,p.z,p.y,nav);if(current<0){current=state.current>=0?state.current:scpBlueNearestTriangle(p.x,p.z,p.y,nav);if(current<0){ud.navigationMode='OFF_BLUE_MESH_NO_TRIANGLE';return false}}
+ const targetId=scpBlueTriangleAt(target.position.x,target.position.z,target.position.y,nav),goal=nav.nodes[targetId>=0?targetId:scpBlueNearestTriangle(target.position.x,target.position.z,target.position.y,nav)];if(!goal)return false;
+ if(state.current!==current){state.current=current;state.next=-1;state.edge=null}
+ if(current===goal.id){
+  state.next=-1;state.edge=null;const dx=target.position.x-p.x,dz=target.position.z-p.z,d=Math.hypot(dx,dz);if(d<.08){velocity.multiplyScalar(Math.exp(-5*fd));ud.navigationMode='target-reached';return false}
+  const step=Math.min(speed*fd,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode='BLUE_MESH_TARGET_TRIANGLE';return true;
  }
- state.recoveryHeading=null;
- const moveHeading=(vx,vz,mode)=>{
-  const nx=p.x+vx*step,nz=p.z+vz*step,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y)))||!scpFloorMaskSegmentClear(p.x,p.z,nx,nz,scp3DLevel(p.y)))return false;
-  p.x=nx;p.z=nz;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode=mode;return true;
- };
- // Once a tangent has been selected, keep that heading while the movement corridor remains blocked by the cutout.
- if(state.sideCommitted&&frontMissing){
-  if(moveHeading(state.x,state.z,'GEOMETRY_SIDE_LOCKED')){state.sideFailFrames=0;return true}
-  state.sideFailFrames=(state.sideFailFrames||0)+1;
-  if(state.sideFailFrames<4){velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='GEOMETRY_SIDE_HELD_AFTER_TRANSIENT_BLOCK';return false}
-  state.sideCommitted=false;state.locked=false;state.side=-(state.side||1);state.sideFailFrames=0;
+ if(state.next<0||!nav.nodes[current].edges.some(e=>e.id===state.next)){
+  let best=null,bestScore=Infinity;for(const edge of nav.nodes[current].edges){const n=nav.nodes[edge.id],score=Math.hypot(n.x-goal.x,n.z-goal.z)+Math.abs(n.y-goal.y)*.35+(edge.id===state.previous?.35:0);if(score<bestScore){bestScore=score;best=edge}}
+  if(!best){ud.navigationMode='BLUE_MESH_TRIANGLE_DEAD_END';return false}state.next=best.id;state.edge=best.mid;
  }
- if(state.locked){
-  if(!targetHit&&directMaskClear){state.directClearFrames=(state.directClearFrames||0)+1;if(state.directClearFrames>=3){state.locked=false;state.lockPending=false;state.directClearFrames=0}else{if(moveHeading(state.x,state.z,'GEOMETRY_LOCKED_TANGENT'))return true;velocity.multiplyScalar(Math.exp(-6*fd));return false}}
-  else{state.directClearFrames=0;
-   if(moveHeading(state.x,state.z,'GEOMETRY_LOCKED_TANGENT'))return true;
-   velocity.multiplyScalar(Math.exp(-6*fd));ud.navigationMode='GEOMETRY_LOCKED_BLOCKED';return false;
-  }
- }
- const dirs=[];
- if(!frontMissing&&!targetHit&&scpFloorMaskReach(obj,gx,gz,Math.min(8,dist),level))dirs.push({x:gx,z:gz,direct:true});
- if(!frontMissing&&targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
- // Choose one tangent side, validate it, and only then commit. If it fails,
- // flip the side and retry on a later frame.
- const selectingSide=frontMissing||!!targetHit;
- const side=state.side||1;
- if(selectingSide){
-  const tx=Math.sin(targetAngle+side*Math.PI*.5),tz=Math.cos(targetAngle+side*Math.PI*.5);
-  for(const deg of [0,20,40,60]){
-   const blend=deg*Math.PI/180,vx=tx*Math.cos(blend)+gx*Math.sin(blend),vz=tz*Math.cos(blend)+gz*Math.sin(blend),len=Math.hypot(vx,vz)||1;
-   dirs.push({x:vx/len,z:vz/len,sideTangent:true,side});
-  }
- }else{
-  const base=Math.atan2(gz,gx);
-  for(const deg of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
-   const angle=base+deg*Math.PI/180;dirs.push({x:Math.cos(angle),z:Math.sin(angle)});
-  }
- }
- let best=null,bestScore=-Infinity;
- for(const v of dirs){
-  const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
-  const floor=scpFloorMaskReach(obj,vx,vz,requested,scp3DLevel(p.y));if(!floor)continue;
-  const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z));
-  const amount=Math.min(step,requested,reach),nx=p.x+vx*amount,nz=p.z+vz*amount,next={x:nx,y:p.y,z:nz};
-  if(!scpCandidatePointClear(nx,nz,p.y,obstacles,radius,obj)||!scpNPCMovementSweepClear(p,next,obstacles,radius,obj)||(clipped&&!scpClippedNavSegmentClear(p.x,p.z,nx,nz,.14,scp3DLevel(p.y))))continue;
-  const progress=vx*gx+vz*gz,score=progress*2.5+amount*.22+(v.direct?.12:0)+(v.sideTangent?1.35:0);
-  if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz,direct:!!v.direct,sideTangent:!!v.sideTangent};
- }
- if(!best){
-  if(selectingSide){state.sideFailFrames=(state.sideFailFrames||0)+1;if(state.sideFailFrames>=4){state.side=-side;state.sideFailFrames=0;ud.navigationMode='GEOMETRY_TRY_OTHER_SIDE'}else ud.navigationMode='GEOMETRY_SIDE_HELD_AFTER_TRANSIENT_BLOCK'}
-  velocity.multiplyScalar(Math.exp(-6*fd));if(!selectingSide)ud.navigationMode='GEOMETRY_WAITING_FOR_FLOOR';return false;
- }
- state.sideFailFrames=0;
- p.x=best.nx;p.z=best.nz;
- if(best.sideTangent){
-  state.x=best.x;state.z=best.z;state.side=side;state.sideCommitted=true;
-  state.locked=!underfoot;state.lockPending=state.locked;
- }else if(!best.direct){
-  state.x=best.x;state.z=best.z;state.locked=!underfoot;state.lockPending=state.locked;
- }else{state.locked=false;state.lockPending=false;state.sideCommitted=false}
- const vx=best.x,vz=best.z;
- velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);
- ud.navigationMode=best.sideTangent?'GEOMETRY_SIDE_SELECTED':(targetHit?'GEOMETRY_TANGENT':'GEOMETRY_DIRECT');
- return true;
+ const dx=state.edge.x-p.x,dz=state.edge.z-p.z,d=Math.hypot(dx,dz);
+ if(d<=Math.max(.12,speed*fd)){p.x=state.edge.x;p.z=state.edge.z;p.y=state.edge.y;velocity.set(0,0,0);state.previous=current;state.current=state.next;state.next=-1;state.edge=null;ud.navigationMode='BLUE_MESH_NEXT_TRIANGLE';return true}
+ const step=Math.min(speed*fd,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode='BLUE_MESH_TRIANGLE_FOLLOW';return true;
 }
+
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
  const ud=obj.userData,p=obj.position,fd=Math.max(0,Math.min(dt,.05)),level=scp3DLevel(p.y),velocity=ud.velocity||(ud.velocity=new T.Vector3());
  return scpMoveByFloorGeometry(obj,target,speed,fd,obstacles,radius,viewCam,cam,true);
