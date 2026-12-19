@@ -144,7 +144,7 @@ function floorRayGuideDirection(from,target){
 const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:1000,max:1000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
 const loader=new GLTFLoader();
 const assetUrl=name=>new URL('../'+name,import.meta.url).href;
-const zombies=[];let zombieTemplate=null,zombieClips=[],lastZombieWave=performance.now(),zombieModelError='';
+const zombies=[];let zombieTemplate=null,zombieClips=[],zombieBaseScale=.78,lastZombieWave=performance.now(),zombieModelError='';
 function makeFallbackZombie(){
  const g=new THREE.Group();
  const skin=new THREE.MeshStandardMaterial({color:0x777d68,roughness:1});
@@ -157,7 +157,7 @@ function makeFallbackZombie(){
 }
 function spawnZombie(x,z){
  const mesh=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
- mesh.position.set(x,0,z);mesh.scale.setScalar(zombieTemplate?.userData.baseScale||.78);
+ mesh.position.set(x,0,z);mesh.scale.setScalar(zombieBaseScale);
  mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
  scene.add(mesh);
  const mixer=zombieClips.length?new THREE.AnimationMixer(mesh):null;
@@ -242,13 +242,15 @@ const zombiePromise=loader.loadAsync(assetUrl('headcrab_zombie.glb')).then(gltf=
  zombieTemplate.scale.setScalar(zombieTemplate.userData.baseScale);
 }).catch(e=>{zombieModelError='Zombie GLB unavailable; procedural zombies enabled. '+(e?.message||e)});
 await Promise.allSettled([scpPromise,zombiePromise]);
-if(zombieTemplate&&boss.mesh){
+if(boss.mesh){
  const scpBounds=new THREE.Box3().setFromObject(boss.mesh);
- const zombieBounds=new THREE.Box3().setFromObject(zombieTemplate);
  const scpHeight=Math.max(.1,scpBounds.getSize(new THREE.Vector3()).y);
- const zombieHeight=Math.max(.1,zombieBounds.getSize(new THREE.Vector3()).y);
- // Keep each zombie at 55% of SCP-049's measured height.
- zombieTemplate.userData.baseScale=(scpHeight*.55)/zombieHeight;
+ let zombieSourceHeight=zombieTemplate?.userData.sourceHeight||0;
+ if(!zombieSourceHeight){const fallbackSize=new THREE.Box3().setFromObject(makeFallbackZombie()).getSize(new THREE.Vector3());zombieSourceHeight=Math.max(.1,fallbackSize.y)}
+ // Reduce zombie height by 55% relative to SCP-049: zombies stand at 45% of his measured height.
+ const targetZombieHeight=scpHeight*.45;
+ zombieBaseScale=targetZombieHeight/zombieSourceHeight;
+ if(zombieTemplate)zombieTemplate.userData.baseScale=zombieBaseScale;
 }
 if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
 spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
