@@ -28,7 +28,7 @@ function wall(x,z,w,d,h=4,mat=wallMat){const m=new THREE.Mesh(new THREE.BoxGeome
 function box(x,y,z,w,h,d,mat=darkMat){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);scene.add(m);return m}
 // A readable, collision-solid containment wing with loops and side rooms.
 wall(0,-24,52,1);wall(-26,0,1,50);wall(26,0,1,50);wall(0,25,52,1);
-wall(-13,-10,1,27);wall(13,-10,1,27);wall(0,-2,24,1);wall(-19,11,14,1);wall(19,11,14,1);
+wall(-13,-10,1,27);wall(13,-10,1,27);wall(-8,-2,8,1);wall(8,-2,8,1); // leave a clear central doorwaywall(-19,11,14,1);wall(19,11,14,1);
 wall(-20,-18,12,1);wall(20,-18,12,1);wall(-19,18,14,1);wall(19,18,14,1);
 for(let z=-20;z<=20;z+=8){box(-25,2,z,.3,4,.3);box(25,2,z,.3,4,.3)}
 for(let x=-20;x<=20;x+=8){box(x,2,-24,.3,4,.3);box(x,2,24,.3,4,.3)}
