@@ -391,7 +391,7 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
  const len=Math.hypot(wx,wz)||1;
  return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
 }
-const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
+const ctl=new PointerLockControls(cam,renderer.domElement);scene.add(ctl.getObject());ctl.getObject().position.set(0,1.7,16);const menuEl=document.querySelector('#menu');document.querySelector('#start').addEventListener('click',()=>ctl.lock());ctl.addEventListener('lock',()=>{active=true;menuEl.style.display='none'});ctl.addEventListener('unlock',()=>{if(!dead){active=false;menuEl.style.display='grid'}});scene.add(new T.HemisphereLight(0x9aaabb,0x17191b,1.2));const flash=new T.SpotLight(0xdceaff,90,36,Math.PI/7,.4,1);cam.add(flash);let ft=new T.Object3D();ft.position.z=-1;cam.add(ft);flash.target=ft;
 const mats=[0x333a3e,0x4c555a,0x20272b].map(color=>new T.MeshStandardMaterial({color})),solid=[],navMeshes=[],scp3DObstacles=[],scp3DStairs=[];
  const scp3DGroundSurfaces=[],scp3DGroundCells=new Map(),scp3DObstacleCells=new Map(),SCP_SPATIAL_CELL=40;
 function scp3DIndexBounds(map,item,minX,maxX,minZ,maxZ){const x0=Math.floor(minX/SCP_SPATIAL_CELL),x1=Math.floor(maxX/SCP_SPATIAL_CELL),z0=Math.floor(minZ/SCP_SPATIAL_CELL),z1=Math.floor(maxZ/SCP_SPATIAL_CELL);for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x+','+z;let bucket=map.get(k);if(!bucket)map.set(k,bucket=[]);bucket.push(item)}}
@@ -1666,7 +1666,7 @@ function scpRefreshLiveTarget(observer,target,now,kind='target'){
  tracking.position.copy(target.position);
  return tracking.proxy;
 }
-let last=performance.now(),frameDelta=0;
+let active=false,last=performance.now(),frameDelta=0;
 function frame(now){
  requestAnimationFrame(frame);
  let dt=Math.min(.05,(now-last)/1000);last=now;frameDelta=dt;
