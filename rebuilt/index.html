@@ -162,8 +162,11 @@ function spawnZombie(x,z){
  scene.add(mesh);
  const mixer=zombieClips.length?new THREE.AnimationMixer(mesh):null;
  const actions=zombieClips.map(c=>mixer.clipAction(c));
- if(actions.length)actions[0].play();
- zombies.push({mesh,hp:100,mixer,actions,lastAttack:0,velocity:new THREE.Vector3()});
+ const findClip=pattern=>zombieClips.findIndex(c=>pattern.test((c.name||'').toLowerCase()));
+ const walkIndex=findClip(/walk|run|locomotion|move/),idleIndex=findClip(/idle|stand|breath/),attackIndex=findClip(/attack|bite|claw|hit|melee|strike|grab/);
+ const walkAction=walkIndex>=0?actions[walkIndex]:null,idleAction=idleIndex>=0?actions[idleIndex]:(walkAction||null),attackAction=attackIndex>=0?actions[attackIndex]:null;
+ if(idleAction)idleAction.play();else if(actions.length)actions[0].play();
+ zombies.push({mesh,hp:100,mixer,actions,walkAction,idleAction,attackAction,currentAction:idleAction||actions[0]||null,attackUntil:0,lastAttack:0,velocity:new THREE.Vector3()});
 }
 
 // Survivor allies and the original 11-second target-acquisition behavior.
@@ -250,9 +253,12 @@ function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.positi
 function updateZombies(dt,now){
  for(let i=zombies.length-1;i>=0;i--){
   const z=zombies[i],p=z.mesh.position,to=new THREE.Vector3(camera.position.x-p.x,0,camera.position.z-p.z),dist=to.length();
-  if(dist>1.05){to.normalize();const steer=nearestOpenDirection(p,camera.position);if(steer.lengthSq())to.copy(steer);const step=Math.min(dist-0.9,1.75*dt);const next=p.clone().addScaledVector(to,step);let blocked=false;for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,p.y+.85,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}
-  p.y=facilityFloorHeight(p.x,p.z);z.mesh.lookAt(camera.position.x,p.y,camera.position.z);z.mixer?.update(dt);
-  if(dist<1.45&&now-z.lastAttack>1050){z.lastAttack=now;player.hp=Math.max(0,player.hp-7);msg.textContent='A zombie grabbed you!';if(player.hp<=0)finish(false)}
+  const attacking=dist<1.45;
+  if(!attacking&&dist>1.05){to.normalize();const steer=nearestOpenDirection(p,camera.position);if(steer.lengthSq())to.copy(steer);const step=Math.min(dist-0.9,1.75*dt);const next=p.clone().addScaledVector(to,step);let blocked=false;for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,p.y+.85,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}
+  p.y=facilityFloorHeight(p.x,p.z);z.mesh.lookAt(camera.position.x,p.y,camera.position.z);
+  if(attacking&&now-z.lastAttack>1050){z.lastAttack=now;player.hp=Math.max(0,player.hp-7);msg.textContent='A zombie attacked you!';if(player.hp<=0)finish(false);
+   if(z.attackAction){if(z.currentAction&&z.currentAction!==z.attackAction)z.currentAction.fadeOut(.1);z.attackUntil=now+Math.max(350,(zombieClips[z.actions.indexOf(z.attackAction)]?.duration||.9)*1000);z.attackAction.reset();z.attackAction.enabled=true;z.attackAction.setLoop(THREE.LoopOnce,1);z.attackAction.clampWhenFinished=true;z.attackAction.fadeIn(.08).play();z.currentAction=z.attackAction}}
+  if(z.mixer){if(now>=z.attackUntil){const desired=dist>1.05?z.walkAction:z.idleAction;if(desired&&desired!==z.currentAction){if(z.currentAction)z.currentAction.fadeOut(.12);desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.12).play();z.currentAction=desired}}z.mixer.update(dt)}
  }
  if(now-lastZombieWave>22000&&zombies.length<8){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=9+Math.random()*5;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
 }
