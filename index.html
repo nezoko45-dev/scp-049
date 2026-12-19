@@ -13,6 +13,10 @@
 <body>
 <div id="menu"><div id="card"><small>CONTAINMENT BREACH // NIGHT SHIFT</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. Explore an expanding containment facility. New sectors generate as you move.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
 <div id="hud"><div id="top"><div>LAST SHIFT / SCP-049</div><div id="stats">HP 100 · STAMINA 100</div></div><div id="bossbar"><div id="bossfill"></div></div><div id="cross"></div><div id="message"></div></div>
+<script>
+window.addEventListener('error',e=>{const m=document.querySelector('#message');if(m)m.textContent='GAME ERROR: '+(e.message||'unknown error')});
+window.addEventListener('unhandledrejection',e=>{const m=document.querySelector('#message');if(m)m.textContent='GAME LOAD ERROR: '+(e.reason?.message||e.reason||'unknown error')});
+</script>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
@@ -242,7 +246,7 @@ function chooseOriginalStyleTarget(){
  if(!scpTargetState.target||performance.now()>=scpTargetState.until){
   const choices=moving.filter(t=>t.obj!==scpTargetState.target);
   const nearestSurvivor=pool.filter(t=>t.kind==='survivor').sort((a,b)=>Math.hypot(a.obj.position.x-boss.ai.position.x,a.obj.position.z-boss.ai.position.z)-Math.hypot(b.obj.position.x-boss.ai.position.x,b.obj.position.z-boss.ai.position.z))[0];
-  const nearest=pool.slice().sort((a,b)=>Math.hypot(a.obj.position.x-boss.mesh.position.x,a.obj.position.z-boss.mesh.position.z)-Math.hypot(b.obj.position.x-boss.mesh.position.x,b.obj.position.z-boss.mesh.position.z))[0];
+  const nearest=pool.slice().sort((a,b)=>Math.hypot(a.obj.position.x-boss.ai.position.x,a.obj.position.z-boss.ai.position.z)-Math.hypot(b.obj.position.x-boss.ai.position.x,b.obj.position.z-boss.ai.position.z))[0];
   const pick=choices.length?choices[Math.floor(Math.random()*choices.length)]:(nearestSurvivor||nearest);
   scpTargetState.target=pick?.obj||null;scpTargetState.kind=pick?.kind||null;scpTargetState.until=pick?performance.now()+11000:0;
  }
