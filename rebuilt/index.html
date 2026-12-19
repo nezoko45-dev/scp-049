@@ -242,6 +242,14 @@ const zombiePromise=loader.loadAsync(assetUrl('headcrab_zombie.glb')).then(gltf=
  zombieTemplate.scale.setScalar(zombieTemplate.userData.baseScale);
 }).catch(e=>{zombieModelError='Zombie GLB unavailable; procedural zombies enabled. '+(e?.message||e)});
 await Promise.allSettled([scpPromise,zombiePromise]);
+if(zombieTemplate&&boss.mesh){
+ const scpBounds=new THREE.Box3().setFromObject(boss.mesh);
+ const zombieBounds=new THREE.Box3().setFromObject(zombieTemplate);
+ const scpHeight=Math.max(.1,scpBounds.getSize(new THREE.Vector3()).y);
+ const zombieHeight=Math.max(.1,zombieBounds.getSize(new THREE.Vector3()).y);
+ // Keep each zombie at 55% of SCP-049's measured height.
+ zombieTemplate.userData.baseScale=(scpHeight*.55)/zombieHeight;
+}
 if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
 spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}if(e.code==='KeyG'){showFloorRays=!showFloorRays;floorRayViz.visible=showFloorRays;if(!showFloorRays)rayVizGeometry.setDrawRange(0,0)}});addEventListener('keyup',e=>keys[e.code]=false);
