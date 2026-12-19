@@ -1078,7 +1078,7 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
  target=getNPCStairTarget(obj,target);
  const nav=scpGetBlueMeshNav();if(!nav)return false;
  const state=ud.blueMeshFollow||(ud.blueMeshFollow={current:-1,next:-1,previous:-1,edge:null});
- let current=scpBlueTriangleAt(p.x,p.z,p.y,nav);if(current<0){current=state.current>=0?state.current:scpBlueNearestTriangle(p.x,p.z,p.y,nav);if(current<0){ud.navigationMode='OFF_BLUE_MESH_NO_TRIANGLE';return false}}
+ let current=scpBlueTriangleAt(p.x,p.z,p.y,nav);if(state.current>=0&&state.lastEdge&&current===state.previous&&Math.hypot(p.x-state.lastEdge.x,p.z-state.lastEdge.z)<.35)current=state.current;if(current<0){current=state.current>=0?state.current:scpBlueNearestTriangle(p.x,p.z,p.y,nav);if(current<0){ud.navigationMode='OFF_BLUE_MESH_NO_TRIANGLE';return false}}
  const targetId=scpBlueTriangleAt(target.position.x,target.position.z,target.position.y,nav),goal=nav.nodes[targetId>=0?targetId:scpBlueNearestTriangle(target.position.x,target.position.z,target.position.y,nav)];if(!goal)return false;
  if(state.current!==current){state.current=current;state.next=-1;state.edge=null}
  if(current===goal.id){
@@ -1090,8 +1090,8 @@ function scpMoveByFloorGeometry(obj,target,speed,dt,obstacles,radius,viewCam,deb
   if(!best){ud.navigationMode='BLUE_MESH_TRIANGLE_DEAD_END';return false}state.next=best.id;state.edge=best.mid;
  }
  const dx=state.edge.x-p.x,dz=state.edge.z-p.z,d=Math.hypot(dx,dz);
- if(d<=Math.max(.12,speed*fd)){p.x=state.edge.x;p.z=state.edge.z;p.y=state.edge.y;velocity.set(0,0,0);state.previous=current;state.current=state.next;state.next=-1;state.edge=null;ud.navigationMode='BLUE_MESH_NEXT_TRIANGLE';return true}
- const step=Math.min(speed*fd,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode='BLUE_MESH_TRIANGLE_FOLLOW';return true;
+ if(d<=Math.max(.12,speed*fd)){p.x=state.edge.x;p.z=state.edge.z;p.y=state.edge.y;velocity.set(0,0,0);state.previous=current;state.lastEdge=state.edge;state.current=state.next;state.next=-1;state.edge=null;ud.navigationMode='BLUE_MESH_NEXT_TRIANGLE';return true}
+ const step=Math.min(speed*fd,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;const tri=nav.nodes[current].tri,[a,b,c]=tri,den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z);if(Math.abs(den)>1e-10){const u=((b.z-c.z)*(p.x-c.x)+(c.x-b.x)*(p.z-c.z))/den,v=((c.z-a.z)*(p.x-c.x)+(a.x-c.x)*(p.z-c.z))/den,w=1-u-v;p.y=a.y*u+b.y*v+c.y*w}velocity.set(vx*speed,0,vz*speed);turnSCPTowardMove(obj,vx,vz,fd,ud);ud.navigationMode='BLUE_MESH_TRIANGLE_FOLLOW';return true;
 }
 
 function moveSCPByVisibleClippedMesh(obj,target,speed,dt,obstacles,radius,cam,viewCam){
