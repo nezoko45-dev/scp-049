@@ -39,6 +39,66 @@ for(let x=-20;x<=20;x+=8){box(x,2,-24,.3,4,.3);box(x,2,24,.3,4,.3)}
 for(let z=-18;z<=18;z+=9){box(0,3,z,.18,6,.18);box(-7,3,z,.18,6,.18);box(7,3,z,.18,6,.18)}
 const mats=[0x8b9aa1,0x66777e,0x9b8065];for(let i=0;i<18;i++){const x=(Math.random()-.5)*42,z=(Math.random()-.5)*42;if(Math.abs(x)>15||Math.abs(z)>22)continue;box(x,.45,z,1.3,.9,1.3,new THREE.MeshStandardMaterial({color:mats[i%3]}));}
 for(let x=-20;x<=20;x+=10){const light=new THREE.PointLight(0x9bbbd4,13,13);light.position.set(x,3.3,0);scene.add(light);box(x,3.9,0,2,.12,.35,new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.2}))}
+
+/* Procedurally assembled two-storey containment wing with a walkable stair flight. */
+const facilityUpperLevel=6,facilityRamp={xMin:-1.8,xMax:1.8,zMin:-17.2,zMax:-5.2,fromY:0,toY:facilityUpperLevel};
+const facilityUpperBounds={xMin:-11.6,xMax:11.6,zMin:-5.25,zMax:22.2};
+function facilityFloorHeight(x,z){
+ if(x>=facilityRamp.xMin&&x<=facilityRamp.xMax&&z>=facilityRamp.zMin&&z<=facilityRamp.zMax){
+  const t=(z-facilityRamp.zMin)/(facilityRamp.zMax-facilityRamp.zMin);
+  return THREE.MathUtils.lerp(facilityRamp.fromY,facilityRamp.toY,t);
+ }
+ if(x>=facilityUpperBounds.xMin&&x<=facilityUpperBounds.xMax&&z>=facilityUpperBounds.zMin&&z<=facilityUpperBounds.zMax)return facilityUpperLevel;
+ return 0;
+}
+function buildGeneratedFacility(){
+ const concrete=new THREE.MeshStandardMaterial({color:0x414a50,roughness:.95});
+ const trim=new THREE.MeshStandardMaterial({color:0x252d32,roughness:.9});
+ const stepMat=new THREE.MeshStandardMaterial({color:0x626d73,roughness:.88});
+ const railMat=new THREE.MeshStandardMaterial({color:0x303a40,metalness:.25,roughness:.7});
+ // Upper mezzanine floor and structural supports.
+ const upper=new THREE.Mesh(new THREE.BoxGeometry(23.2,.36,27.45),concrete);
+ upper.name='Generated_Facility_Upper_Mezzanine';upper.position.set(0,facilityUpperLevel-.18,8.475);scene.add(upper);
+ for(const x of [-10.8,10.8])for(const z of [-3,5,13,21]){
+  const pillar=new THREE.Mesh(new THREE.BoxGeometry(.42,5.8,.42),trim);pillar.position.set(x,2.9,z);scene.add(pillar);
+ }
+ // Sloped walkable stair base, then individual visible concrete treads.
+ const stairRun=facilityRamp.zMax-facilityRamp.zMin,stairRise=facilityRamp.toY-facilityRamp.fromY;
+ const ramp=new THREE.Mesh(new THREE.BoxGeometry(3.25,Math.hypot(stairRun,stairRise),.22),trim);
+ ramp.name='Generated_Facility_Stair_Ramp';ramp.rotation.x=-Math.atan2(stairRise,stairRun);
+ ramp.position.set(0,(facilityRamp.fromY+facilityRamp.toY)*.5,(facilityRamp.zMin+facilityRamp.zMax)*.5);scene.add(ramp);
+ const treadCount=20;
+ for(let i=0;i<treadCount;i++){
+  const t=(i+.5)/treadCount,z=facilityRamp.zMin+t*stairRun,y=facilityRamp.fromY+t*stairRise;
+  const tread=new THREE.Mesh(new THREE.BoxGeometry(3.15,.16,.62),stepMat);
+  tread.position.set(0,y,z);tread.name='Generated_Facility_Stair_Tread_'+i;scene.add(tread);
+ }
+ // Guard rails follow the stair flight and upper mezzanine perimeter.
+ for(const x of [-1.78,1.78]){
+  const rail=new THREE.Mesh(new THREE.BoxGeometry(.12,1.05,stairRun),railMat);
+  rail.position.set(x,3.05,(facilityRamp.zMin+facilityRamp.zMax)*.5);rail.rotation.x=-Math.atan2(stairRise,stairRun);scene.add(rail);
+  for(let i=0;i<=10;i++){
+   const t=i/10,post=new THREE.Mesh(new THREE.BoxGeometry(.13,1.0,.13),railMat);
+   post.position.set(x,facilityRamp.fromY+t*stairRise+.5,facilityRamp.zMin+t*stairRun);scene.add(post);
+  }
+ }
+ for(const x of [-11.55,11.55]){
+  const rail=new THREE.Mesh(new THREE.BoxGeometry(.16,1.15,27.2),railMat);rail.position.set(x,6.55,8.45);scene.add(rail);
+ }
+ const backRail=new THREE.Mesh(new THREE.BoxGeometry(23.1,1.15,.16),railMat);backRail.position.set(0,6.55,22.05);scene.add(backRail);
+ // Repeating upper-level room dividers with wide central door openings.
+ for(const z of [2.5,10.5,18.5]){
+  for(const side of [-1,1]){
+   const panel=new THREE.Mesh(new THREE.BoxGeometry(7.1,3.2,.22),wallMat);
+   panel.position.set(side*7.9,7.6,z);scene.add(panel);
+   const lintel=new THREE.Mesh(new THREE.BoxGeometry(1.7,.32,.3),trim);
+   lintel.position.set(side*2.75,9.0,z);scene.add(lintel);
+  }
+  const light=new THREE.PointLight(0x9bbbd4,7,9);light.position.set(0,9.1,z);scene.add(light);
+ }
+}
+buildGeneratedFacility();
+camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
 // Fixed floor origins: each nearby floor ray points from its permanent position toward SCP-049.
 const floorRayAnchors=[];
 for(let x=-23;x<=23;x+=2.5)for(let z=-21;z<=21;z+=2.5){
@@ -138,7 +198,7 @@ function chooseOriginalStyleTarget(){
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
  for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
-  if(d>.65){const steer=nearestOpenDirection(p,goal);const dir=steer.lengthSq()?steer:new THREE.Vector3(dx/d,0,dz/d);const step=Math.min(d-.45,a.userData.speed*dt);const next=p.clone().addScaledVector(dir,step);let blocked=false;for(const c of colliders){if(new THREE.Box3().setFromObject(c).expandByScalar(.38).containsPoint(new THREE.Vector3(next.x,.8,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}
+  if(d>.65){const steer=nearestOpenDirection(p,goal);const dir=steer.lengthSq()?steer:new THREE.Vector3(dx/d,0,dz/d);const step=Math.min(d-.45,a.userData.speed*dt);const next=p.clone().addScaledVector(dir,step);let blocked=false;for(const c of colliders){if(new THREE.Box3().setFromObject(c).expandByScalar(.38).containsPoint(new THREE.Vector3(next.x,.8,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}p.y=facilityFloorHeight(p.x,p.z)+1.7;}
   a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(distance<13&&now-a.userData.lastShot>1350){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-9);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';if(boss.hp<=0)finish(true)}
