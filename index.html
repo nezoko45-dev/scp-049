@@ -93,12 +93,33 @@ function buildGeneratedFacility(){
 }
 buildGeneratedFacility();
 camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
-// Fixed floor origins: each nearby floor ray points from its permanent position toward SCP-049.
+// Fixed floor origins: place anchors only on valid floor positions with real
+// mesh-clearance checks. Bounding boxes alone are not enough around cutout geometry.
 const floorRayAnchors=[];
+const anchorProbeRaycaster=new THREE.Raycaster();
+function floorRayAnchorClear(x,z,floorY){
+ const baseY=floorY+.16;
+ const horizontalY=[baseY+.28,baseY+.95];
+ const directions=[];
+ for(let i=0;i<8;i++){const a=i*Math.PI/4;directions.push(new THREE.Vector3(Math.cos(a),0,Math.sin(a)))}
+ // Reject origins whose clearance column intersects actual collider triangles.
+ anchorProbeRaycaster.near=.015;
+ for(const yOffset of [.12,.48,1.05]){
+  anchorProbeRaycaster.set(new THREE.Vector3(x,floorY+yOffset,z),new THREE.Vector3(0,1,0));
+  anchorProbeRaycaster.far=1.65-yOffset;
+  if(anchorProbeRaycaster.intersectObjects(colliders,false).length)return false;
+ }
+ // Check the surrounding standing space in eight directions at two heights.
+ for(const y of horizontalY)for(const dir of directions){
+  anchorProbeRaycaster.set(new THREE.Vector3(x,y,z),dir);
+  anchorProbeRaycaster.far=.58;
+  if(anchorProbeRaycaster.intersectObjects(colliders,false).length)return false;
+ }
+ return true;
+}
 for(let x=-23;x<=23;x+=2.5)for(let z=-21;z<=21;z+=2.5){
- const point=new THREE.Vector3(x,.12,z);
- const inside=colliders.some(c=>new THREE.Box3().setFromObject(c).expandByScalar(.18).containsPoint(new THREE.Vector3(x,.8,z)));
- if(!inside)floorRayAnchors.push(point);
+ const floorY=facilityFloorHeight(x,z);
+ if(floorRayAnchorClear(x,z,floorY))floorRayAnchors.push(new THREE.Vector3(x,floorY+.12,z));
 }
 const floorRaycaster=new THREE.Raycaster();
 let rayVizPositions=new Float32Array(floorRayAnchors.length*6);
@@ -164,8 +185,12 @@ const floorRayAnchorKeys=new Set(floorRayAnchors.map(p=>Math.round(p.x*4)+','+Ma
 function addFacilityRayAnchors(x0,z0){
  for(let x=x0+1.25;x<x0+40;x+=2.5)for(let z=z0+1.25;z<z0+40;z+=2.5){
   const key=Math.round(x*4)+','+Math.round(z*4);if(floorRayAnchorKeys.has(key))continue;
-  const blocked=colliders.some(c=>new THREE.Box3().setFromObject(c).expandByScalar(.18).containsPoint(new THREE.Vector3(x,.8,z)));
-  if(!blocked){floorRayAnchorKeys.add(key);floorRayAnchors.push(new THREE.Vector3(x,.12,z))}
+  const floorY=facilityFloorHeight(x,z);
+  // Use triangle-level probes so openings/cutouts do not fool an AABB-only test.
+  if(floorRayAnchorClear(x,z,floorY)){
+   floorRayAnchorKeys.add(key);
+   floorRayAnchors.push(new THREE.Vector3(x,floorY+.12,z));
+  }
  }
 }
 function generateFacilityChunk(ix,iz){
