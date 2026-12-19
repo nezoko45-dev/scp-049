@@ -7,7 +7,7 @@
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05080b;color:#eee;font:14px system-ui}canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 5px #000}#top{display:flex;justify-content:space-between;padding:18px;font-weight:700;letter-spacing:.08em}#cross{position:absolute;left:50%;top:50%;width:9px;height:9px;border:1px solid #fff;border-radius:50%;transform:translate(-50%,-50%)}#message{position:absolute;bottom:12%;width:100%;text-align:center;color:#ffd29d;font-size:18px}#bossbar{position:absolute;top:68px;left:50%;transform:translateX(-50%);width:min(420px,70vw);height:10px;border:1px solid #aaa;background:#171717}#bossfill{height:100%;width:100%;background:#a43a35}#menu{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#030609eF;text-align:center}#card{width:min(560px,92vw);padding:30px;background:#111820;border:1px solid #47515b;border-radius:10px}h1{margin:8px 0 12px;letter-spacing:.06em}button{padding:13px 26px;font-weight:800;background:#c69b6b;border:0;border-radius:3px;cursor:pointer}#hint{opacity:.75;line-height:1.7}#error{color:#ff8989;white-space:pre-wrap}
 </style>
 <script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three/addons/utils/SkeletonUtils.js":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/SkeletonUtils.js"}}
 </script>
 </head>
 <body>
@@ -17,6 +17,7 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/PointerLockControls.js';
+import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080d12);scene.fog=new THREE.Fog(0x080d12,18,78);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,120);camera.position.set(0,1.7,13);
@@ -39,17 +40,69 @@ for(let z=-18;z<=18;z+=9){box(0,3,z,.18,6,.18);box(-7,3,z,.18,6,.18);box(7,3,z,.
 const mats=[0x8b9aa1,0x66777e,0x9b8065];for(let i=0;i<18;i++){const x=(Math.random()-.5)*42,z=(Math.random()-.5)*42;if(Math.abs(x)>15||Math.abs(z)>22)continue;box(x,.45,z,1.3,.9,1.3,new THREE.MeshStandardMaterial({color:mats[i%3]}));}
 for(let x=-20;x<=20;x+=10){const light=new THREE.PointLight(0x9bbbd4,13,13);light.position.set(x,3.3,0);scene.add(light);box(x,3.9,0,2,.12,.35,new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.2}))}
 const player={hp:100,stamina:100,speed:5.2};const boss={hp:1000,max:1000,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
-const loader=new GLTFLoader();let modelReady=false;
-try{const gltf=await loader.loadAsync('./enhanced_scp-049_v1.glb');boss.mesh=gltf.scene;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,-16);boss.mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});scene.add(boss.mesh);if(gltf.animations.length){boss.mixer=new THREE.AnimationMixer(boss.mesh);boss.actions=gltf.animations.map(c=>boss.mixer.clipAction(c));boss.actions[0]?.play()}modelReady=true}catch(e){document.querySelector('#error').textContent='SCP model could not load; using a visible fallback enemy. '+e.message;const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,1.05,4,8),new THREE.MeshStandardMaterial({color:0x211d1b}));body.position.y=1.1;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.34,12,10),new THREE.MeshStandardMaterial({color:0x4d4540}));head.position.y=2;g.add(head);g.position.set(0,0,-16);scene.add(g);boss.mesh=g;boss.fallback=true}
+const loader=new GLTFLoader();
+const assetUrl=name=>new URL('../'+name,import.meta.url).href;
+const zombies=[];let zombieTemplate=null,zombieClips=[],lastZombieWave=performance.now(),zombieModelError='';
+function makeFallbackZombie(){
+ const g=new THREE.Group();
+ const skin=new THREE.MeshStandardMaterial({color:0x777d68,roughness:1});
+ const clothes=new THREE.MeshStandardMaterial({color:0x292f31,roughness:1});
+ const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.38,.8,4,8),clothes);torso.position.y=1.05;g.add(torso);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.3,12,10),skin);head.position.set(0,1.85,0);g.add(head);
+ const armGeo=new THREE.CapsuleGeometry(.12,.62,3,6);
+ for(const side of [-1,1]){const arm=new THREE.Mesh(armGeo,skin);arm.position.set(side*.48,1.18,.12);arm.rotation.z=side*-.35;g.add(arm)}
+ return g;
+}
+function spawnZombie(x,z){
+ const mesh=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
+ mesh.position.set(x,0,z);mesh.scale.setScalar(zombieTemplate?.userData.baseScale||1);
+ mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
+ scene.add(mesh);
+ const mixer=zombieClips.length?new THREE.AnimationMixer(mesh):null;
+ const actions=zombieClips.map(c=>mixer.clipAction(c));
+ if(actions.length)actions[0].play();
+ zombies.push({mesh,hp:100,mixer,actions,lastAttack:0,velocity:new THREE.Vector3()});
+}
+let scpModelError='';
+const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf=>{
+ boss.mesh=gltf.scene;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,-16);
+ boss.mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
+ scene.add(boss.mesh);
+ if(gltf.animations.length){boss.mixer=new THREE.AnimationMixer(boss.mesh);boss.actions=gltf.animations.map(c=>boss.mixer.clipAction(c));boss.actions[0]?.play()}
+ modelReady=true;
+}).catch(e=>{
+ scpModelError='SCP model load failed: '+(e?.message||e);
+ const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,1.05,4,8),new THREE.MeshStandardMaterial({color:0x211d1b}));body.position.y=1.1;g.add(body);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.34,12,10),new THREE.MeshStandardMaterial({color:0x4d4540}));head.position.y=2;g.add(head);
+ g.position.set(0,0,-16);scene.add(g);boss.mesh=g;boss.fallback=true;
+});
+const zombiePromise=loader.loadAsync(assetUrl('headcrab_zombie.glb')).then(gltf=>{
+ zombieTemplate=gltf.scene;zombieClips=gltf.animations||[];
+ const box=new THREE.Box3().setFromObject(zombieTemplate),size=box.getSize(new THREE.Vector3());
+ const height=Math.max(.01,size.y);zombieTemplate.userData.baseScale=2.05/height;
+ zombieTemplate.scale.setScalar(zombieTemplate.userData.baseScale);
+}).catch(e=>{zombieModelError='Zombie GLB unavailable; procedural zombies enabled. '+(e?.message||e)});
+await Promise.allSettled([scpPromise,zombiePromise]);
+if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
+spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}});addEventListener('keyup',e=>keys[e.code]=false);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0;const ray=new THREE.Raycaster();const msg=document.querySelector('#message');
 document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
 function nearestOpenDirection(from,to){const base=new THREE.Vector3().subVectors(to,from);base.y=0;if(base.lengthSq()<.001)return new THREE.Vector3();base.normalize();const dirs=[base,base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),.55),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-.55),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),1.15),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-1.15)];for(const d of dirs){ray.set(new THREE.Vector3(from.x,.9,from.z),d);ray.far=2.8;if(!ray.intersectObjects(colliders,false).length)return d}return new THREE.Vector3()}
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,.9,next.z)))return}p.x=next.x;p.z=next.z}
 function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.mesh.position,target=camera.position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();if(dist>1.65){to.normalize();const steer=nearestOpenDirection(p,target);if(steer.lengthSq())to.copy(steer);const step=Math.min(dist-1.4,2.7*dt);const next=p.clone().addScaledVector(to,step);let blocked=false;for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.55);if(b.containsPoint(new THREE.Vector3(next.x,.9,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}const look=new THREE.Vector3(target.x,p.y,target.z);boss.mesh.lookAt(look);if(boss.mixer)boss.mixer.update(dt);if(dist<2.0&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)finish(false)}}
+function updateZombies(dt,now){
+ for(let i=zombies.length-1;i>=0;i--){
+  const z=zombies[i],p=z.mesh.position,to=new THREE.Vector3(camera.position.x-p.x,0,camera.position.z-p.z),dist=to.length();
+  if(dist>1.05){to.normalize();const steer=nearestOpenDirection(p,camera.position);if(steer.lengthSq())to.copy(steer);const step=Math.min(dist-0.9,1.75*dt);const next=p.clone().addScaledVector(to,step);let blocked=false;for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,.85,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}}
+  z.mesh.lookAt(camera.position.x,p.y,camera.position.z);z.mixer?.update(dt);
+  if(dist<1.45&&now-z.lastAttack>1050){z.lastAttack=now;player.hp=Math.max(0,player.hp-7);msg.textContent='A zombie grabbed you!';if(player.hp<=0)finish(false)}
+ }
+ if(now-lastZombieWave>22000&&zombies.length<8){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=9+Math.random()*5;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
+}
 function finish(victory){dead=!victory;won=victory;controls.unlock();document.querySelector('#menu').style.display='grid';document.querySelector('#card').innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE CAUGHT')+'</h1><p>'+(victory?'The containment wing is secure.':'SCP-049 has reached you.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
-addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<220)return;lastShot=now;ray.setFromCamera(new THREE.Vector2(0,0),camera);const hits=ray.intersectObject(boss.mesh,true);if(hits.length&&hits[0].distance<18){boss.hp=Math.max(0,boss.hp-35);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='HIT — SCP-049';if(boss.hp<=0)finish(true)}else msg.textContent='MISSED'}); 
-function tick(now){requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){movePlayer(dt);moveBoss(dt,now);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina);if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
+addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<220)return;lastShot=now;ray.setFromCamera(new THREE.Vector2(0,0),camera);const hits=ray.intersectObjects([boss.mesh,...zombies.map(z=>z.mesh)],true).filter(h=>h.distance<18);if(hits.length){const hitObject=hits[0].object;const z=zombies.find(v=>v.mesh===hitObject||v.mesh.getObjectById(hitObject.id));if(z){z.hp-=50;msg.textContent='HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}else{boss.hp=Math.max(0,boss.hp-35);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='HIT — SCP-049';if(boss.hp<=0)finish(true)}}else msg.textContent='MISSED'}); 
+function tick(now){requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){movePlayer(dt);moveBoss(dt,now);updateZombies(dt,now);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
 requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
