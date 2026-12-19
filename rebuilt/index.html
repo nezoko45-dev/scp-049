@@ -6,6 +6,9 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05080b;color:#eee;font:14px system-ui}canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 5px #000}#top{display:flex;justify-content:space-between;padding:18px;font-weight:700;letter-spacing:.08em}#cross{position:absolute;left:50%;top:50%;width:9px;height:9px;border:1px solid #fff;border-radius:50%;transform:translate(-50%,-50%)}#message{position:absolute;bottom:12%;width:100%;text-align:center;color:#ffd29d;font-size:18px}#bossbar{position:absolute;top:68px;left:50%;transform:translateX(-50%);width:min(420px,70vw);height:10px;border:1px solid #aaa;background:#171717}#bossfill{height:100%;width:100%;background:#a43a35}#menu{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#030609eF;text-align:center}#card{width:min(560px,92vw);padding:30px;background:#111820;border:1px solid #47515b;border-radius:10px}h1{margin:8px 0 12px;letter-spacing:.06em}button{padding:13px 26px;font-weight:800;background:#c69b6b;border:0;border-radius:3px;cursor:pointer}#hint{opacity:.75;line-height:1.7}#error{color:#ff8989;white-space:pre-wrap}
 </style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
 </head>
 <body>
 <div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT BUILD</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. This is a separate rebuilt page; the original game page is unchanged.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
