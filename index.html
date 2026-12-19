@@ -158,7 +158,7 @@ function generateFacilityChunk(ix,iz){
  facilityChunks.add(key);
  const ground=new THREE.Mesh(new THREE.BoxGeometry(40,.4,40),floorMat);
  ground.position.set(cx,-.22,cz);ground.name='Facility_Chunk_Floor_'+key;scene.add(ground);
- const edge=(x,z,w,d)=>wall(x,z,w,d,4,wallMat);
+ const edge=(x,z,w,d,h=4,mat=wallMat)=>wall(x,z,w,d,h,mat);
  // Every chunk edge has the same 8m doorway, so neighboring sectors connect.
  edge(x0+8,z0,16,.32);edge(x0+32,z0,16,.32);
  edge(x0+8,z0+40,16,.32);edge(x0+32,z0+40,16,.32);
@@ -241,7 +241,7 @@ function chooseOriginalStyleTarget(){
  if(scpTargetState.target&&!current){scpTargetState.target=null;scpTargetState.until=0}
  if(!scpTargetState.target||performance.now()>=scpTargetState.until){
   const choices=moving.filter(t=>t.obj!==scpTargetState.target);
-  const nearestSurvivor=pool.filter(t=>t.kind==='survivor').sort((a,b)=>Math.hypot(a.obj.position.x-boss.mesh.position.x,a.obj.position.z-boss.mesh.position.z)-Math.hypot(b.obj.position.x-boss.mesh.position.x,b.obj.position.z-boss.mesh.position.z))[0];
+  const nearestSurvivor=pool.filter(t=>t.kind==='survivor').sort((a,b)=>Math.hypot(a.obj.position.x-boss.ai.position.x,a.obj.position.z-boss.ai.position.z)-Math.hypot(b.obj.position.x-boss.ai.position.x,b.obj.position.z-boss.ai.position.z))[0];
   const nearest=pool.slice().sort((a,b)=>Math.hypot(a.obj.position.x-boss.mesh.position.x,a.obj.position.z-boss.mesh.position.z)-Math.hypot(b.obj.position.x-boss.mesh.position.x,b.obj.position.z-boss.mesh.position.z))[0];
   const pick=choices.length?choices[Math.floor(Math.random()*choices.length)]:(nearestSurvivor||nearest);
   scpTargetState.target=pick?.obj||null;scpTargetState.kind=pick?.kind||null;scpTargetState.until=pick?performance.now()+11000:0;
@@ -250,10 +250,10 @@ function chooseOriginalStyleTarget(){
 }
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
- for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
+ for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.ai.position.x+Math.cos(angle)*radius,0,boss.ai.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
   if(d>.65){const steer=nearestOpenDirection(p,goal);const dir=steer.lengthSq()?steer:new THREE.Vector3(dx/d,0,dz/d);const step=Math.min(d-.45,a.userData.speed*dt);const next=p.clone().addScaledVector(dir,step);let blocked=false;for(const c of colliders){if(new THREE.Box3().setFromObject(c).expandByScalar(.38).containsPoint(new THREE.Vector3(next.x,p.y+.8,next.z))){blocked=true;break}}if(!blocked){p.x=next.x;p.z=next.z}p.y=facilityFloorHeight(p.x,p.z);}
-  a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
-  const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
+  a.lookAt(boss.ai.position.x,p.y,boss.ai.position.z);
+  const distance=Math.hypot(boss.ai.position.x-p.x,boss.ai.position.z-p.z);
   if(distance<13&&now-a.userData.lastShot>1350){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-9);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';if(boss.hp<=0)finish(true)}
  }
 }
