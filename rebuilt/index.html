@@ -81,7 +81,7 @@ function floorRayGuideDirection(from,target){
  if(showFloorRays){rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,drawn*2)}
  return best||new THREE.Vector3();
 }
-const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:1000,max:1000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
+const player={hp:100,stamina:100,speed:5.2};const modelRoot=new THREE.Group();modelRoot.name='SCP049_MODEL_ROOT';modelRoot.position.set(0,0,-16);scene.add(modelRoot);const bossAI=modelRoot;const boss={hp:1000,max:1000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
 const loader=new GLTFLoader();
 const assetUrl=name=>new URL('../'+name,import.meta.url).href;
 const zombies=[];let zombieTemplate=null,zombieClips=[],lastZombieWave=performance.now(),zombieModelError='';
@@ -128,7 +128,7 @@ function chooseOriginalStyleTarget(){
  if(scpTargetState.target&&!current){scpTargetState.target=null;scpTargetState.until=0}
  if(!scpTargetState.target||performance.now()>=scpTargetState.until){
   const choices=moving.filter(t=>t.obj!==scpTargetState.target);
-  const nearestSurvivor=pool.filter(t=>t.kind==='survivor').sort((a,b)=>Math.hypot(a.obj.position.x-boss.mesh.position.x,a.obj.position.z-boss.mesh.position.z)-Math.hypot(b.obj.position.x-boss.mesh.position.x,b.obj.position.z-boss.mesh.position.z))[0];
+  const nearestSurvivor=pool.filter(t=>t.kind==='survivor').sort((a,b)=>Math.hypot(a.obj.position.x-boss.ai.position.x,a.obj.position.z-boss.ai.position.z)-Math.hypot(b.obj.position.x-boss.ai.position.x,b.obj.position.z-boss.mesh.position.z))[0];
   const nearest=pool.slice().sort((a,b)=>Math.hypot(a.obj.position.x-boss.mesh.position.x,a.obj.position.z-boss.mesh.position.z)-Math.hypot(b.obj.position.x-boss.mesh.position.x,b.obj.position.z-boss.mesh.position.z))[0];
   const pick=choices.length?choices[Math.floor(Math.random()*choices.length)]:(nearestSurvivor||nearest);
   scpTargetState.target=pick?.obj||null;scpTargetState.kind=pick?.kind||null;scpTargetState.until=pick?performance.now()+11000:0;
@@ -145,7 +145,7 @@ function moveSurvivors(dt,now){
  }
 }
 
-let scpModelError='';
+let scpModelError='',modelReady=false;
 const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf=>{
  boss.mesh=gltf.scene;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,0);
  boss.mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
