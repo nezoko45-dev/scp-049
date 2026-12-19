@@ -1670,7 +1670,6 @@ let last=performance.now(),frameDelta=0;
 function frame(now){
  requestAnimationFrame(frame);
  let dt=Math.min(.05,(now-last)/1000);last=now;frameDelta=dt;
- updateSCPBossTheme();
  if(active&&!dead){
   streamFacility(now);
   // Reinforcements also arrive on a timer, even if the boss is not being hit.
