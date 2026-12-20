@@ -102,7 +102,7 @@ function buildGeneratedFacility(){
 }
 buildGeneratedFacility();
 camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
-const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:15000,max:15000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
+const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:9999,max:9999,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
 const loader=new GLTFLoader();
 const assetUrl=name=>new URL('../'+name,import.meta.url).href;
 const zombies=[];let zombieTemplate=null,zombieClips=[],zombieBaseScale=.78,lastZombieWave=performance.now(),zombieModelError='';
