@@ -93,11 +93,13 @@ function buildGeneratedFacility(){
 }
 buildGeneratedFacility();
 camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
-// SCP-centered floor fan: every ray starts on the exact floor patch beneath
-// SCP-049 and spreads outward horizontally across the ground.
-const FLOOR_RAY_COUNT=32,FLOOR_RAY_LENGTH=9;
+// Local ground-ray field: sample multiple fixed ground points around SCP-049.
+// Each ray starts on the floor and points directly toward the current target.
+// SCP moves along the clearest target-facing ground ray.
+const FLOOR_RAY_GRID=5,FLOOR_RAY_SPACING=1.65,FLOOR_RAY_LENGTH=42;
+const FLOOR_RAY_COUNT=FLOOR_RAY_GRID*FLOOR_RAY_GRID;
 const floorRaycaster=new THREE.Raycaster();
-let rayVizPositions=new Float32Array(FLOOR_RAY_COUNT*6);
+const rayVizPositions=new Float32Array(FLOOR_RAY_COUNT*6);
 const rayVizGeometry=new THREE.BufferGeometry();
 rayVizGeometry.setAttribute('position',new THREE.BufferAttribute(rayVizPositions,3));
 rayVizGeometry.setDrawRange(0,0);
@@ -106,34 +108,39 @@ const floorRayViz=new THREE.LineSegments(rayVizGeometry,rayVizMaterial);
 floorRayViz.frustumCulled=false;floorRayViz.visible=false;scene.add(floorRayViz);
 let showFloorRays=false;
 function floorRayGuideDirection(from,target){
- const toward=new THREE.Vector3(target.x-from.x,0,target.z-from.z);
- if(toward.lengthSq()<.001){if(showFloorRays)rayVizGeometry.setDrawRange(0,0);return new THREE.Vector3()}
- toward.normalize();
- // The single origin is SCP's current ground contact point, not map-wide anchors.
- const floorY=facilityFloorHeight(from.x,from.z);
- const rayOrigin=new THREE.Vector3(from.x,floorY+.12,from.z);
- let best=null,bestScore=-Infinity;
- for(let i=0;i<FLOOR_RAY_COUNT;i++){
-  const angle=(i/FLOOR_RAY_COUNT)*Math.PI*2;
-  const candidate=new THREE.Vector3(Math.cos(angle),0,Math.sin(angle));
-  floorRaycaster.set(rayOrigin,candidate);
-  floorRaycaster.near=.04;
-  floorRaycaster.far=FLOOR_RAY_LENGTH;
+ const targetPoint=new THREE.Vector3(target.x,facilityFloorHeight(target.x,target.z)+.12,target.z);
+ const toTarget=targetPoint.clone().sub(new THREE.Vector3(from.x,facilityFloorHeight(from.x,from.z)+.12,from.z));
+ if(toTarget.lengthSq()<.001){if(showFloorRays)rayVizGeometry.setDrawRange(0,0);return new THREE.Vector3()}
+ toTarget.normalize();
+ let best=null,bestScore=-Infinity,rayIndex=0;
+ const centerY=facilityFloorHeight(from.x,from.z)+.12;
+ for(let gx=0;gx<FLOOR_RAY_GRID;gx++)for(let gz=0;gz<FLOOR_RAY_GRID;gz++){
+  const ox=from.x+(gx-(FLOOR_RAY_GRID-1)/2)*FLOOR_RAY_SPACING;
+  const oz=from.z+(gz-(FLOOR_RAY_GRID-1)/2)*FLOOR_RAY_SPACING;
+  const origin=new THREE.Vector3(ox,facilityFloorHeight(ox,oz)+.12,oz);
+  const toward=targetPoint.clone().sub(origin);
+  const distance=toward.length();
+  if(distance<.1){rayIndex++;continue}
+  toward.normalize();
+  floorRaycaster.set(origin,toward);
+  floorRaycaster.near=.05;
+  floorRaycaster.far=Math.min(FLOOR_RAY_LENGTH,distance);
   const hits=floorRaycaster.intersectObjects(colliders,false);
   const firstHit=hits.length?hits[0]:null;
-  const clearDistance=firstHit?Math.max(0,firstHit.distance):FLOOR_RAY_LENGTH;
+  const clear= !firstHit || firstHit.distance>=distance-.2;
   if(showFloorRays){
-   const end=firstHit?firstHit.point:rayOrigin.clone().addScaledVector(candidate,FLOOR_RAY_LENGTH);
-   const k=i*6;
-   rayVizPositions[k]=rayOrigin.x;rayVizPositions[k+1]=rayOrigin.y;rayVizPositions[k+2]=rayOrigin.z;
-   rayVizPositions[k+3]=end.x;rayVizPositions[k+4]=end.y;rayVizPositions[k+5]=end.z;
+   const endpoint=firstHit?firstHit.point:origin.clone().addScaledVector(toward,Math.min(FLOOR_RAY_LENGTH,distance));
+   const k=rayIndex*6;
+   rayVizPositions[k]=origin.x;rayVizPositions[k+1]=origin.y;rayVizPositions[k+2]=origin.z;
+   rayVizPositions[k+3]=endpoint.x;rayVizPositions[k+4]=endpoint.y;rayVizPositions[k+5]=endpoint.z;
   }
-  // Prefer rays pointing toward the target, but reject directions blocked close
-  // to SCP so a wall cannot become the selected movement direction.
-  if(clearDistance<.8)continue;
-  const alignment=candidate.dot(toward);
-  const score=alignment*2.4+(clearDistance/FLOOR_RAY_LENGTH)*1.15;
-  if(score>bestScore){bestScore=score;best=candidate.clone()}
+  if(clear){
+   const alignment=toward.dot(toTarget);
+   const offset=Math.hypot(ox-from.x,oz-from.z);
+   const score=alignment*2.2-offset*.035;
+   if(score>bestScore){bestScore=score;best=toward.clone()}
+  }
+  rayIndex++;
  }
  if(showFloorRays){
   rayVizGeometry.attributes.position.needsUpdate=true;
