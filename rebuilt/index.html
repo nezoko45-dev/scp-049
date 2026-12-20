@@ -165,7 +165,7 @@ function moveSurvivors(dt,now){
   if(d>.65)perlinMove(p,goal,dt,a.userData.speed,.38,20+survivors.indexOf(a),a.userData.velocity);p.y=facilityFloorHeight(p.x,p.z,p.y);
   a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
-  if(distance<8&&now-a.userData.lastShot>4000&&boss.mesh){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
+  if(distance<8&&now-a.userData.lastShot>4000&&boss.mesh){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-9);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
  }
 }
 
