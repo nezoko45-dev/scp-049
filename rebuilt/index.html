@@ -40,10 +40,16 @@ function buildFacilityChunk(cx,cz){
  const slab=new THREE.Mesh(new THREE.BoxGeometry(size,.22,size),floorMat);slab.position.set(ox,-.12,oz);scene.add(slab);chunk.objects.push(slab);
  // Wide centered doorways keep every generated wing connected to its neighbors.
  const gap=5.2,segment=(size-gap)/2;
- facilityWall(chunk,ox,oz-half+segment/2,.65,segment);
- facilityWall(chunk,ox,oz+half-segment/2,.65,segment);
- facilityWall(chunk,ox-half+segment/2,oz,segment,.65);
- facilityWall(chunk,ox+half-segment/2,oz,segment,.65);
+ // Build the four chunk edges as paired wall sections, leaving a centered doorway.
+ const along=(size-gap)/2;
+ for(const side of [-1,1]){
+  const edgeX=ox+side*half;
+  facilityWall(chunk,edgeX,oz-(gap/2+along/2),.65,along);
+  facilityWall(chunk,edgeX,oz+(gap/2+along/2),.65,along);
+  const edgeZ=oz+side*half;
+  facilityWall(chunk,ox-(gap/2+along/2),edgeZ,along,.65);
+  facilityWall(chunk,ox+(gap/2+along/2),edgeZ,along,.65);
+ }
  // One optional interior divider per chunk, always with a broad opening.
  const seed=facilityHash(cx,cz,91);
  if(seed>.28){
