@@ -43,12 +43,15 @@ for(let x=-20;x<=20;x+=10){const light=new THREE.PointLight(0x9bbbd4,13,13);ligh
 /* Procedurally assembled two-storey containment wing with a walkable stair flight. */
 const facilityUpperLevel=6,facilityRamp={xMin:-1.8,xMax:1.8,zMin:-17.2,zMax:-5.2,fromY:0,toY:facilityUpperLevel};
 const facilityUpperBounds={xMin:-11.6,xMax:11.6,zMin:-5.25,zMax:22.2};
-function facilityFloorHeight(x,z){
+function facilityFloorHeight(x,z,currentY=0){
+ // The upper deck is a separate floor, not a height trigger for the whole footprint.
+ // Only enter it after actually climbing the stair flight; this prevents ground-floor
+ // actors walking underneath/behind the stairs from snapping up to mezzanine height.
  if(x>=facilityRamp.xMin&&x<=facilityRamp.xMax&&z>=facilityRamp.zMin&&z<=facilityRamp.zMax){
   const t=(z-facilityRamp.zMin)/(facilityRamp.zMax-facilityRamp.zMin);
   return THREE.MathUtils.lerp(facilityRamp.fromY,facilityRamp.toY,t);
  }
- if(x>=facilityUpperBounds.xMin&&x<=facilityUpperBounds.xMax&&z>=facilityUpperBounds.zMin&&z<=facilityUpperBounds.zMax)return facilityUpperLevel;
+ if(x>=facilityUpperBounds.xMin&&x<=facilityUpperBounds.xMax&&z>=facilityUpperBounds.zMin&&z<=facilityUpperBounds.zMax&&currentY>=facilityUpperLevel*.5)return facilityUpperLevel;
  return 0;
 }
 function buildGeneratedFacility(){
@@ -65,7 +68,7 @@ function buildGeneratedFacility(){
  // Sloped walkable stair base, then individual visible concrete treads.
  const stairRun=facilityRamp.zMax-facilityRamp.zMin,stairRise=facilityRamp.toY-facilityRamp.fromY;
  const ramp=new THREE.Mesh(new THREE.BoxGeometry(3.25,Math.hypot(stairRun,stairRise),.22),trim);
- ramp.name='Generated_Facility_Stair_Ramp';ramp.rotation.x=-Math.atan2(stairRise,stairRun);
+ ramp.name='Generated_Facility_Stair_Ramp';ramp.rotation.x=Math.atan2(stairRise,stairRun);
  ramp.position.set(0,(facilityRamp.fromY+facilityRamp.toY)*.5,(facilityRamp.zMin+facilityRamp.zMax)*.5);scene.add(ramp);
  const treadCount=20;
  for(let i=0;i<treadCount;i++){
@@ -76,7 +79,7 @@ function buildGeneratedFacility(){
  // Guard rails follow the stair flight and upper mezzanine perimeter.
  for(const x of [-1.78,1.78]){
   const rail=new THREE.Mesh(new THREE.BoxGeometry(.12,1.05,stairRun),railMat);
-  rail.position.set(x,3.05,(facilityRamp.zMin+facilityRamp.zMax)*.5);rail.rotation.x=-Math.atan2(stairRise,stairRun);scene.add(rail);colliders.push(rail);
+  rail.position.set(x,3.05,(facilityRamp.zMin+facilityRamp.zMax)*.5);rail.rotation.x=Math.atan2(stairRise,stairRun);scene.add(rail);colliders.push(rail);
   for(let i=0;i<=10;i++){
    const t=i/10,post=new THREE.Mesh(new THREE.BoxGeometry(.13,1.0,.13),railMat);
    post.position.set(x,facilityRamp.fromY+t*stairRise+.5,facilityRamp.zMin+t*stairRun);scene.add(post);colliders.push(post);
@@ -159,7 +162,7 @@ function chooseOriginalStyleTarget(){
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
  for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
-  if(d>.65)perlinMove(p,goal,dt,a.userData.speed,.38,20+survivors.indexOf(a),a.userData.velocity);p.y=facilityFloorHeight(p.x,p.z);
+  if(d>.65)perlinMove(p,goal,dt,a.userData.speed,.38,20+survivors.indexOf(a),a.userData.velocity);p.y=facilityFloorHeight(p.x,p.z,p.y);
   a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(distance<8&&now-a.userData.lastShot>4000&&boss.mesh){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
@@ -287,7 +290,7 @@ function perlinMove(position,target,dt,speed,radius,seed,velocity){
  }
  position.x+=chosen.x*step;position.z+=chosen.z*step;return true;
 }
-function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z)+1.7}
+function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=perlinMove(p,target,dt,2.7,.55,49,boss.velocity);p.y=facilityFloorHeight(p.x,p.z);boss.ai.lookAt(new THREE.Vector3(target.x,p.y,target.z));if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)finish(false)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}}}}
 function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
