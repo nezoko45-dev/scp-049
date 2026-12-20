@@ -136,7 +136,7 @@ function makeSurvivor(index){
  const head=new THREE.Mesh(new THREE.SphereGeometry(.2,10,8),skin);head.position.y=1.68;g.add(head);
  const legs=new THREE.CapsuleGeometry(.105,.48,3,6);
  for(const side of [-1,1]){const leg=new THREE.Mesh(legs,dark);leg.position.set(side*.13,.43,0);g.add(leg);const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.075,.42,3,6),skin);arm.position.set(side*.34,1.12,0);arm.rotation.z=side*-.18;g.add(arm)}
- g.userData={hp:100,maxHp:100,lastShot:0,lastHit:0,velocity:new THREE.Vector3(),phase:index*1.7,speed:1.65};
+ g.userData={hp:100,maxHp:100,lastShot:performance.now()+index*1000,lastHit:0,velocity:new THREE.Vector3(),phase:index*1.7,speed:1.65};
  return g;
 }
 for(let i=0;i<4;i++){const a=makeSurvivor(i),angle=i*Math.PI*.5;a.position.set(Math.cos(angle)*7,0,Math.sin(angle)*7-5);scene.add(a);survivors.push(a)}
@@ -162,7 +162,7 @@ function moveSurvivors(dt,now){
   if(d>.65)perlinMove(p,goal,dt,a.userData.speed,.38,20+survivors.indexOf(a),a.userData.velocity);p.y=facilityFloorHeight(p.x,p.z);
   a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
-  if(distance<13&&now-a.userData.lastShot>1350){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';if(boss.hp<=0)finish(true)}
+  if(distance<13&&now-a.userData.lastShot>4000){a.userData.lastShot=now;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';if(boss.hp<=0)finish(true)}
  }
 }
 
