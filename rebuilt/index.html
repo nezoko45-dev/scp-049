@@ -26,82 +26,54 @@ const controls=new PointerLockControls(camera,renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xa9c5dc,0x24201c,1.2));const lamp=new THREE.DirectionalLight(0xffe4c2,.75);lamp.position.set(8,15,4);scene.add(lamp);
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,32,Math.PI/7,.35,1.4);camera.add(flashlight);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);
 const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wallMat=new THREE.MeshStandardMaterial({color:0x596168,roughness:.9}),darkMat=new THREE.MeshStandardMaterial({color:0x171d22,roughness:1});
-const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),floorMat);floor.rotation.x=-Math.PI/2;floor.position.y=0;scene.add(floor);
 const colliders=[];
-function wall(x,z,w,d,h=4,mat=wallMat){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,h/2,z);scene.add(m);colliders.push(m);return m}
-function box(x,y,z,w,h,d,mat=darkMat){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);scene.add(m);return m}
-// A readable, collision-solid containment wing with loops and side rooms.
-wall(0,-24,52,1);wall(-26,0,1,50);wall(26,0,1,50);wall(0,25,52,1);
-wall(-13,-10,1,27);wall(13,-10,1,27);wall(-8,-2,8,1);wall(8,-2,8,1); // leave a clear central doorwaywall(-19,11,14,1);wall(19,11,14,1);
-wall(-20,-18,12,1);wall(20,-18,12,1);wall(-19,18,14,1);wall(19,18,14,1);
-for(let z=-20;z<=20;z+=8){box(-25,2,z,.3,4,.3);box(25,2,z,.3,4,.3)}
-for(let x=-20;x<=20;x+=8){box(x,2,-24,.3,4,.3);box(x,2,24,.3,4,.3)}
-for(let z=-18;z<=18;z+=9){box(0,3,z,.18,6,.18);box(-7,3,z,.18,6,.18);box(7,3,z,.18,6,.18)}
-const mats=[0x8b9aa1,0x66777e,0x9b8065];for(let i=0;i<18;i++){const x=(Math.random()-.5)*42,z=(Math.random()-.5)*42;if(Math.abs(x)>15||Math.abs(z)>22)continue;box(x,.45,z,1.3,.9,1.3,new THREE.MeshStandardMaterial({color:mats[i%3]}));}
-for(let x=-20;x<=20;x+=10){const light=new THREE.PointLight(0x9bbbd4,13,13);light.position.set(x,3.3,0);scene.add(light);box(x,3.9,0,2,.12,.35,new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.2}))}
-
-/* Procedurally assembled two-storey containment wing with a walkable stair flight. */
-const facilityUpperLevel=6,facilityRamp={xMin:-1.8,xMax:1.8,zMin:-17.2,zMax:-5.2,fromY:0,toY:facilityUpperLevel};
-const facilityUpperBounds={xMin:-11.6,xMax:11.6,zMin:-5.25,zMax:22.2};
-function facilityFloorHeight(x,z,currentY=0){
- // The upper deck is a separate floor, not a height trigger for the whole footprint.
- // Only enter it after actually climbing the stair flight; this prevents ground-floor
- // actors walking underneath/behind the stairs from snapping up to mezzanine height.
- if(x>=facilityRamp.xMin&&x<=facilityRamp.xMax&&z>=facilityRamp.zMin&&z<=facilityRamp.zMax){
-  const t=(z-facilityRamp.zMin)/(facilityRamp.zMax-facilityRamp.zMin);
-  return THREE.MathUtils.lerp(facilityRamp.fromY,facilityRamp.toY,t);
- }
- if(x>=facilityUpperBounds.xMin&&x<=facilityUpperBounds.xMax&&z>=facilityUpperBounds.zMin&&z<=facilityUpperBounds.zMax&&currentY>=facilityUpperLevel*.5)return facilityUpperLevel;
- return 0;
+const facilityChunkSize=28,facilityChunkRadius=2,facilityChunks=new Map();
+function facilityFloorHeight(){return 0}
+function facilityHash(x,z,salt=0){let n=Math.imul(x+374761393,668265263)^Math.imul(z+1442695041,2246822519)^salt;n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
+function facilityWall(chunk,x,z,w,d,h=4){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),wallMat);m.position.set(x,h/2,z);scene.add(m);colliders.push(m);chunk.objects.push(m);return m;
 }
-function buildGeneratedFacility(){
- const concrete=new THREE.MeshStandardMaterial({color:0x414a50,roughness:.95});
- const trim=new THREE.MeshStandardMaterial({color:0x252d32,roughness:.9});
- const stepMat=new THREE.MeshStandardMaterial({color:0x626d73,roughness:.88});
- const railMat=new THREE.MeshStandardMaterial({color:0x303a40,metalness:.25,roughness:.7});
- // Upper mezzanine floor and structural supports.
- const upper=new THREE.Mesh(new THREE.BoxGeometry(23.2,.36,27.45),concrete);
- upper.name='Generated_Facility_Upper_Mezzanine';upper.position.set(0,facilityUpperLevel-.18,8.475);scene.add(upper);
- for(const x of [-10.8,10.8])for(const z of [-3,5,13,21]){
-  const pillar=new THREE.Mesh(new THREE.BoxGeometry(.42,5.8,.42),trim);pillar.position.set(x,2.9,z);scene.add(pillar);colliders.push(pillar);
- }
- // Sloped walkable stair base, then individual visible concrete treads.
- const stairRun=facilityRamp.zMax-facilityRamp.zMin,stairRise=facilityRamp.toY-facilityRamp.fromY;
- const ramp=new THREE.Mesh(new THREE.BoxGeometry(3.25,Math.hypot(stairRun,stairRise),.22),trim);
- ramp.name='Generated_Facility_Stair_Ramp';ramp.rotation.x=Math.atan2(stairRise,stairRun);
- ramp.position.set(0,(facilityRamp.fromY+facilityRamp.toY)*.5,(facilityRamp.zMin+facilityRamp.zMax)*.5);scene.add(ramp);
- const treadCount=20;
- for(let i=0;i<treadCount;i++){
-  const t=(i+.5)/treadCount,z=facilityRamp.zMin+t*stairRun,y=facilityRamp.fromY+t*stairRise;
-  const tread=new THREE.Mesh(new THREE.BoxGeometry(3.15,.16,.62),stepMat);
-  tread.position.set(0,y,z);tread.name='Generated_Facility_Stair_Tread_'+i;scene.add(tread);
- }
- // Guard rails follow the stair flight and upper mezzanine perimeter.
- for(const x of [-1.78,1.78]){
-  const rail=new THREE.Mesh(new THREE.BoxGeometry(.12,1.05,stairRun),railMat);
-  rail.position.set(x,3.05,(facilityRamp.zMin+facilityRamp.zMax)*.5);rail.rotation.x=Math.atan2(stairRise,stairRun);scene.add(rail);colliders.push(rail);
-  for(let i=0;i<=10;i++){
-   const t=i/10,post=new THREE.Mesh(new THREE.BoxGeometry(.13,1.0,.13),railMat);
-   post.position.set(x,facilityRamp.fromY+t*stairRise+.5,facilityRamp.zMin+t*stairRun);scene.add(post);colliders.push(post);
+function buildFacilityChunk(cx,cz){
+ const key=cx+','+cz;if(facilityChunks.has(key))return;
+ const chunk={objects:[],cx,cz};facilityChunks.set(key,chunk);
+ const size=facilityChunkSize,half=size/2,ox=cx*size,oz=cz*size;
+ const slab=new THREE.Mesh(new THREE.BoxGeometry(size,.22,size),floorMat);slab.position.set(ox,-.12,oz);scene.add(slab);chunk.objects.push(slab);
+ // Wide centered doorways keep every generated wing connected to its neighbors.
+ const gap=5.2,segment=(size-gap)/2;
+ facilityWall(chunk,ox-half+segment/2,oz,segment, .65);
+ facilityWall(chunk,ox+half-segment/2,oz,segment, .65);
+ facilityWall(chunk,ox,oz-half+segment/2,.65,segment);
+ facilityWall(chunk,ox,oz+half-segment/2,.65,segment);
+ // One optional interior divider per chunk, always with a broad opening.
+ const seed=facilityHash(cx,cz,91);
+ if(seed>.28){
+  const offset=(facilityHash(cx,cz,17)-.5)*5;
+  const opening=5.4,part=(size-opening)/2;
+  if(seed>.64){
+   facilityWall(chunk,ox+offset,oz-half+part/2,.55,part);
+   facilityWall(chunk,ox+offset,oz+half-part/2,.55,part);
+  }else{
+   facilityWall(chunk,ox-half+part/2,oz+offset,part,.55);
+   facilityWall(chunk,ox+half-part/2,oz+offset,part,.55);
   }
  }
- for(const x of [-11.55,11.55]){
-  const rail=new THREE.Mesh(new THREE.BoxGeometry(.16,1.15,27.2),railMat);rail.position.set(x,6.55,8.45);scene.add(rail);colliders.push(rail);
- }
- const backRail=new THREE.Mesh(new THREE.BoxGeometry(23.1,1.15,.16),railMat);backRail.position.set(0,6.55,22.05);scene.add(backRail);colliders.push(backRail);
- // Repeating upper-level room dividers with wide central door openings.
- for(const z of [2.5,10.5,18.5]){
-  for(const side of [-1,1]){
-   const panel=new THREE.Mesh(new THREE.BoxGeometry(7.1,3.2,.22),wallMat);
-   panel.position.set(side*7.9,7.6,z);scene.add(panel);colliders.push(panel);
-   const lintel=new THREE.Mesh(new THREE.BoxGeometry(1.7,.32,.3),trim);
-   lintel.position.set(side*2.75,9.0,z);scene.add(lintel);
-  }
-  const light=new THREE.PointLight(0x9bbbd4,7,9);light.position.set(0,9.1,z);scene.add(light);
+ // Sparse lights and wall fixtures add scale without filling the walkable space.
+ const light=new THREE.PointLight(0x9bbbd4,9,17);light.position.set(ox,3.35,oz);scene.add(light);chunk.objects.push(light);
+ const fixture=new THREE.Mesh(new THREE.BoxGeometry(2.2,.12,.4),new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.1}));
+ fixture.position.set(ox,3.85,oz);scene.add(fixture);chunk.objects.push(fixture);
+}
+function updateFacilityChunks(position){
+ const cx=Math.floor(position.x/facilityChunkSize),cz=Math.floor(position.z/facilityChunkSize);
+ for(let x=cx-facilityChunkRadius;x<=cx+facilityChunkRadius;x++)for(let z=cz-facilityChunkRadius;z<=cz+facilityChunkRadius;z++)buildFacilityChunk(x,z);
+ for(const [key,chunk] of facilityChunks){
+  if(Math.abs(chunk.cx-cx)<=facilityChunkRadius+1&&Math.abs(chunk.cz-cz)<=facilityChunkRadius+1)continue;
+  for(const object of chunk.objects)scene.remove(object);
+  const removed=new Set(chunk.objects);for(let i=colliders.length-1;i>=0;i--)if(removed.has(colliders[i]))colliders.splice(i,1);
+  facilityChunks.delete(key);
  }
 }
-buildGeneratedFacility();
-camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
+updateFacilityChunks(camera.position);
+camera.position.y=1.7;
 const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:15000,max:15000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
 const loader=new GLTFLoader();
 const assetUrl=name=>new URL('../'+name,import.meta.url).href;
