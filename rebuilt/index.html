@@ -40,10 +40,10 @@ function buildFacilityChunk(cx,cz){
  const slab=new THREE.Mesh(new THREE.BoxGeometry(size,.22,size),floorMat);slab.position.set(ox,-.12,oz);scene.add(slab);chunk.objects.push(slab);
  // Wide centered doorways keep every generated wing connected to its neighbors.
  const gap=5.2,segment=(size-gap)/2;
- facilityWall(chunk,ox-half+segment/2,oz,segment, .65);
- facilityWall(chunk,ox+half-segment/2,oz,segment, .65);
  facilityWall(chunk,ox,oz-half+segment/2,.65,segment);
  facilityWall(chunk,ox,oz+half-segment/2,.65,segment);
+ facilityWall(chunk,ox-half+segment/2,oz,segment,.65);
+ facilityWall(chunk,ox+half-segment/2,oz,segment,.65);
  // One optional interior divider per chunk, always with a broad opening.
  const seed=facilityHash(cx,cz,91);
  if(seed>.28){
@@ -319,7 +319,7 @@ function finish(victory){dead=!victory;won=victory;controls.unlock();document.qu
 addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<1200)return;lastShot=now;const targets=[...(boss.mesh?[{kind:'boss',obj:boss.mesh,root:boss.ai}]:[]),...zombies.map(z=>({kind:'zombie',obj:z.mesh,root:z.mesh}))];let hit=null,nearest=8;for(const target of targets){const p=target.root.position,d=Math.hypot(p.x-camera.position.x,p.z-camera.position.z);if(d<nearest){nearest=d;hit=target}}if(!hit){msg.textContent='OUT OF REACH';return}if(hit.kind==='boss'){boss.hp=Math.max(0,boss.hp-5);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='MELEE HIT — SCP-049';if(boss.hp<=0)finish(true)}else{const z=zombies.find(v=>v.mesh===hit.obj);if(z){z.hp-=50;msg.textContent='MELEE HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}}}); 
 
 function tick(now){
-requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){movePlayer(dt);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
+requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
 requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
