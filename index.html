@@ -118,30 +118,41 @@ function floorRayGuideDirection(from,target,moveDistance=2.7){
   const ox=from.x+(gx-(FLOOR_RAY_GRID-1)/2)*FLOOR_RAY_SPACING;
   const oz=from.z+(gz-(FLOOR_RAY_GRID-1)/2)*FLOOR_RAY_SPACING;
   const origin=new THREE.Vector3(ox,facilityFloorHeight(ox,oz)+.12,oz);
-  const rayToTarget=targetPoint.clone().sub(origin),distance=rayToTarget.length();
+  const towardTarget=targetPoint.clone().sub(origin),distance=towardTarget.length();
   if(distance<.1){rayIndex++;continue}
-  rayToTarget.normalize();
-  floorRaycaster.set(origin,rayToTarget);floorRaycaster.near=.03;floorRaycaster.far=Math.min(FLOOR_RAY_LENGTH,distance);
+  towardTarget.normalize();
+  floorRaycaster.set(origin,towardTarget);floorRaycaster.near=.03;floorRaycaster.far=Math.min(FLOOR_RAY_LENGTH,distance);
   const hits=floorRaycaster.intersectObjects(colliders,false);
   const hit=hits.length?hits[0]:null;
-  const targetVisible=!hit||hit.distance>=distance-.25;
+  let guide=direct.clone();
+  if(hit&&hit.face){
+   // Derive the steering ray from the obstacle's actual world-space surface.
+   // Follow one tangent side: choose the tangent that makes progress toward the target.
+   const normal=hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
+   normal.y=0;
+   if(normal.lengthSq()>.001){
+    normal.normalize();
+    const tangent=new THREE.Vector3(-normal.z,0,normal.x);
+    if(tangent.dot(direct)<0)tangent.negate();
+    guide=tangent;
+   }
+  }
+  // A candidate ray must be clear from SCP's own ground position, not just
+  // from the sampled grid origin that discovered the obstacle.
+  floorRaycaster.set(scpGround,guide);floorRaycaster.near=.08;floorRaycaster.far=moveDistance+.35;
+  const movementHits=floorRaycaster.intersectObjects(colliders,false);
+  const usable=!movementHits.length||movementHits[0].distance>=moveDistance+.2;
   if(showFloorRays){
-   const end=hit?hit.point:origin.clone().addScaledVector(rayToTarget,Math.min(FLOOR_RAY_LENGTH,distance));
+   const end=hit?hit.point:origin.clone().addScaledVector(towardTarget,Math.min(FLOOR_RAY_LENGTH,distance));
    const k=rayIndex*6;
    rayVizPositions[k]=origin.x;rayVizPositions[k+1]=origin.y;rayVizPositions[k+2]=origin.z;
    rayVizPositions[k+3]=end.x;rayVizPositions[k+4]=end.y;rayVizPositions[k+5]=end.z;
   }
-  if(targetVisible){
-   // A candidate is usable only if the same direction is physically clear
-   // from SCP's own ground contact point for this movement step.
-   const movementDir=rayToTarget.clone();
-   floorRaycaster.set(scpGround,movementDir);floorRaycaster.near=.08;floorRaycaster.far=moveDistance+.35;
-   const movementHits=floorRaycaster.intersectObjects(colliders,false);
-   if(movementHits.length&&movementHits[0].distance<moveDistance+.2){rayIndex++;continue}
-   const alignment=movementDir.dot(direct);
+  if(usable){
+   const alignment=guide.dot(direct);
    const offset=Math.hypot(ox-from.x,oz-from.z);
-   const score=alignment*2.2-offset*.035;
-   if(score>bestScore){bestScore=score;best=movementDir.clone()}
+   const score=alignment*2.2-offset*.035+(hit?0.08:0);
+   if(score>bestScore){bestScore=score;best=guide.clone()}
   }
   rayIndex++;
  }
