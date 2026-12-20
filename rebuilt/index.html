@@ -256,25 +256,54 @@ function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.positi
 function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
    const z=zombies[i],p=z.mesh.position;
-   // Pursue the nearest living target: player or surviving ally.
    const targets=[...(player.hp>0&&!dead?[{kind:'player',obj:camera}]:[]),...survivors.filter(a=>a.userData.hp>0&&!a.userData.dead).map(obj=>({kind:'survivor',obj}))];
    let target=targets[0]||{kind:'player',obj:camera},dist=Infinity;
-   for(const candidate of targets){const d=Math.hypot(candidate.obj.position.x-p.x,candidate.obj.position.z-p.z);if(d<dist){dist=d;target=candidate}}
+   for(const candidate of targets){
+    const d=Math.hypot(candidate.obj.position.x-p.x,candidate.obj.position.z-p.z);
+    if(d<dist){dist=d;target=candidate}
+   }
    const targetPos=target.obj.position,attacking=dist<1.45;
    if(!attacking&&dist>1.05)perlinMove(p,targetPos,dt,1.75,.42,100+i,z.velocity);
-   p.y=facilityFloorHeight(p.x,p.z);z.mesh.lookAt(targetPos.x,p.y,targetPos.z);
+   p.y=facilityFloorHeight(p.x,p.z);
+   z.mesh.lookAt(targetPos.x,p.y,targetPos.z);
    if(attacking&&now-z.lastAttack>1050){
     z.lastAttack=now;
-    if(target.kind==='player'){player.hp=Math.max(0,player.hp-7);msg.textContent='A zombie attacked you!';if(player.hp<=0)finish(false)}
-    else{const a=target.obj;a.userData.hp=Math.max(0,a.userData.hp-7);msg.textContent='A zombie attacked a survivor!';if(a.userData.hp<=0){a.userData.dead=true;a.visible=false}}
-    if(z.attackAction){if(z.currentAction&&z.currentAction!==z.attackAction)z.currentAction.fadeOut(.1);z.attackUntil=now+Math.max(350,(zombieClips[z.actions.indexOf(z.attackAction)]?.duration||.9)*1000);z.attackAction.reset();z.attackAction.enabled=true;z.attackAction.setLoop(THREE.LoopOnce,1);z.attackAction.clampWhenFinished=true;z.attackAction.fadeIn(.08).play();z.currentAction=z.attackAction}
+    if(target.kind==='player'){
+     player.hp=Math.max(0,player.hp-7);
+     msg.textContent='A zombie attacked you!';
+     if(player.hp<=0)finish(false);
+    }else{
+     const a=target.obj;
+     a.userData.hp=Math.max(0,a.userData.hp-7);
+     msg.textContent='A zombie attacked a survivor!';
+     if(a.userData.hp<=0){a.userData.dead=true;a.visible=false}
+    }
+    if(z.attackAction){
+     if(z.currentAction&&z.currentAction!==z.attackAction)z.currentAction.fadeOut(.1);
+     z.attackUntil=now+Math.max(350,(zombieClips[z.actions.indexOf(z.attackAction)]?.duration||.9)*1000);
+     z.attackAction.reset();z.attackAction.enabled=true;
+     z.attackAction.setLoop(THREE.LoopOnce,1);z.attackAction.clampWhenFinished=true;
+     z.attackAction.fadeIn(.08).play();z.currentAction=z.attackAction;
+    }
    }
-   if(z.mixer){if(now>=z.attackUntil){const desired=dist>1.05?z.walkAction:z.idleAction;if(desired&&desired!==z.currentAction){if(z.currentAction)z.currentAction.fadeOut(.12);desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.12).play();z.currentAction=desired}}z.mixer.update(dt)}
+   if(z.mixer){
+    if(now>=z.attackUntil){
+     const desired=dist>1.05?z.walkAction:z.idleAction;
+     if(desired&&desired!==z.currentAction){
+      if(z.currentAction)z.currentAction.fadeOut(.12);
+      desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.12).play();
+      z.currentAction=desired;
+     }
+    }
+    z.mixer.update(dt);
+   }
   }
-  if(now-lastZombieWave>22000&&zombies.length<8){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=9+Math.random()*5;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
+  if(now-lastZombieWave>22000&&zombies.length<8){
+   lastZombieWave=now;
+   const a=Math.random()*Math.PI*2,r=9+Math.random()*5;
+   spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r);
+  }
  }
- if(now-lastZombieWave>22000&&zombies.length<8){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=9+Math.random()*5;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
-}
 function finish(victory){dead=!victory;won=victory;controls.unlock();document.querySelector('#menu').style.display='grid';document.querySelector('#card').innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE CAUGHT')+'</h1><p>'+(victory?'The containment wing is secure.':'SCP-049 has reached you.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
 addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<220)return;lastShot=now;ray.setFromCamera(new THREE.Vector2(0,0),camera);const hits=ray.intersectObjects([boss.mesh,...zombies.map(z=>z.mesh)],true).filter(h=>h.distance<18);if(hits.length){const hitObject=hits[0].object;const z=zombies.find(v=>v.mesh===hitObject||v.mesh.getObjectById(hitObject.id));if(z){z.hp-=50;msg.textContent='HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}else{boss.hp=Math.max(0,boss.hp-35);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='HIT — SCP-049';if(boss.hp<=0)finish(true)}}else msg.textContent='MISSED'}); 
 
