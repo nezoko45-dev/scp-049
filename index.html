@@ -122,64 +122,12 @@ function midpointSegmentBlocked(ax,az,bx,bz,boxes){
  return false;
 }
 function floorRayGuideDirection(from,target,moveDistance=2.7){
- const dx=target.x-from.x,dz=target.z-from.z;
- const distance=Math.hypot(dx,dz);
- if(distance<.001){if(showFloorRays)rayVizGeometry.setDrawRange(0,0);return new THREE.Vector3()}
- const boxes=[];
- for(const object of colliders){
-  object.updateWorldMatrix(true,false);
-  const box=new THREE.Box3().setFromObject(object);
-  if(from.x<box.min.x-MIDPOINT_SEARCH_RADIUS||from.x>box.max.x+MIDPOINT_SEARCH_RADIUS||from.z<box.min.z-MIDPOINT_SEARCH_RADIUS||from.z>box.max.z+MIDPOINT_SEARCH_RADIUS)continue;
-  box.min.x-=MIDPOINT_CLEARANCE;box.max.x+=MIDPOINT_CLEARANCE;
-  box.min.z-=MIDPOINT_CLEARANCE;box.max.z+=MIDPOINT_CLEARANCE;
-  boxes.push(box);
+ const direction=objectRaySteering(from,target,colliders,16);
+ if(showFloorRays){
+  const end=from.clone().addScaledVector(direction,Math.max(moveDistance,2));
+  rayVizPositions.set([from.x,facilityFloorHeight(from.x,from.z)+.18,from.z,end.x,facilityFloorHeight(end.x,end.z)+.18,end.z]);
+  rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,2);
  }
- const candidates=[];
- // Include the target itself when the mathematical segment is unobstructed.
- if(!midpointSegmentBlocked(from.x,from.z,target.x,target.z,boxes))candidates.push({x:target.x,z:target.z});
- // Find the center of every usable horizontal or vertical gap between obstacle bounds.
- for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){
-  const a=boxes[i],b=boxes[j];
-  const overlapZ=Math.min(a.max.z,b.max.z)-Math.max(a.min.z,b.min.z);
-  if(overlapZ>0){
-   let left=a,right=b;if(left.min.x>right.min.x){left=b;right=a}
-   const gap=right.min.x-left.max.x;
-   if(gap>.08){
-    const z=THREE.MathUtils.clamp(target.z,Math.max(a.min.z,b.min.z),Math.min(a.max.z,b.max.z));
-    candidates.push({x:(left.max.x+right.min.x)*.5,z});
-   }
-  }
-  const overlapX=Math.min(a.max.x,b.max.x)-Math.max(a.min.x,b.min.x);
-  if(overlapX>0){
-   let near=a,far=b;if(near.min.z>far.min.z){near=b;far=a}
-   const gap=far.min.z-near.max.z;
-   if(gap>.08){
-    const x=THREE.MathUtils.clamp(target.x,Math.max(a.min.x,b.min.x),Math.min(a.max.x,b.max.x));
-    candidates.push({x,z:(near.max.z+far.min.z)*.5});
-   }
-  }
- }
- let best=null,bestScore=Infinity;
- for(const point of candidates){
-  const fromDist=Math.hypot(point.x-from.x,point.z-from.z);
-  if(fromDist<.18||fromDist>MIDPOINT_SEARCH_RADIUS*1.8)continue;
-  let inside=false;
-  for(const box of boxes)if(point.x>box.min.x&&point.x<box.max.x&&point.z>box.min.z&&point.z<box.max.z){inside=true;break}
-  if(inside||midpointSegmentBlocked(from.x,from.z,point.x,point.z,boxes))continue;
-  const remaining=Math.hypot(target.x-point.x,target.z-point.z);
-  const progress=(distance-remaining);
-  const score=fromDist+remaining*1.12-progress*.18;
-  if(score<bestScore){bestScore=score;best=point}
- }
- let direction=new THREE.Vector3();
- if(best){
-  direction.set(best.x-from.x,0,best.z-from.z).normalize();
-  if(showFloorRays){
-   rayVizPositions[0]=from.x;rayVizPositions[1]=facilityFloorHeight(from.x,from.z)+.18;rayVizPositions[2]=from.z;
-   rayVizPositions[3]=best.x;rayVizPositions[4]=facilityFloorHeight(best.x,best.z)+.18;rayVizPositions[5]=best.z;
-   rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,2);
-  }
- }else if(showFloorRays)rayVizGeometry.setDrawRange(0,0);
  return direction;
 }
 
@@ -348,7 +296,26 @@ spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}if(e.code==='KeyG'){showFloorRays=!showFloorRays;floorRayViz.visible=showFloorRays;if(!showFloorRays)rayVizGeometry.setDrawRange(0,0)}});addEventListener('keyup',e=>keys[e.code]=false);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0;const ray=new THREE.Raycaster();const msg=document.querySelector('#message');
 document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
-function nearestOpenDirection(from,to){const base=new THREE.Vector3().subVectors(to,from);base.y=0;if(base.lengthSq()<.001)return new THREE.Vector3();base.normalize();const dirs=[base,base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),.55),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-.55),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),1.15),base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),-1.15)];for(const d of dirs){ray.set(new THREE.Vector3(from.x,from.y+.9,from.z),d);ray.far=2.8;if(!ray.intersectObjects(colliders,false).length)return d}return new THREE.Vector3()}
+const objectToNpcRaycaster=new THREE.Raycaster();
+const objectRayBox=new THREE.Box3(),objectRayCenter=new THREE.Vector3(),objectRayOrigin=new THREE.Vector3(),objectRayDirection=new THREE.Vector3(),objectRaySum=new THREE.Vector3();
+function objectRaySteering(from,target,meshes,range=13){
+ const goal=new THREE.Vector3(target.x-from.x,0,target.z-from.z);if(goal.lengthSq()<1e-6)return goal;goal.normalize();
+ const npc=new THREE.Vector3(from.x,from.y+.9,from.z),near=[];
+ for(const mesh of meshes){if(!mesh?.geometry||mesh.visible===false)continue;mesh.updateWorldMatrix(true,false);objectRayBox.setFromObject(mesh);objectRayCenter.copy(objectRayBox.getCenter(new THREE.Vector3()));const d=npc.distanceTo(objectRayCenter);if(d>.01&&d<range)near.push({mesh,d})}
+ near.sort((a,b)=>a.d-b.d);objectRaySum.set(0,0,0);let clearCount=0;
+ for(const item of near.slice(0,28)){
+  const box=objectRayBox.setFromObject(item.mesh);box.clampPoint(npc,objectRayOrigin);
+  if(objectRayOrigin.distanceToSquared(npc)<.0004){const center=box.getCenter(objectRayCenter),dir=npc.clone().sub(center).normalize();if(dir.lengthSq()<.5)continue;const size=box.getSize(new THREE.Vector3()),radius=.5*Math.max(size.x,size.y,size.z);objectRayOrigin.copy(center).addScaledVector(dir,radius)}
+  objectRayDirection.subVectors(npc,objectRayOrigin);const distance=objectRayDirection.length();if(distance<.08)continue;objectRayDirection.multiplyScalar(1/distance);
+  objectToNpcRaycaster.set(objectRayOrigin,objectRayDirection);objectToNpcRaycaster.near=.015;objectToNpcRaycaster.far=distance-.04;
+  const hits=objectToNpcRaycaster.intersectObjects(near.map(v=>v.mesh),false).filter(hit=>hit.object!==item.mesh);
+  if(hits.length)continue;
+  objectRaySum.addScaledVector(objectRayDirection,1/(1+item.d*.12));clearCount++;
+ }
+ if(clearCount){objectRaySum.normalize();goal.addScaledVector(objectRaySum,.8).normalize()}
+ return goal;
+}
+function nearestOpenDirection(from,to){return objectRaySteering(from,to,colliders,13)}
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z)+1.7}
 function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const dist=Math.hypot(target.x-p.x,target.z-p.z);let isWalking=false;if(dist>1.65){const step=Math.min(dist-1.4,2.7*dt);const rayDirection=floorRayGuideDirection(p,target,step);if(rayDirection.lengthSq()>.001){const next=p.clone().addScaledVector(rayDirection,step);p.x=next.x;p.z=next.z;isWalking=step>.001}}p.y=facilityFloorHeight(p.x,p.z);boss.ai.lookAt(new THREE.Vector3(target.x,p.y,target.z));if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)finish(false)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}}}}
 function updateZombies(dt,now){
