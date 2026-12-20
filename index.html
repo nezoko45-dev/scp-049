@@ -178,7 +178,7 @@ function generateFacilityChunk(ix,iz){
  }
  // Sparse ceiling lights make newly discovered sectors readable without heavy lighting.
  const light=new THREE.PointLight(0x9bbbd4,5.5,15);light.position.set(cx,3.45,cz);scene.add(light);
- addFacilityRayAnchors(x0,z0);
+
  return true;
 }
 function streamFacility(position){
