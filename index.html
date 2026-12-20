@@ -96,68 +96,91 @@ camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
 // Local ground-ray field: sample multiple fixed ground points around SCP-049.
 // Each ray starts on the floor and points directly toward the current target.
 // SCP moves along the clearest target-facing ground ray.
-const FLOOR_RAY_GRID=5,FLOOR_RAY_SPACING=1.65,FLOOR_RAY_LENGTH=42;
-const FLOOR_RAY_COUNT=FLOOR_RAY_GRID*FLOOR_RAY_GRID;
-const floorRaycaster=new THREE.Raycaster();
-const rayVizPositions=new Float32Array(FLOOR_RAY_COUNT*6);
+// Midpoint navigation: derive open corridors mathematically from collider bounds.
+// No Raycaster is used. G displays the selected midpoint steering segment.
+const MIDPOINT_CLEARANCE=.62,MIDPOINT_SEARCH_RADIUS=24;
+const rayVizPositions=new Float32Array(6);
 const rayVizGeometry=new THREE.BufferGeometry();
 rayVizGeometry.setAttribute('position',new THREE.BufferAttribute(rayVizPositions,3));
 rayVizGeometry.setDrawRange(0,0);
-const rayVizMaterial=new THREE.LineBasicMaterial({color:0x55d9ff,transparent:true,opacity:.72});
+const rayVizMaterial=new THREE.LineBasicMaterial({color:0x55d9ff,transparent:true,opacity:.9});
 const floorRayViz=new THREE.LineSegments(rayVizGeometry,rayVizMaterial);
 floorRayViz.frustumCulled=false;floorRayViz.visible=false;scene.add(floorRayViz);
 let showFloorRays=false;
+const midpointBoxA=new THREE.Box3(),midpointBoxB=new THREE.Box3();
+function midpointSegmentBlocked(ax,az,bx,bz,boxes){
+ const dx=bx-ax,dz=bz-az;
+ for(const box of boxes){
+  let tMin=0,tMax=1;
+  const minX=box.min.x,maxX=box.max.x,minZ=box.min.z,maxZ=box.max.z;
+  if(Math.abs(dx)<1e-8){if(ax<minX||ax>maxX)continue}
+  else{let t1=(minX-ax)/dx,t2=(maxX-ax)/dx;if(t1>t2){const t=t1;t1=t2;t2=t}tMin=Math.max(tMin,t1);tMax=Math.min(tMax,t2);if(tMin>tMax)continue}
+  if(Math.abs(dz)<1e-8){if(az<minZ||az>maxZ)continue}
+  else{let t1=(minZ-az)/dz,t2=(maxZ-az)/dz;if(t1>t2){const t=t1;t1=t2;t2=t}tMin=Math.max(tMin,t1);tMax=Math.min(tMax,t2);if(tMin>tMax)continue}
+  if(tMax>.035&&tMin<.98)return true;
+ }
+ return false;
+}
 function floorRayGuideDirection(from,target,moveDistance=2.7){
- const targetPoint=new THREE.Vector3(target.x,facilityFloorHeight(target.x,target.z)+.12,target.z);
- const scpGround=new THREE.Vector3(from.x,facilityFloorHeight(from.x,from.z)+.12,from.z);
- const direct=targetPoint.clone().sub(scpGround);
- if(direct.lengthSq()<.001){if(showFloorRays)rayVizGeometry.setDrawRange(0,0);return new THREE.Vector3()}
- direct.normalize();
- let best=null,bestScore=-Infinity,rayIndex=0;
- for(let gx=0;gx<FLOOR_RAY_GRID;gx++)for(let gz=0;gz<FLOOR_RAY_GRID;gz++){
-  const ox=from.x+(gx-(FLOOR_RAY_GRID-1)/2)*FLOOR_RAY_SPACING;
-  const oz=from.z+(gz-(FLOOR_RAY_GRID-1)/2)*FLOOR_RAY_SPACING;
-  const origin=new THREE.Vector3(ox,facilityFloorHeight(ox,oz)+.12,oz);
-  const towardTarget=targetPoint.clone().sub(origin),distance=towardTarget.length();
-  if(distance<.1){rayIndex++;continue}
-  towardTarget.normalize();
-  floorRaycaster.set(origin,towardTarget);floorRaycaster.near=.03;floorRaycaster.far=Math.min(FLOOR_RAY_LENGTH,distance);
-  const hits=floorRaycaster.intersectObjects(colliders,false);
-  const hit=hits.length?hits[0]:null;
-  let guide=direct.clone();
-  if(hit&&hit.face){
-   // Derive the steering ray from the obstacle's actual world-space surface.
-   // Follow one tangent side: choose the tangent that makes progress toward the target.
-   const normal=hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
-   normal.y=0;
-   if(normal.lengthSq()>.001){
-    normal.normalize();
-    const tangent=new THREE.Vector3(-normal.z,0,normal.x);
-    if(tangent.dot(direct)<0)tangent.negate();
-    guide=tangent;
+ const dx=target.x-from.x,dz=target.z-from.z;
+ const distance=Math.hypot(dx,dz);
+ if(distance<.001){if(showFloorRays)rayVizGeometry.setDrawRange(0,0);return new THREE.Vector3()}
+ const boxes=[];
+ for(const object of colliders){
+  object.updateWorldMatrix(true,false);
+  const box=new THREE.Box3().setFromObject(object);
+  if(from.x<box.min.x-MIDPOINT_SEARCH_RADIUS||from.x>box.max.x+MIDPOINT_SEARCH_RADIUS||from.z<box.min.z-MIDPOINT_SEARCH_RADIUS||from.z>box.max.z+MIDPOINT_SEARCH_RADIUS)continue;
+  box.min.x-=MIDPOINT_CLEARANCE;box.max.x+=MIDPOINT_CLEARANCE;
+  box.min.z-=MIDPOINT_CLEARANCE;box.max.z+=MIDPOINT_CLEARANCE;
+  boxes.push(box);
+ }
+ const candidates=[];
+ // Include the target itself when the mathematical segment is unobstructed.
+ if(!midpointSegmentBlocked(from.x,from.z,target.x,target.z,boxes))candidates.push({x:target.x,z:target.z});
+ // Find the center of every usable horizontal or vertical gap between obstacle bounds.
+ for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){
+  const a=boxes[i],b=boxes[j];
+  const overlapZ=Math.min(a.max.z,b.max.z)-Math.max(a.min.z,b.min.z);
+  if(overlapZ>0){
+   let left=a,right=b;if(left.min.x>right.min.x){left=b;right=a}
+   const gap=right.min.x-left.max.x;
+   if(gap>.08){
+    const z=THREE.MathUtils.clamp(target.z,Math.max(a.min.z,b.min.z),Math.min(a.max.z,b.max.z));
+    candidates.push({x:(left.max.x+right.min.x)*.5,z});
    }
   }
-  // A candidate ray must be clear from SCP's own ground position, not just
-  // from the sampled grid origin that discovered the obstacle.
-  floorRaycaster.set(scpGround,guide);floorRaycaster.near=.08;floorRaycaster.far=moveDistance+.35;
-  const movementHits=floorRaycaster.intersectObjects(colliders,false);
-  const usable=!movementHits.length||movementHits[0].distance>=moveDistance+.2;
-  if(showFloorRays){
-   const end=hit?hit.point:origin.clone().addScaledVector(towardTarget,Math.min(FLOOR_RAY_LENGTH,distance));
-   const k=rayIndex*6;
-   rayVizPositions[k]=origin.x;rayVizPositions[k+1]=origin.y;rayVizPositions[k+2]=origin.z;
-   rayVizPositions[k+3]=end.x;rayVizPositions[k+4]=end.y;rayVizPositions[k+5]=end.z;
+  const overlapX=Math.min(a.max.x,b.max.x)-Math.max(a.min.x,b.min.x);
+  if(overlapX>0){
+   let near=a,far=b;if(near.min.z>far.min.z){near=b;far=a}
+   const gap=far.min.z-near.max.z;
+   if(gap>.08){
+    const x=THREE.MathUtils.clamp(target.x,Math.max(a.min.x,b.min.x),Math.min(a.max.x,b.max.x));
+    candidates.push({x,z:(near.max.z+far.min.z)*.5});
+   }
   }
-  if(usable){
-   const alignment=guide.dot(direct);
-   const offset=Math.hypot(ox-from.x,oz-from.z);
-   const score=alignment*2.2-offset*.035+(hit?0.08:0);
-   if(score>bestScore){bestScore=score;best=guide.clone()}
-  }
-  rayIndex++;
  }
- if(showFloorRays){rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,FLOOR_RAY_COUNT*2)}
- return best||new THREE.Vector3();
+ let best=null,bestScore=Infinity;
+ for(const point of candidates){
+  const fromDist=Math.hypot(point.x-from.x,point.z-from.z);
+  if(fromDist<.18||fromDist>MIDPOINT_SEARCH_RADIUS*1.8)continue;
+  let inside=false;
+  for(const box of boxes)if(point.x>box.min.x&&point.x<box.max.x&&point.z>box.min.z&&point.z<box.max.z){inside=true;break}
+  if(inside||midpointSegmentBlocked(from.x,from.z,point.x,point.z,boxes))continue;
+  const remaining=Math.hypot(target.x-point.x,target.z-point.z);
+  const progress=(distance-remaining);
+  const score=fromDist+remaining*1.12-progress*.18;
+  if(score<bestScore){bestScore=score;best=point}
+ }
+ let direction=new THREE.Vector3();
+ if(best){
+  direction.set(best.x-from.x,0,best.z-from.z).normalize();
+  if(showFloorRays){
+   rayVizPositions[0]=from.x;rayVizPositions[1]=facilityFloorHeight(from.x,from.z)+.18;rayVizPositions[2]=from.z;
+   rayVizPositions[3]=best.x;rayVizPositions[4]=facilityFloorHeight(best.x,best.z)+.18;rayVizPositions[5]=best.z;
+   rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,2);
+  }
+ }else if(showFloorRays)rayVizGeometry.setDrawRange(0,0);
+ return direction;
 }
 
 /* Expanding facility: connected 40m sectors stream around the player and remain
