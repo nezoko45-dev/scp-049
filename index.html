@@ -108,9 +108,11 @@ const floorRayViz=new THREE.LineSegments(rayVizGeometry,rayVizMaterial);
 floorRayViz.frustumCulled=false;floorRayViz.visible=false;scene.add(floorRayViz);
 let showFloorRays=false;
 const midpointBoxA=new THREE.Box3(),midpointBoxB=new THREE.Box3();
-function midpointSegmentBlocked(ax,az,bx,bz,boxes){
+function midpointSegmentBlocked(ax,az,bx,bz,obstacles){
  const dx=bx-ax,dz=bz-az;
- for(const box of boxes){
+ for(const obstacle of obstacles){
+  const box=obstacle?.isBox3?obstacle:midpointBoxA.setFromObject(obstacle);
+  if(!box?.min||!box?.max)continue;
   let tMin=0,tMax=1;
   const minX=box.min.x,maxX=box.max.x,minZ=box.min.z,maxZ=box.max.z;
   if(Math.abs(dx)<1e-8){if(ax<minX||ax>maxX)continue}
@@ -314,7 +316,32 @@ const objectToNpcRaycaster=new THREE.Raycaster();
 const objectRayBox=new THREE.Box3(),objectRayCenter=new THREE.Vector3(),objectRayOrigin=new THREE.Vector3(),objectRayDirection=new THREE.Vector3(),objectRaySum=new THREE.Vector3();
 function scpPerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;}
 function scpPerlinNoise(x,z,seed){const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,fade=t=>t*t*t*(t*(t*6-15)+10),grad=(gx,gz,dx,dz)=>{const h=scpPerlinHash(gx,gz,seed)*8|0,dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.707,-.707]],v=dirs[h];return v[0]*dx+v[1]*dz},u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),d=grad(ix,iz+1,fx,fz-1),e=grad(ix+1,iz+1,fx-1,fz-1),lerp=(a,b,t)=>a+(b-a)*t;return lerp(lerp(a,b,u),lerp(d,e,u),v)*1.65;}
-function objectRaySteering(from,target,meshes,range=13){const dx=target.x-from.x,dz=target.z-from.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return new THREE.Vector3();const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist));let nearest=Infinity;for(const b of colliders){const x=THREE.MathUtils.clamp(from.x,b.min.x,b.max.x),z=THREE.MathUtils.clamp(from.z,b.min.z,b.max.z);nearest=Math.min(nearest,Math.hypot(from.x-x,from.z-z))}const weight=Number.isFinite(nearest)?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0,time=(typeof elapsed==='number'?elapsed:0)*.035,seed=49049,angles=[0];for(let a=15;a<=165;a+=15)angles.push(a,-a);let best=null,bestScore=-Infinity;for(const degrees of angles){const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c,ex=from.x+vx*look,ez=from.z+vz*look;if(midpointSegmentBlocked(from.x,from.z,ex,ez,colliders))continue;const noise=scpPerlinNoise(ex*.17+time,ez*.17-time,seed),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}}if(!best)return new THREE.Vector3();from.scpNoiseValue=best.noise;from.scpNoiseTurn=best.degrees;return new THREE.Vector3(best.x,0,best.z);}
+function objectRaySteering(from,target,meshes,range=13){
+ const fallback=new THREE.Vector3();
+ if(!from||!target||!Number.isFinite(from.x)||!Number.isFinite(from.z)||!Number.isFinite(target.x)||!Number.isFinite(target.z))return fallback;
+ const dx=target.x-from.x,dz=target.z-from.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return fallback;
+ const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist)),obstacles=Array.isArray(meshes)?meshes:colliders;
+ let nearest=Infinity;
+ for(const obstacle of obstacles){
+  const box=obstacle?.isBox3?obstacle:objectRayBox.setFromObject(obstacle);
+  if(!box?.min||!box?.max)continue;
+  const x=THREE.MathUtils.clamp(from.x,box.min.x,box.max.x),z=THREE.MathUtils.clamp(from.z,box.min.z,box.max.z);
+  nearest=Math.min(nearest,Math.hypot(from.x-x,from.z-z));
+ }
+ const weight=Number.isFinite(nearest)?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0;
+ const time=(typeof elapsed==='number'?elapsed:0)*.035,seed=49049,angles=[0];
+ for(let angle=15;angle<=165;angle+=15)angles.push(angle,-angle);
+ let best=null,bestScore=-Infinity;
+ for(const degrees of angles){
+  const angle=degrees*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle),vx=fx*cos-fz*sin,vz=fx*sin+fz*cos,ex=from.x+vx*look,ez=from.z+vz*look;
+  if(midpointSegmentBlocked(from.x,from.z,ex,ez,obstacles))continue;
+  const noise=scpPerlinNoise(ex*.17+time,ez*.17-time,49049),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}
+ }
+ if(!best)return fallback;
+ from.scpNoiseValue=best.noise;from.scpNoiseTurn=best.degrees;
+ return new THREE.Vector3(best.x,0,best.z);
+}
 function nearestOpenDirection(from,to){return objectRaySteering(from,to,colliders,13)}
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z)+1.7}
 function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const dist=Math.hypot(target.x-p.x,target.z-p.z);let isWalking=false;if(dist>1.65){const step=Math.min(dist-1.4,2.7*dt);const rayDirection=floorRayGuideDirection(p,target,step);if(rayDirection.lengthSq()>.001){const next=p.clone().addScaledVector(rayDirection,step);p.x=next.x;p.z=next.z;isWalking=step>.001}}p.y=facilityFloorHeight(p.x,p.z);boss.ai.lookAt(new THREE.Vector3(target.x,p.y,target.z));if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)finish(false)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0){a.userData.dead=true;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}}}}
