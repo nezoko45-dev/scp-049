@@ -93,80 +93,52 @@ function buildGeneratedFacility(){
 }
 buildGeneratedFacility();
 camera.position.y=facilityFloorHeight(camera.position.x,camera.position.z)+1.7;
-// Fixed floor origins: place anchors only on valid floor positions with real
-// mesh-clearance checks. Bounding boxes alone are not enough around cutout geometry.
-const floorRayAnchors=[];
-const anchorProbeRaycaster=new THREE.Raycaster();
-function floorRayAnchorClear(x,z,floorY){
- const baseY=floorY+.16;
- const horizontalY=[baseY+.28,baseY+.95];
- const directions=[];
- for(let i=0;i<8;i++){const a=i*Math.PI/4;directions.push(new THREE.Vector3(Math.cos(a),0,Math.sin(a)))}
- // Reject origins whose clearance column intersects actual collider triangles.
- anchorProbeRaycaster.near=.015;
- for(const yOffset of [.12,.48,1.05]){
-  anchorProbeRaycaster.set(new THREE.Vector3(x,floorY+yOffset,z),new THREE.Vector3(0,1,0));
-  anchorProbeRaycaster.far=1.65-yOffset;
-  if(anchorProbeRaycaster.intersectObjects(colliders,false).length)return false;
- }
- // Check the surrounding standing space in eight directions at two heights.
- for(const y of horizontalY)for(const dir of directions){
-  anchorProbeRaycaster.set(new THREE.Vector3(x,y,z),dir);
-  anchorProbeRaycaster.far=.58;
-  if(anchorProbeRaycaster.intersectObjects(colliders,false).length)return false;
- }
- return true;
-}
-for(let x=-23;x<=23;x+=2.5)for(let z=-21;z<=21;z+=2.5){
- const floorY=facilityFloorHeight(x,z);
- if(floorRayAnchorClear(x,z,floorY))floorRayAnchors.push(new THREE.Vector3(x,floorY+.12,z));
-}
+// SCP-centered floor fan: every ray starts on the exact floor patch beneath
+// SCP-049 and spreads outward horizontally across the ground.
+const FLOOR_RAY_COUNT=32,FLOOR_RAY_LENGTH=9;
 const floorRaycaster=new THREE.Raycaster();
-let rayVizPositions=new Float32Array(floorRayAnchors.length*6);
+let rayVizPositions=new Float32Array(FLOOR_RAY_COUNT*6);
 const rayVizGeometry=new THREE.BufferGeometry();
 rayVizGeometry.setAttribute('position',new THREE.BufferAttribute(rayVizPositions,3));
 rayVizGeometry.setDrawRange(0,0);
-const rayVizMaterial=new THREE.LineBasicMaterial({color:0x55d9ff,transparent:true,opacity:.62});
+const rayVizMaterial=new THREE.LineBasicMaterial({color:0x55d9ff,transparent:true,opacity:.72});
 const floorRayViz=new THREE.LineSegments(rayVizGeometry,rayVizMaterial);
 floorRayViz.frustumCulled=false;floorRayViz.visible=false;scene.add(floorRayViz);
 let showFloorRays=false;
 function floorRayGuideDirection(from,target){
- if(rayVizPositions.length<floorRayAnchors.length*6){rayVizPositions=new Float32Array(floorRayAnchors.length*6);rayVizGeometry.setAttribute('position',new THREE.BufferAttribute(rayVizPositions,3));}
  const toward=new THREE.Vector3(target.x-from.x,0,target.z-from.z);
- if(toward.lengthSq()<.001)return new THREE.Vector3();
+ if(toward.lengthSq()<.001){if(showFloorRays)rayVizGeometry.setDrawRange(0,0);return new THREE.Vector3()}
  toward.normalize();
- // Nearby ground anchors cast inward toward SCP-049; these same unobstructed
- // rays provide the floor-guidance choices for his movement.
- const scpAim=new THREE.Vector3(from.x,from.y+1.0,from.z);
- let best=null,bestScore=-Infinity,drawn=0;
- for(const origin of floorRayAnchors){
-  const dx=origin.x-from.x,dz=origin.z-from.z,distSq=dx*dx+dz*dz;
-  if(distSq<1.0||distSq>144)continue;
-  const dist=Math.sqrt(distSq);
-  const candidate=new THREE.Vector3(dx,0,dz).normalize();
-  const alignment=candidate.dot(toward);
-  if(alignment<.08)continue;
-  const rayStart=origin.clone();
-  const rayDir=new THREE.Vector3().subVectors(scpAim,rayStart);
-  const rayLength=rayDir.length();
-  if(rayLength<.05)continue;
-  rayDir.normalize();
-  floorRaycaster.set(rayStart,rayDir);
-  floorRaycaster.near=.02;
-  floorRaycaster.far=rayLength;
+ // The single origin is SCP's current ground contact point, not map-wide anchors.
+ const floorY=facilityFloorHeight(from.x,from.z);
+ const rayOrigin=new THREE.Vector3(from.x,floorY+.12,from.z);
+ let best=null,bestScore=-Infinity;
+ for(let i=0;i<FLOOR_RAY_COUNT;i++){
+  const angle=(i/FLOOR_RAY_COUNT)*Math.PI*2;
+  const candidate=new THREE.Vector3(Math.cos(angle),0,Math.sin(angle));
+  floorRaycaster.set(rayOrigin,candidate);
+  floorRaycaster.near=.04;
+  floorRaycaster.far=FLOOR_RAY_LENGTH;
   const hits=floorRaycaster.intersectObjects(colliders,false);
   const firstHit=hits.length?hits[0]:null;
-  const blocked=!!firstHit&&firstHit.distance<rayLength-.12;
-  if(showFloorRays&&drawn<floorRayAnchors.length){
-   const end=blocked?firstHit.point:scpAim;
-   const k=drawn*6;
-   rayVizPositions[k]=rayStart.x;rayVizPositions[k+1]=rayStart.y;rayVizPositions[k+2]=rayStart.z;
+  const clearDistance=firstHit?Math.max(0,firstHit.distance):FLOOR_RAY_LENGTH;
+  if(showFloorRays){
+   const end=firstHit?firstHit.point:rayOrigin.clone().addScaledVector(candidate,FLOOR_RAY_LENGTH);
+   const k=i*6;
+   rayVizPositions[k]=rayOrigin.x;rayVizPositions[k+1]=rayOrigin.y;rayVizPositions[k+2]=rayOrigin.z;
    rayVizPositions[k+3]=end.x;rayVizPositions[k+4]=end.y;rayVizPositions[k+5]=end.z;
-   drawn++;
   }
-  if(!blocked){const score=alignment-dist*.009;if(score>bestScore){bestScore=score;best=candidate}}
+  // Prefer rays pointing toward the target, but reject directions blocked close
+  // to SCP so a wall cannot become the selected movement direction.
+  if(clearDistance<.8)continue;
+  const alignment=candidate.dot(toward);
+  const score=alignment*2.4+(clearDistance/FLOOR_RAY_LENGTH)*1.15;
+  if(score>bestScore){bestScore=score;best=candidate.clone()}
  }
- if(showFloorRays){rayVizGeometry.attributes.position.needsUpdate=true;rayVizGeometry.setDrawRange(0,drawn*2)}
+ if(showFloorRays){
+  rayVizGeometry.attributes.position.needsUpdate=true;
+  rayVizGeometry.setDrawRange(0,FLOOR_RAY_COUNT*2);
+ }
  return best||new THREE.Vector3();
 }
 
@@ -180,18 +152,6 @@ function facilityChunkRandom(ix,iz){
  n=Math.imul(n^(n>>>13),1274126177);
  let seed=(n^(n>>>16))>>>0;
  return ()=>{seed=(seed+0x6D2B79F5)|0;let t=Math.imul(seed^(seed>>>15),1|seed);t^=t+Math.imul(t^(t>>>7),61|t);return ((t^(t>>>14))>>>0)/4294967296};
-}
-const floorRayAnchorKeys=new Set(floorRayAnchors.map(p=>Math.round(p.x*4)+','+Math.round(p.z*4)));
-function addFacilityRayAnchors(x0,z0){
- for(let x=x0+1.25;x<x0+40;x+=2.5)for(let z=z0+1.25;z<z0+40;z+=2.5){
-  const key=Math.round(x*4)+','+Math.round(z*4);if(floorRayAnchorKeys.has(key))continue;
-  const floorY=facilityFloorHeight(x,z);
-  // Use triangle-level probes so openings/cutouts do not fool an AABB-only test.
-  if(floorRayAnchorClear(x,z,floorY)){
-   floorRayAnchorKeys.add(key);
-   floorRayAnchors.push(new THREE.Vector3(x,floorY+.12,z));
-  }
- }
 }
 function generateFacilityChunk(ix,iz){
  const x0=ix*FACILITY_CHUNK_SIZE-20,z0=iz*FACILITY_CHUNK_SIZE-20,cx=x0+20,cz=z0+20,key=ix+','+iz;
