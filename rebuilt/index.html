@@ -229,19 +229,25 @@ function perlinSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
   const b=new THREE.Box3().setFromObject(collider);
   const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
-  const endInside=x1>=minX&&x1<=maxX&&z1>=minZ&&z1<=maxZ;
+  const inside=(x,z)=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ;
+  const startInside=inside(x0,z0),endInside=inside(x1,z1);
+  if(startInside){
+   const outsideDistance=(x,z)=>Math.hypot(Math.max(minX-x,0,x-maxX),Math.max(minZ-z,0,z-maxZ));
+   if(endInside||outsideDistance(x1,z1)<=outsideDistance(x0,z0)+1e-5)return true;
+   continue;
+  }
   if(endInside)return true;
+  // Segment-vs-expanded-AABB slab test catches thin walls between endpoints.
   const dx=x1-x0,dz=z1-z0;let enter=0,exit=1;
   for(const axis of [{p:x0,d:dx,min:minX,max:maxX},{p:z0,d:dz,min:minZ,max:maxZ}]){
    if(Math.abs(axis.d)<1e-8){if(axis.p<axis.min||axis.p>axis.max){enter=2;break}}
    else{
-    let a=(axis.min-axis.p)/axis.d,c=(axis.max-axis.p)/axis.d;
-    if(a>c){const swap=a;a=c;c=swap}
-    enter=Math.max(enter,a);exit=Math.min(exit,c);
+    let lo=(axis.min-axis.p)/axis.d,hi=(axis.max-axis.p)/axis.d;
+    if(lo>hi){const swap=lo;lo=hi;hi=swap}
+    enter=Math.max(enter,lo);exit=Math.min(exit,hi);
     if(enter>exit){enter=2;break}
    }
   }
-  // Ignore t=0 overlap so an actor already touching a wall can move out of it.
   if(enter>1e-4&&enter<=1&&exit>=0)return true;
  }
  return false;
@@ -250,25 +256,30 @@ function perlinMove(position,target,dt,speed,radius,seed,velocity){
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);
  const distance=base.length();if(distance<.001)return false;base.normalize();
  const n=perlinNoise2D(position.x*.115+seed*17.3,position.z*.115-seed*11.7,seed);
- const side=new THREE.Vector3(-base.z,0,base.x);
- const desired=base.clone().addScaledVector(side,n*.9).normalize();
- const sign=n>=0?1:-1,up=new THREE.Vector3(0,1,0);
- // Follow the Perlin-preferred side first; test the opposite side only as a fallback.
- const candidates=[desired,desired.clone().applyAxisAngle(up,sign*.58),desired.clone().applyAxisAngle(up,sign*1.05),desired.clone().applyAxisAngle(up,sign*1.42),desired.clone().applyAxisAngle(up,-sign*.58),base];
+ const sideSign=velocity? (velocity._perlinSide||Math.sign(n)||1):(Math.sign(n)||1);
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
- let chosen=null,bestScore=-Infinity;
- for(let i=0;i<candidates.length;i++){
-  const dir=candidates[i],nextX=position.x+dir.x*step,nextZ=position.z+dir.z*step;
-  if(perlinSegmentBlocked(position.x,position.z,nextX,nextZ,radius))continue;
-  const field=perlinNoise2D(nextX*.115+seed*17.3,nextZ*.115-seed*11.7,seed);
-  const momentum=velocity&&velocity.lengthSq()>.001?dir.dot(velocity.clone().normalize()):0;
-  const score=dir.dot(base)*1.25+field*.22+momentum*.12-i*.0001;
-  if(score>bestScore){bestScore=score;chosen=dir}
- }
- if(!chosen)return false;
- // Smooth the turn, but never let momentum carry the actor through a validated obstacle.
+ const up=new THREE.Vector3(0,1,0);
+ // Search a broad fan on one side only. The side stays locked while the detour is working.
+ const offsets=[0,.28,.52,.78,1.05,1.34,1.65,1.98,2.32,2.68,Math.PI*.88];
+ const trySide=sign=>{
+  for(const angle of offsets){
+   const dir=base.clone().applyAxisAngle(up,sign*angle);
+   const nx=position.x+dir.x*step,nz=position.z+dir.z*step;
+   if(perlinSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
+   const field=perlinNoise2D(nx*.115+seed*17.3,nz*.115-seed*11.7,seed);
+   const momentum=velocity&&velocity.lengthSq()>.001?dir.dot(velocity.clone().normalize()):0;
+   return {dir,score:dir.dot(base)*1.3+field*.16+momentum*.1-angle*.025};
+  }
+  return null;
+ };
+ let pick=trySide(sideSign),usedSide=sideSign;
+ // Switch sides only when the currently selected side has no collision-free step.
+ if(!pick){usedSide=-sideSign;pick=trySide(usedSide)}
+ if(!pick)return false;
+ let chosen=pick.dir;
  if(velocity){
-  const smoothed=velocity.clone().lerp(chosen,.22);
+  velocity._perlinSide=usedSide;
+  const smoothed=velocity.clone().lerp(chosen,.32);
   if(smoothed.lengthSq()>.001)smoothed.normalize();else smoothed.copy(chosen);
   const sx=position.x+smoothed.x*step,sz=position.z+smoothed.z*step;
   if(!perlinSegmentBlocked(position.x,position.z,sx,sz,radius))chosen=smoothed;
