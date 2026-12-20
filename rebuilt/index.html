@@ -196,7 +196,7 @@ const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf
 const zombiePromise=loader.loadAsync(assetUrl('headcrab_zombie.glb')).then(gltf=>{
  zombieTemplate=gltf.scene;zombieClips=gltf.animations||[];
  const box=new THREE.Box3().setFromObject(zombieTemplate),size=box.getSize(new THREE.Vector3());
- const height=Math.max(.01,size.y);zombieTemplate.userData.baseScale=1.65/height;
+ const height=Math.max(.01,size.y);zombieTemplate.userData.sourceHeight=height;zombieTemplate.userData.baseScale=1.65/height;
  zombieTemplate.scale.setScalar(zombieTemplate.userData.baseScale);
 }).catch(e=>{zombieModelError='Zombie GLB unavailable; procedural zombies enabled. '+(e?.message||e)});
 await Promise.allSettled([scpPromise,zombiePromise]);
