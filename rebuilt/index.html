@@ -95,17 +95,20 @@ function makeFallbackZombie(){
  return g;
 }
 function spawnZombie(x,z){
- const mesh=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
- mesh.position.set(x,0,z);mesh.scale.setScalar(zombieBaseScale);
- mesh.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
- scene.add(mesh);
- const mixer=zombieClips.length?new THREE.AnimationMixer(mesh):null;
+ const model=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
+ // Keep movement/heading on an actor root. The imported character's forward
+ // axis is opposite Three.js Object3D.lookAt, so correct the visual child only.
+ model.rotation.y=Math.PI;
+ model.position.set(0,0,0);model.scale.setScalar(zombieBaseScale);
+ model.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
+ const mesh=new THREE.Group();mesh.name='Zombie_Actor_Root';mesh.position.set(x,0,z);mesh.add(model);scene.add(mesh);
+ const mixer=zombieClips.length?new THREE.AnimationMixer(model):null;
  const actions=zombieClips.map(c=>mixer.clipAction(c));
  const findClip=pattern=>zombieClips.findIndex(c=>pattern.test((c.name||'').toLowerCase()));
  const walkIndex=findClip(/walk|run|locomotion|move/),idleIndex=findClip(/idle|stand|breath/),attackIndex=findClip(/attack|bite|claw|hit|melee|strike|grab/);
  const walkAction=walkIndex>=0?actions[walkIndex]:null,idleAction=idleIndex>=0?actions[idleIndex]:(walkAction||null),attackAction=attackIndex>=0?actions[attackIndex]:null;
  if(idleAction)idleAction.play();else if(actions.length)actions[0].play();
- zombies.push({mesh,hp:100,mixer,actions,walkAction,idleAction,attackAction,currentAction:idleAction||actions[0]||null,attackUntil:0,lastAttack:0,velocity:new THREE.Vector3()});
+ zombies.push({mesh,model,hp:100,mixer,actions,walkAction,idleAction,attackAction,currentAction:idleAction||actions[0]||null,attackUntil:0,lastAttack:0,velocity:new THREE.Vector3()});
 }
 
 // Survivor allies and the original 11-second target-acquisition behavior.
@@ -158,7 +161,7 @@ const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf
   if(isPill){o.visible=false;o.userData.hiddenPillProp=true}
   if(o.isMesh){o.castShadow=false;o.frustumCulled=true}
  });
- boss.ai.add(boss.mesh);
+ boss.mesh.rotation.y=Math.PI;boss.ai.add(boss.mesh);
  if(gltf.animations.length){
   boss.mixer=new THREE.AnimationMixer(boss.mesh);
   boss.actions=gltf.animations.map(c=>boss.mixer.clipAction(c));
