@@ -230,9 +230,9 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);const distance=base.length();if(distance<.001)return false;base.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
  if(actorObject)opticalFlowDesiredYaw(actorObject,target,dt);
- const risk=actorObject?.userData?._opticalFlowRisk||new Array(9).fill(0),heading=Number.isFinite(actorObject?.rotation?.y)?actorObject.rotation.y:Math.atan2(base.x,base.z);
+ const risk=actorObject?.userData?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
  const offsets=[-1.18,-.88,-.59,-.30,0,.30,.59,.88,1.18];
- const candidates=offsets.map((offset,index)=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));return {dir,score:dir.dot(base)*3.4-(risk[index]||0)*2.6-Math.abs(offset)*.035}}).sort((a,b)=>b.score-a.score);
+ const candidates=offsets.map((offset,index)=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));return {dir,score:dir.dot(base)*3.4-(risk[8-index]||0)*2.6-Math.abs(offset)*.035}}).sort((a,b)=>b.score-a.score);
  let chosen=null;for(const candidate of candidates){const nx=position.x+candidate.dir.x*step,nz=position.z+candidate.dir.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen=candidate.dir;break}}
  if(!chosen)return false;
  if(velocity){const blended=velocity.clone().lerp(chosen,.38);if(blended.lengthSq()>.001){blended.normalize();const sx=position.x+blended.x*step,sz=position.z+blended.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,sx,sz,radius))chosen=blended}velocity.copy(chosen)}
