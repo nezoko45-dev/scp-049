@@ -239,38 +239,24 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);const distance=base.length();if(distance<.001)return false;base.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
- if(actorObject){
-  opticalFlowDesiredYaw(actorObject,target,dt);
- }
+ if(actorObject)opticalFlowDesiredYaw(actorObject,target,dt);
  const risk=actorObject?.userData?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
- const offsets=[-1.18,-.88,-.59,-.30,0,.30,.59,.88,1.18];
+ // Optical flow may choose a detour, but it is never allowed to send an NPC
+ // sideways or backward relative to its actual target direction.
+ const offsets=[-.88,-.59,-.30,0,.30,.59,.88];
  const actorYaw=(Number.isFinite(actorObject?.rotation?.y)?actorObject.rotation.y:heading)-Math.PI;
  const halfFov=THREE.MathUtils.degToRad(27.5);
- const candidates=offsets.map(offset=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));let relative=THREE.MathUtils.euclideanModulo(yaw-actorYaw+Math.PI,Math.PI*2)-Math.PI;const screenX=Math.tan(relative)/Math.tan(halfFov);const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);return {dir,score:dir.dot(base)*3.4-(Math.abs(screenX)<=1?(risk[sector]||0)*1.15:0)-Math.abs(offset)*.035}}).sort((a,b)=>b.score-a.score);
+ const candidates=offsets.map(offset=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));const relative=THREE.MathUtils.euclideanModulo(yaw-actorYaw+Math.PI,Math.PI*2)-Math.PI;const screenX=Math.tan(relative)/Math.tan(halfFov);const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);return {dir,forward:dir.dot(base),score:dir.dot(base)*3.4-(Math.abs(screenX)<=1?(risk[sector]||0)*1.15:0)-Math.abs(offset)*.035}}).filter(c=>c.forward>=.5).sort((a,b)=>b.score-a.score);
  let chosen=null;for(const candidate of candidates){const nx=position.x+candidate.dir.x*step,nz=position.z+candidate.dir.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen=candidate.dir;break}}
  if(!chosen){
-  // Keep pursuing: retry the direct target vector in short collision-tested increments.
-  const microStep=Math.min(step,.18),parts=Math.max(1,Math.ceil(step/microStep));
-  let safe=true;for(let i=1;i<=parts;i++){const nx=position.x+base.x*step*i/parts,nz=position.z+base.z*step*i/parts;if(opticalFlowSegmentBlocked(position.x+base.x*step*(i-1)/parts,position.z+base.z*step*(i-1)/parts,nx,nz,radius)){safe=false;break}}
+  // Collision-tested direct pursuit is the fallback; never reverse to escape.
+  const microStep=Math.min(step,.18),parts=Math.max(1,Math.ceil(step/microStep));let safe=true;
+  for(let i=1;i<=parts;i++){const nx=position.x+base.x*step*i/parts,nz=position.z+base.z*step*i/parts;if(opticalFlowSegmentBlocked(position.x+base.x*step*(i-1)/parts,position.z+base.z*step*(i-1)/parts,nx,nz,radius)){safe=false;break}}
   if(safe)chosen=base;else return false;
  }
- if(velocity){
-  // Never carry momentum through a 180-degree target turn. The old velocity
-  // can point directly away from the target for several frames after a turn.
-  if(velocity.lengthSq()<.001||velocity.dot(chosen)<0){
-   velocity.copy(chosen);
-  }else{
-   const blended=velocity.clone().lerp(chosen,.38);
-   if(blended.lengthSq()>.001){
-    blended.normalize();
-    // Smoothing may not reverse the target-facing component.
-    if(blended.dot(base)<=0)blended.copy(chosen);
-    const sx=position.x+blended.x*step,sz=position.z+blended.z*step;
-    if(!opticalFlowSegmentBlocked(position.x,position.z,sx,sz,radius))chosen=blended;
-   }
-   velocity.copy(chosen);
-  }
- }
+ // Final invariant: every committed movement step has a positive target-facing component.
+ if(chosen.dot(base)<.5)chosen=base;
+ if(velocity)velocity.copy(chosen);
  position.x+=chosen.x*step;position.z+=chosen.z*step;return true;
 }
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
