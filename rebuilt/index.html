@@ -269,20 +269,24 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  const leftRisk=risk.slice(0,4).reduce((a,b)=>a+b,0),rightRisk=risk.slice(5).reduce((a,b)=>a+b,0);
  let side=ud?._opticalFlowSide||(leftRisk<=rightRisk?-1:1);
  const trySide=(which)=>{
-  const offsets=[0,which*.32,which*.66,which*.98,which*1.28];
+  // Probe beyond this frame's movement step so the NPC turns before contact.
+  const offsets=[0,which*.20,which*.42,which*.68,which*.96,which*1.28,which*1.58];
+  const lookAhead=Math.max(step,Math.min(2.25,Math.max(1.0,speed*.62)));
+  let best=null;
   for(const offset of offsets){
    const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
-   if(dir.dot(base)<.12)continue;
+   const forward=dir.dot(base);if(forward<.12)continue;
    const relative=THREE.MathUtils.euclideanModulo(yaw-heading+Math.PI,Math.PI*2)-Math.PI;
    const screenX=Math.tan(relative)/Math.tan(halfFov);
    const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);
-   const nx=position.x+dir.x*step,nz=position.z+dir.z*step;
+   const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
    if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
-   const score=dir.dot(base)*3.2-(Math.abs(screenX)<=1?(risk[sector]||0)*1.25:0)-Math.abs(offset)*.045;
-   return {dir,score,side:which};
+   const flowRisk=Math.abs(screenX)<=1?(risk[sector]||0):0;
+   const score=forward*3.5-flowRisk*2.2-Math.abs(offset)*.16;
+   if(!best||score>best.score)best={dir,score,side:which};
   }
-  return null;
- };
+  return best;
+ }
  let chosen=trySide(side);
  if(!chosen){side=-side;chosen=trySide(side)}
  if(chosen&&ud)ud._opticalFlowSide=chosen.side;
