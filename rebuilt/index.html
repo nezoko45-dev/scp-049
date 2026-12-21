@@ -140,7 +140,7 @@ function chooseOriginalStyleTarget(){
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
  for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
-  if(walking)perlinMove(p,goal,dt,a.userData.speed,.38,20+survivors.indexOf(a),a.userData.velocity);p.y=facilityFloorHeight(p.x,p.z,p.y);
+  if(walking)perlinMove(p,goal,dt,a.userData.speed,.38,20+survivors.indexOf(a),a.userData.velocity,a);p.y=facilityFloorHeight(p.x,p.z,p.y);
   a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(distance<8&&now-a.userData.lastShot>3000&&boss.mesh){a.userData.lastShot=now;a.userData.attackUntil=now+620;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
@@ -199,6 +199,68 @@ const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;const msg=document.querySelector('#message');
 document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
 // Smooth deterministic 2D Perlin field used as a steering flow, not a baked path.
+
+// Shared low-resolution depth-image optical-flow perception. It compares consecutive
+// depth frames (not a navigation grid); existing collision/floor checks remain authoritative.
+const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
+const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+const opticalFlowDepthCamera=new THREE.PerspectiveCamera(55,48/28,.12,36);
+const opticalFlowDepthPixels=new Uint8Array(48*28*4);
+function opticalFlowDesiredYaw(actor,target,dt){
+ if(!actor?.position||!target)return null;
+ const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;
+ if(ud._opticalFlowCache&&now-ud._opticalFlowCache.time<.2)return ud._opticalFlowCache.yaw;
+ const cam=opticalFlowDepthCamera;cam.aspect=48/28;cam.near=.12;cam.far=36;cam.fov=55;
+ cam.position.set(actor.position.x,actor.position.y+1.15,actor.position.z);
+ cam.rotation.set(0,(Number.isFinite(actor.rotation?.y)?actor.rotation.y:0)+Math.PI,0);
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const previousTarget=renderer.getRenderTarget(),oldOverride=scene.overrideMaterial,oldAuto=renderer.autoClear;
+ const oldColor=renderer.getClearColor(new THREE.Color()).clone(),oldAlpha=renderer.getClearAlpha(),wasVisible=actor.visible;
+ try{
+  actor.visible=false;scene.overrideMaterial=opticalFlowDepthMaterial;renderer.autoClear=true;renderer.setClearColor(0xffffff,1);
+  renderer.setRenderTarget(opticalFlowDepthTarget);renderer.clear();renderer.render(scene,cam);
+  renderer.readRenderTargetPixels(opticalFlowDepthTarget,0,0,48,28,opticalFlowDepthPixels);
+ }finally{
+  renderer.setRenderTarget(previousTarget);scene.overrideMaterial=oldOverride;renderer.autoClear=oldAuto;
+  renderer.setClearColor(oldColor,oldAlpha);actor.visible=wasVisible;
+ }
+ const depth=new Float32Array(48*28);
+ for(let i=0;i<depth.length;i++){const k=i*4;depth[i]=opticalFlowDepthPixels[k]/255+opticalFlowDepthPixels[k+1]/65025+opticalFlowDepthPixels[k+2]/16581375+opticalFlowDepthPixels[k+3]/4228250625}
+ const prior=ud._opticalFlowDepth,risk=new Array(9).fill(0),counts=new Array(9).fill(0);
+ if(prior){
+  for(let y=5;y<=22;y+=5)for(let x=4;x<=44;x+=5){
+   const center=depth[y*48+x];if(center>=.9998)continue;
+   let best=Infinity,bx=0,by=0;
+   for(let sy=-2;sy<=2;sy++)for(let sx=-2;sx<=2;sx++){
+    let cost=0,n=0;
+    for(let py=-1;py<=1;py++)for(let px=-1;px<=1;px++){
+     const ax=x+px,ay=y+py,xx=ax+sx,yy=ay+sy;if(xx<1||xx>=47||yy<1||yy>=27)continue;
+     const a=depth[ay*48+ax],b=prior[yy*48+xx];if(a>=.9998&&b>=.9998)continue;cost+=Math.abs(a-b);n++;
+    }
+    if(n>=4){cost/=n;cost+=Math.hypot(sx,sy)*.00004;if(cost<best){best=cost;bx=sx;by=sy}}
+   }
+   if(best>.035||!Number.isFinite(best))continue;
+   const sector=Math.min(8,Math.floor(x/48*9)),distance=(.12*36)/(1-center*(36-.12));
+   const proximity=THREE.MathUtils.clamp((36-distance)/30,0,1);
+   const radial=((x-24)*bx+(y-14)*by)/22;
+   risk[sector]+=Math.max(0,radial)*(.5+proximity*2)+Math.hypot(bx,by)*.015*proximity;counts[sector]++;
+  }
+  for(let i=0;i<9;i++)if(counts[i])risk[i]/=counts[i];
+ }
+ ud._opticalFlowDepth=depth;
+ const targetYaw=Math.atan2(target.x-actor.position.x,target.z-actor.position.z);
+ const halfH=Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect);
+ let bestYaw=targetYaw,bestScore=-Infinity;
+ for(let i=0;i<9;i++){
+  const u=((i+.5)/9)*2-1,offset=Math.atan(u*Math.tan(halfH)),yaw=(Number.isFinite(actor.rotation?.y)?actor.rotation.y:targetYaw)+offset;
+  const err=Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw));
+  const score=Math.cos(err)*3.2-(risk[i]||0)*2.1-Math.abs(err)*.08;
+  if(score>bestScore){bestScore=score;bestYaw=yaw}
+ }
+ ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw:bestYaw};
+ return bestYaw;
+}
+
 function perlinNoise2D(x,y,seed=0){
  const fade=t=>t*t*t*(t*(t*6-15)+10);
  const hash=(ix,iy)=>{let h=Math.imul(ix+seed*1013,374761393)+Math.imul(iy-seed*1999,668265263);h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295*Math.PI*2};
@@ -235,8 +297,10 @@ function perlinSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function perlinMove(position,target,dt,speed,radius,seed,velocity){
+function perlinMove(position,target,dt,speed,radius,seed,velocity,actorObject=null){
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);
+ const opticalYaw=actorObject?opticalFlowDesiredYaw(actorObject,target,dt):null;
+ if(Number.isFinite(opticalYaw))base.set(Math.sin(opticalYaw),0,Math.cos(opticalYaw));
  const distance=base.length();if(distance<.001)return false;base.normalize();
  const n=perlinNoise2D(position.x*.115+seed*17.3,position.z*.115-seed*11.7,seed);
  const sideSign=velocity? (velocity._perlinSide||Math.sign(n)||1):(Math.sign(n)||1);
@@ -273,7 +337,7 @@ function perlinMove(position,target,dt,speed,radius,seed,velocity){
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
 function updateSurvivorRespawns(now){for(const a of survivors){if(!a.userData.dead||!a.userData.respawnAt||now<a.userData.respawnAt)continue;const angle=Math.random()*Math.PI*2,radius=11+Math.random()*4,x=camera.position.x+Math.cos(angle)*radius,z=camera.position.z+Math.sin(angle)*radius;updateFacilityChunks(new THREE.Vector3(x,0,z));a.position.set(x,facilityFloorHeight(x,z),z);a.userData.hp=a.userData.maxHp;a.userData.dead=false;a.userData.respawnAt=0;a.userData.lastHit=now;a.userData.lastShot=now;a.userData.velocity.set(0,0,0);a.visible=true;msg.textContent='SURVIVOR RESPAWNED'}}
-function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=perlinMove(p,target,dt,2.7,.55,49,boss.velocity);p.y=facilityFloorHeight(p.x,p.z);boss.ai.lookAt(new THREE.Vector3(target.x,p.y,target.z));if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
+function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=perlinMove(p,target,dt,2.7,.55,49,boss.velocity,boss.ai);p.y=facilityFloorHeight(p.x,p.z);boss.ai.lookAt(new THREE.Vector3(target.x,p.y,target.z));if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
 function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
    const z=zombies[i],p=z.mesh.position;
@@ -284,7 +348,7 @@ function updateZombies(dt,now){
     if(d<dist){dist=d;target=candidate}
    }
    const targetPos=target.obj.position,attacking=dist<1.45;
-   if(!attacking&&dist>1.05)perlinMove(p,targetPos,dt,1.75,.42,100+i,z.velocity);
+   if(!attacking&&dist>1.05)perlinMove(p,targetPos,dt,1.75,.42,100+i,z.velocity,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
    z.mesh.lookAt(targetPos.x,p.y,targetPos.z);
    if(attacking&&now-z.lastAttack>1050){
