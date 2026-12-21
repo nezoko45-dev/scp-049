@@ -211,8 +211,13 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
   const inside=(x,z)=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ;
   const startInside=inside(x0,z0),endInside=inside(x1,z1);
   if(startInside){
-   const outsideDistance=(x,z)=>Math.hypot(Math.max(minX-x,0,x-maxX),Math.max(minZ-z,0,z-maxZ));
-   if(endInside||outsideDistance(x1,z1)<=outsideDistance(x0,z0)+1e-5)return true;
+   // If an NPC begins overlapping a wall, permit only movement that reduces
+   // its penetration depth. This prevents a tiny overlap from freezing it.
+   const penetration=(x,z)=>Math.max(0,Math.min(x-minX,maxX-x,z-minZ,maxZ-z));
+   if(endInside){
+    if(penetration(x1,z1)>=penetration(x0,z0)-1e-5)return true;
+    continue;
+   }
    continue;
   }
   if(endInside)return true;
@@ -239,9 +244,16 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  }
  const risk=actorObject?.userData?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
  const offsets=[-1.18,-.88,-.59,-.30,0,.30,.59,.88,1.18];
- const candidates=offsets.map((offset,index)=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));return {dir,score:dir.dot(base)*3.4-(risk[8-index]||0)*2.6-Math.abs(offset)*.035}}).sort((a,b)=>b.score-a.score);
+ const actorYaw=Number.isFinite(actorObject?.rotation?.y)?actorObject.rotation.y:heading;
+ const halfFov=THREE.MathUtils.degToRad(27.5);
+ const candidates=offsets.map(offset=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));let relative=THREE.MathUtils.euclideanModulo(yaw-actorYaw+Math.PI,Math.PI*2)-Math.PI;const screenX=Math.tan(relative)/Math.tan(halfFov);const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);return {dir,score:dir.dot(base)*3.4-(Math.abs(screenX)<=1?(risk[sector]||0)*1.15:0)-Math.abs(offset)*.035}}).sort((a,b)=>b.score-a.score);
  let chosen=null;for(const candidate of candidates){const nx=position.x+candidate.dir.x*step,nz=position.z+candidate.dir.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen=candidate.dir;break}}
- if(!chosen)return false;
+ if(!chosen){
+  // Keep pursuing: retry the direct target vector in short collision-tested increments.
+  const microStep=Math.min(step,.18),parts=Math.max(1,Math.ceil(step/microStep));
+  let safe=true;for(let i=1;i<=parts;i++){const nx=position.x+base.x*step*i/parts,nz=position.z+base.z*step*i/parts;if(opticalFlowSegmentBlocked(position.x+base.x*step*(i-1)/parts,position.z+base.z*step*(i-1)/parts,nx,nz,radius)){safe=false;break}}
+  if(safe)chosen=base;else return false;
+ }
  if(velocity){const blended=velocity.clone().lerp(chosen,.38);if(blended.lengthSq()>.001){blended.normalize();const sx=position.x+blended.x*step,sz=position.z+blended.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,sx,sz,radius))chosen=blended}velocity.copy(chosen)}
  position.x+=chosen.x*step;position.z+=chosen.z*step;return true;
 }
