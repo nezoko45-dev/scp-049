@@ -96,9 +96,9 @@ function makeFallbackZombie(){
 }
 function spawnZombie(x,z){
  const model=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
- // Keep movement/heading on the actor root; rotate the imported visual model
- // 180 degrees so its front faces the actor root's lookAt heading.
- model.position.set(0,0,0);model.scale.setScalar(zombieBaseScale);
+ // Keep movement/heading on the actor root. The imported Headcrab model
+ // faces the opposite local axis, so correct only the visual child.
+ model.position.set(0,0,0);if(zombieTemplate)model.rotation.y=Math.PI;model.scale.setScalar(zombieBaseScale);
  model.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
  const mesh=new THREE.Group();mesh.name='Zombie_Actor_Root';mesh.position.set(x,0,z);mesh.add(model);scene.add(mesh);
  const mixer=zombieClips.length?new THREE.AnimationMixer(model):null;
@@ -153,7 +153,7 @@ function moveSurvivors(dt,now){
 
 let scpModelError='',scpWalkAction=null,scpIdleAction=null,scpActiveAction=null;
 const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf=>{
- boss.mesh=gltf.scene;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,0);
+ boss.mesh=gltf.scene;boss.mesh.rotation.y=Math.PI;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,0);
  boss.mesh.traverse(o=>{
   const nodeName=(o.name||'').toLowerCase();
   const isPill=/pill|pills|medicine|capsule_prop/.test(nodeName);
@@ -238,6 +238,14 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
+function faceActorAlongMotion(actor,velocity,target,dt){
+ if(!actor)return;
+ let dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
+ let dz=velocity&&velocity.lengthSq()>.0001?velocity.z:target.z-actor.position.z;
+ if(dx*dx+dz*dz<.000001)return;
+ const desired=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(desired-actor.rotation.y),Math.cos(desired-actor.rotation.y));
+ actor.rotation.y+=THREE.MathUtils.clamp(delta,-10*dt,10*dt);
+}
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);const distance=base.length();if(distance<.001)return false;base.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
@@ -264,7 +272,7 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
 function updateSurvivorRespawns(now){for(const a of survivors){if(!a.userData.dead||!a.userData.respawnAt||now<a.userData.respawnAt)continue;const angle=Math.random()*Math.PI*2,radius=11+Math.random()*4,x=camera.position.x+Math.cos(angle)*radius,z=camera.position.z+Math.sin(angle)*radius;updateFacilityChunks(new THREE.Vector3(x,0,z));a.position.set(x,facilityFloorHeight(x,z),z);a.userData.hp=a.userData.maxHp;a.userData.dead=false;a.userData.respawnAt=0;a.userData.lastHit=now;a.userData.lastShot=now;a.userData.velocity.set(0,0,0);a.visible=true;msg.textContent='SURVIVOR RESPAWNED'}}
-function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=opticalFlowMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);p.y=facilityFloorHeight(p.x,p.z);boss.ai.lookAt(new THREE.Vector3(target.x,p.y,target.z));if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
+function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=opticalFlowMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);p.y=facilityFloorHeight(p.x,p.z);faceActorAlongMotion(boss.ai,boss.velocity,target,dt);if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
 function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
    const z=zombies[i],p=z.mesh.position;
@@ -277,7 +285,7 @@ function updateZombies(dt,now){
    const targetPos=target.obj.position,attacking=dist<1.45;
    if(!attacking&&dist>1.05)opticalFlowMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
-   z.mesh.lookAt(targetPos.x,p.y,targetPos.z);
+   faceActorAlongMotion(z.mesh,z.velocity,targetPos,dt);
    if(attacking&&now-z.lastAttack>1050){
     z.lastAttack=now;
     if(target.kind==='player'){
