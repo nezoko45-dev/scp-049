@@ -247,7 +247,8 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  // Optical flow may choose a detour, but it is never allowed to send an NPC
  // sideways or backward relative to its actual target direction.
  const offsets=[-.88,-.59,-.30,0,.30,.59,.88];
- const actorYaw=(Number.isFinite(actorObject?.rotation?.y)?actorObject.rotation.y:heading)-Math.PI;
+ // Object3D.lookAt makes the actor's local +Z face the target. The depth camera looks along -Z, but its world viewing direction is therefore actor.rotation.y (not actor.rotation.y - PI).
+ const actorYaw=Number.isFinite(actorObject?.rotation?.y)?actorObject.rotation.y:heading;
  const halfFov=THREE.MathUtils.degToRad(27.5);
  const candidates=offsets.map(offset=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));const relative=THREE.MathUtils.euclideanModulo(yaw-actorYaw+Math.PI,Math.PI*2)-Math.PI;const screenX=Math.tan(relative)/Math.tan(halfFov);const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);return {dir,forward:dir.dot(base),score:dir.dot(base)*3.4-(Math.abs(screenX)<=1?(risk[sector]||0)*1.15:0)-Math.abs(offset)*.035}}).filter(c=>c.forward>=.5).sort((a,b)=>b.score-a.score);
  let chosen=null;for(const candidate of candidates){const nx=position.x+candidate.dir.x*step,nz=position.z+candidate.dir.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen=candidate.dir;break}}
