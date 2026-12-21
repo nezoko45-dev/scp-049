@@ -205,6 +205,28 @@ document.querySelector('#start').addEventListener('click',()=>{started=true;cont
 const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
 const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
 const opticalFlowDepthCamera=new THREE.PerspectiveCamera(55,48/28,.12,36);
+
+// Optical-flow sector gizmos: G toggles them; they are invisible by default.
+let opticalFlowGizmosEnabled=false;
+const opticalFlowGizmoActors=new Set();
+function updateOpticalFlowGizmo(actor,target,yaw,risk,halfFov){
+ if(!actor?.position)return;const ud=actor.userData||(actor.userData={});let gizmo=ud._opticalFlowGizmo;
+ if(!gizmo){
+  const positions=new Float32Array(11*6),colors=new Float32Array(11*6),geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
+  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true}));
+  lines.frustumCulled=false;lines.visible=false;scene.add(lines);gizmo=ud._opticalFlowGizmo={lines,geometry};opticalFlowGizmoActors.add(actor);
+ }
+ const p=actor.position,pa=gizmo.geometry.attributes.position,ca=gizmo.geometry.attributes.color;
+ const put=(index,angle,rgb)=>{const x=Math.sin(angle),z=Math.cos(angle),i=index*6;pa.array[i]=p.x;pa.array[i+1]=p.y+.28;pa.array[i+2]=p.z;pa.array[i+3]=p.x+x*5;pa.array[i+4]=p.y+.28;pa.array[i+5]=p.z+z*5;for(let k=0;k<2;k++){ca.array[i+k*3]=rgb[0];ca.array[i+k*3+1]=rgb[1];ca.array[i+k*3+2]=rgb[2]}};
+ const heading=Number.isFinite(actor.rotation?.y)?actor.rotation.y:yaw;
+ for(let i=0;i<9;i++){const u=((i+.5)/9)*2-1,angle=heading+Math.atan(u*Math.tan(halfFov)),v=THREE.MathUtils.clamp((risk[i]||0)*3,0,1);put(i,angle,[.12+v*.88,.92-v*.78,.16])}
+ put(9,yaw,[.05,1,1]);put(10,Math.atan2(target.x-p.x,target.z-p.z),[.15,.42,1]);
+ pa.needsUpdate=true;ca.needsUpdate=true;gizmo.geometry.setDrawRange(0,22);gizmo.lines.visible=opticalFlowGizmosEnabled;
+}
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
+
 const opticalFlowDepthPixels=new Uint8Array(48*28*4);
 function opticalFlowDesiredYaw(actor,target,dt){
  if(!actor?.position||!target)return null;
@@ -257,8 +279,7 @@ function opticalFlowDesiredYaw(actor,target,dt){
   const score=Math.cos(err)*3.2-(risk[i]||0)*2.1-Math.abs(err)*.08;
   if(score>bestScore){bestScore=score;bestYaw=yaw}
  }
- ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw:bestYaw};
- return bestYaw;
+ ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw:bestYaw};updateOpticalFlowGizmo(actor,target,bestYaw,risk,Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect));return bestYaw;
 }
 
 function perlinNoise2D(x,y,seed=0){
