@@ -327,7 +327,7 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
    if(!blocked){chosen={yaw,blocked:false,score:dir.dot(field)*2.5+dir.dot(toTarget)*.85-Math.abs(offsets[i])*.13,dir};break}
   }
  }
- if(chosen&&!chosen.dir)chosen.dir.set(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
+ if(chosen&&!chosen.dir)chosen.dir=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
  if(chosen){const item=arrows.find(a=>Math.abs(a.yaw-chosen.yaw)<1e-4);if(item)item.chosen=true}
  if(actorObject)vectorFieldGizmo(actorObject,target,arrows);
  if(!chosen){
