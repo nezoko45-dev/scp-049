@@ -234,7 +234,13 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);const distance=base.length();if(distance<.001)return false;base.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
- if(actorObject)opticalFlowDesiredYaw(actorObject,target,dt);
+ if(actorObject){
+  opticalFlowDesiredYaw(actorObject,target,dt);
+  // Do not keep coasting on stale velocity when the target leaves the optical camera view.
+  const flowCamera=opticalFlowDepthCamera;flowCamera.position.set(actorObject.position.x,actorObject.position.y+1.15,actorObject.position.z);flowCamera.rotation.set(0,Number.isFinite(actorObject.rotation?.y)?actorObject.rotation.y:0,0);flowCamera.updateProjectionMatrix();flowCamera.updateMatrixWorld(true);
+  const targetScreen=new THREE.Vector3(target.x,target.y??actorObject.position.y+1,target.z).project(flowCamera);
+  if(!Number.isFinite(targetScreen.x)||targetScreen.z< -1||targetScreen.z>1||Math.abs(targetScreen.x)>1.02||Math.abs(targetScreen.y)>1.02){if(velocity)velocity.set(0,0,0);return false}
+ }
  const risk=actorObject?.userData?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
  const offsets=[-1.18,-.88,-.59,-.30,0,.30,.59,.88,1.18];
  const candidates=offsets.map((offset,index)=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));return {dir,score:dir.dot(base)*3.4-(risk[8-index]||0)*2.6-Math.abs(offset)*.035}}).sort((a,b)=>b.score-a.score);
