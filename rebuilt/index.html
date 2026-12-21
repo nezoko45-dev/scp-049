@@ -96,9 +96,9 @@ function makeFallbackZombie(){
 }
 function spawnZombie(x,z){
  const model=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
- // Keep movement/heading on an actor root. The imported character's forward
- // axis is opposite Three.js Object3D.lookAt, so correct the visual child only.
- model.rotation.y=0;
+ // Keep movement/heading on the actor root; rotate the imported visual model
+ // 180 degrees so its front faces the actor root's lookAt heading.
+ model.rotation.y=Math.PI;
  model.position.set(0,0,0);model.scale.setScalar(zombieBaseScale);
  model.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
  const mesh=new THREE.Group();mesh.name='Zombie_Actor_Root';mesh.position.set(x,0,z);mesh.add(model);scene.add(mesh);
@@ -161,7 +161,7 @@ const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf
   if(isPill){o.visible=false;o.userData.hiddenPillProp=true}
   if(o.isMesh){o.castShadow=false;o.frustumCulled=true}
  });
- boss.mesh.rotation.y=0;boss.ai.add(boss.mesh);
+ boss.mesh.rotation.y=Math.PI;boss.ai.add(boss.mesh);
  if(gltf.animations.length){
   boss.mixer=new THREE.AnimationMixer(boss.mesh);
   boss.actions=gltf.animations.map(c=>boss.mixer.clipAction(c));
