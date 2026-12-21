@@ -247,27 +247,61 @@ function faceActorAlongMotion(actor,velocity,target,dt){
  actor.rotation.y+=THREE.MathUtils.clamp(delta,-10*dt,10*dt);
 }
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);const distance=base.length();if(distance<.001)return false;base.normalize();
+ const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z),distance=base.length();
+ if(distance<.001)return false;base.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
  if(actorObject)opticalFlowDesiredYaw(actorObject,target,dt);
- const risk=actorObject?.userData?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
- // Optical flow may choose a detour, but it is never allowed to send an NPC
- // sideways or backward relative to its actual target direction.
- const offsets=[-.88,-.59,-.30,0,.30,.59,.88];
- // The depth camera is aimed directly along the current target bearing; screen sectors and candidate steering use that same bearing.
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
+ const risk=ud?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
  const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(opticalFlowDepthCamera.fov/2))*opticalFlowDepthCamera.aspect);
- const candidates=offsets.map(offset=>{const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));const relative=THREE.MathUtils.euclideanModulo(yaw-heading+Math.PI,Math.PI*2)-Math.PI;const screenX=Math.tan(relative)/Math.tan(halfFov);const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);return {dir,forward:dir.dot(base),score:dir.dot(base)*3.4-(Math.abs(screenX)<=1?(risk[sector]||0)*1.15:0)-Math.abs(offset)*.035}}).filter(c=>c.forward>=.5).sort((a,b)=>b.score-a.score);
- let chosen=null;for(const candidate of candidates){const nx=position.x+candidate.dir.x*step,nz=position.z+candidate.dir.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen=candidate.dir;break}}
- if(!chosen){
-  // Collision-tested direct pursuit is the fallback; never reverse to escape.
-  const microStep=Math.min(step,.18),parts=Math.max(1,Math.ceil(step/microStep));let safe=true;
-  for(let i=1;i<=parts;i++){const nx=position.x+base.x*step*i/parts,nz=position.z+base.z*step*i/parts;if(opticalFlowSegmentBlocked(position.x+base.x*step*(i-1)/parts,position.z+base.z*step*(i-1)/parts,nx,nz,radius)){safe=false;break}}
-  if(safe)chosen=base;else return false;
+ // Keep a single detour side until it is blocked. If neither side works,
+ // switch sides once; never evaluate or blend both sides at the same time.
+ if(ud){
+  const px=ud._ofLastX??position.x,pz=ud._ofLastZ??position.z;
+  const moved=Math.hypot(position.x-px,position.z-pz);
+  if(moved>.07){ud._ofStallSince=0}
+  else if(!ud._ofStallSince)ud._ofStallSince=performance.now();
+  if(ud._ofStallSince&&performance.now()-ud._ofStallSince>700){
+   ud._opticalFlowSide=-(ud._opticalFlowSide||1);ud._ofStallSince=0;
+  }
+  ud._ofLastX=position.x;ud._ofLastZ=position.z;
  }
- // Final invariant: every committed movement step has a positive target-facing component.
- if(chosen.dot(base)<.5)chosen=base;
- if(velocity)velocity.copy(chosen);
- position.x+=chosen.x*step;position.z+=chosen.z*step;return true;
+ const leftRisk=risk.slice(0,4).reduce((a,b)=>a+b,0),rightRisk=risk.slice(5).reduce((a,b)=>a+b,0);
+ let side=ud?._opticalFlowSide||(leftRisk<=rightRisk?-1:1);
+ const trySide=(which)=>{
+  const offsets=[0,which*.32,which*.66,which*.98,which*1.28];
+  for(const offset of offsets){
+   const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+   if(dir.dot(base)<.12)continue;
+   const relative=THREE.MathUtils.euclideanModulo(yaw-heading+Math.PI,Math.PI*2)-Math.PI;
+   const screenX=Math.tan(relative)/Math.tan(halfFov);
+   const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);
+   const nx=position.x+dir.x*step,nz=position.z+dir.z*step;
+   if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
+   const score=dir.dot(base)*3.2-(Math.abs(screenX)<=1?(risk[sector]||0)*1.25:0)-Math.abs(offset)*.045;
+   return {dir,score,side:which};
+  }
+  return null;
+ };
+ let chosen=trySide(side);
+ if(!chosen){side=-side;chosen=trySide(side)}
+ if(chosen&&ud)ud._opticalFlowSide=chosen.side;
+ if(!chosen){
+  // Last-resort short forward probes keep NPCs moving out of shallow overlaps
+  // without reversing or crossing a blocked segment.
+  const probes=[0,.22,-.22,.42,-.42,.62,-.62];
+  for(const offset of probes){
+   const dir=new THREE.Vector3(Math.sin(heading+offset),0,Math.cos(heading+offset));
+   if(dir.dot(base)<.12)continue;
+   const micro=Math.min(step,.16),nx=position.x+dir.x*micro,nz=position.z+dir.z*micro;
+   if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen={dir,side:Math.sign(offset)||side,micro};break}
+  }
+ }
+ if(!chosen)return false;
+ const amount=chosen.micro||step;
+ if(velocity)velocity.copy(chosen.dir);
+ position.x+=chosen.dir.x*amount;position.z+=chosen.dir.z*amount;
+ return true;
 }
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
