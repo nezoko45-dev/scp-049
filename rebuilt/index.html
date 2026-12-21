@@ -237,6 +237,32 @@ document.addEventListener('keydown',e=>{
   for(const a of vectorFieldActors)if(a.userData?._vectorFieldGizmo)a.userData._vectorFieldGizmo.lines.visible=vectorFieldGizmosEnabled;
  }
 });
+function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
+ for(const collider of colliders){
+  const b=new THREE.Box3().setFromObject(collider);
+  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
+  const inside=(x,z)=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ;
+  const startInside=inside(x0,z0),endInside=inside(x1,z1);
+  if(startInside){
+   const penetration=(x,z)=>Math.max(0,Math.min(x-minX,maxX-x,z-minZ,maxZ-z));
+   if(endInside&&penetration(x1,z1)>=penetration(x0,z0)-1e-5)return true;
+   continue;
+  }
+  if(endInside)return true;
+  const dx=x1-x0,dz=z1-z0;let enter=0,exit=1;
+  for(const axis of [{p:x0,d:dx,min:minX,max:maxX},{p:z0,d:dz,min:minZ,max:maxZ}]){
+   if(Math.abs(axis.d)<1e-8){if(axis.p<axis.min||axis.p>axis.max){enter=2;break}}
+   else{
+    let lo=(axis.min-axis.p)/axis.d,hi=(axis.max-axis.p)/axis.d;
+    if(lo>hi){const t=lo;lo=hi;hi=t}
+    enter=Math.max(enter,lo);exit=Math.min(exit,hi);
+    if(enter>exit){enter=2;break}
+   }
+  }
+  if(enter>1e-4&&enter<=1&&exit>=0)return true;
+ }
+ return false;
+}
 function vectorFieldRepulsion(position,radius){
  const force=new THREE.Vector3();
  for(const collider of colliders){
