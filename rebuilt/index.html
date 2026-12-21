@@ -200,43 +200,124 @@ spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}});addEventListener('keyup',e=>keys[e.code]=false);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;const msg=document.querySelector('#message');
 document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
-const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
-const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});const opticalFlowDepthCamera=new THREE.PerspectiveCamera(55,48/28,.12,36);const opticalFlowDepthPixels=new Uint8Array(48*28*4);let opticalFlowGizmosEnabled=false;const opticalFlowGizmoActors=new Set();
-function updateOpticalFlowGizmo(actor,target,yaw,risk,halfFov){if(!actor?.position)return;const ud=actor.userData||(actor.userData={});let g=ud._opticalFlowGizmo;if(!g){const geometry=new THREE.BufferGeometry(),p=new Float32Array(66),c=new Float32Array(66);geometry.setAttribute('position',new THREE.BufferAttribute(p,3).setUsage(THREE.DynamicDrawUsage));geometry.setAttribute('color',new THREE.BufferAttribute(c,3).setUsage(THREE.DynamicDrawUsage));const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.9}));lines.frustumCulled=false;lines.visible=false;scene.add(lines);g=ud._opticalFlowGizmo={geometry,lines};opticalFlowGizmoActors.add(actor)}const p=g.geometry.attributes.position.array,c=g.geometry.attributes.color.array,base=Math.atan2(target.x-actor.position.x,target.z-actor.position.z);for(let i=0;i<11;i++){const a=i<9?base-(((i+.5)/9)*2-1)*halfFov:i===9?yaw:base,len=5,x=Math.sin(a),z=Math.cos(a),k=i*6;p[k]=actor.position.x;p[k+1]=actor.position.y+.3;p[k+2]=actor.position.z;p[k+3]=actor.position.x+x*len;p[k+4]=actor.position.y+.3;p[k+5]=actor.position.z+z*len;const rgb=i===9?[0,1,1]:i===10?[.1,.4,1]:[(risk[i]||0)*2,.9-(risk[i]||0),.15];for(let j=0;j<2;j++){c[k+j*3]=rgb[0];c[k+j*3+1]=rgb[1];c[k+j*3+2]=rgb[2]}}g.geometry.attributes.position.needsUpdate=true;g.geometry.attributes.color.needsUpdate=true;g.lines.visible=opticalFlowGizmosEnabled}
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;for(const a of opticalFlowGizmoActors)if(a.userData?._opticalFlowGizmo)a.userData._opticalFlowGizmo.lines.visible=opticalFlowGizmosEnabled}});
-function opticalFlowDesiredYaw(actor,target,dt){if(!actor?.position||!target)return null;const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;if(ud._opticalFlowCache&&now-ud._opticalFlowCache.time<.2)return ud._opticalFlowCache.yaw;const cam=opticalFlowDepthCamera;cam.position.set(actor.position.x,actor.position.y+1.15,actor.position.z);const chaseYaw=Math.atan2(target.x-actor.position.x,target.z-actor.position.z);cam.rotation.set(0,chaseYaw-Math.PI,0);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);const rt=renderer.getRenderTarget(),ov=scene.overrideMaterial,ac=renderer.autoClear,col=renderer.getClearColor(new THREE.Color()).clone(),alpha=renderer.getClearAlpha(),vis=actor.visible;try{actor.visible=false;scene.overrideMaterial=opticalFlowDepthMaterial;renderer.autoClear=true;renderer.setClearColor(0xffffff,1);renderer.setRenderTarget(opticalFlowDepthTarget);renderer.clear();renderer.render(scene,cam);renderer.readRenderTargetPixels(opticalFlowDepthTarget,0,0,48,28,opticalFlowDepthPixels)}finally{renderer.setRenderTarget(rt);scene.overrideMaterial=ov;renderer.autoClear=ac;renderer.setClearColor(col,alpha);actor.visible=vis}const depth=new Float32Array(1344);for(let i=0;i<1344;i++){const k=i*4;depth[i]=opticalFlowDepthPixels[k]/4278190080+opticalFlowDepthPixels[k+1]/16711680+opticalFlowDepthPixels[k+2]/65280+opticalFlowDepthPixels[k+3]/255}const prior=ud._opticalFlowDepth,risk=new Array(9).fill(0),counts=new Array(9).fill(0);if(prior)for(let y=5;y<25;y+=5)for(let x=4;x<46;x+=5){const d=depth[y*48+x];if(d>.9998)continue;let best=1e9,bx=0,by=0;for(let sy=-2;sy<=2;sy++)for(let sx=-2;sx<=2;sx++){let cost=0,n=0;for(let py=-1;py<=1;py++)for(let px=-1;px<=1;px++){const xx=x+px+sx,yy=y+py+sy;if(xx<0||xx>=48||yy<0||yy>=28)continue;cost+=Math.abs(depth[(y+py)*48+x+px]-prior[yy*48+xx]);n++}if(n&&cost/n<best){best=cost/n;bx=sx;by=sy}}if(best>.035)continue;const sector=Math.min(8,Math.floor(x/48*9)),distance=.12*36/(36-d*(36-.12)),proximity=THREE.MathUtils.clamp((36-distance)/(36-.12),0,1);risk[sector]+=Math.max(0,-((x-24)*bx+(y-14)*by)/22)*(.5+2*proximity)+Math.hypot(bx,by)*.015*proximity;counts[sector]++}for(let i=0;i<9;i++)if(counts[i])risk[i]/=counts[i];ud._opticalFlowDepth=depth;ud._opticalFlowRisk=risk;const yaw=Math.atan2(target.x-actor.position.x,target.z-actor.position.z),half=Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov/2))*cam.aspect);ud._opticalFlowCache={time:now,yaw};updateOpticalFlowGizmo(actor,target,yaw,risk,half);return yaw}
-// Optical-flow-only steering: depth-frame flow ranks screen-space directions.
-function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
+// Local vector-field steering. Attraction pulls toward the target; nearby
+// collider surfaces contribute repulsion. G toggles the live arrow field.
+let vectorFieldGizmosEnabled=false;
+const vectorFieldActors=new Set();
+function vectorFieldGizmo(actor,target,arrows){
+ if(!actor?.position)return;
+ const ud=actor.userData||(actor.userData={});
+ let g=ud._vectorFieldGizmo;
+ if(!g){
+  const geometry=new THREE.BufferGeometry(),positions=new Float32Array(9*18),colors=new Float32Array(9*18);
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
+  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.95}));
+  lines.frustumCulled=false;lines.visible=false;scene.add(lines);
+  g=ud._vectorFieldGizmo={geometry,lines};vectorFieldActors.add(actor);
+ }
+ const p=g.geometry.attributes.position.array,c=g.geometry.attributes.color.array;
+ for(let i=0;i<9;i++){
+  const a=arrows[i],base=i*18,x=Math.sin(a.yaw),z=Math.cos(a.yaw),len=a.chosen?3.6:2.7;
+  const sx=actor.position.x,sy=actor.position.y+.35,sz=actor.position.z,ex=sx+x*len,ez=sz+z*len;
+  // Shaft plus two arrowhead strokes.
+  const hx=Math.sin(a.yaw+Math.PI*.82),hz=Math.cos(a.yaw+Math.PI*.82);
+  const jx=Math.sin(a.yaw-Math.PI*.82),jz=Math.cos(a.yaw-Math.PI*.82);
+  const pts=[sx,sy,sz,ex,sy,ez,ex,sy,ez,ex+hx*.55,sy,ez+hz*.55,ex,sy,ez,ex+jx*.55,sy,ez+jz*.55];
+  for(let k=0;k<18;k++)p[base+k]=pts[k];
+  const rgb=a.chosen?[1,.82,.12]:a.blocked?[1,.16,.12]:[.15,.95,.35];
+  for(let k=0;k<18;k+=3){c[base+k]=rgb[0];c[base+k+1]=rgb[1];c[base+k+2]=rgb[2]}
+ }
+ g.geometry.attributes.position.needsUpdate=true;g.geometry.attributes.color.needsUpdate=true;
+ g.lines.visible=vectorFieldGizmosEnabled;
+}
+document.addEventListener('keydown',e=>{
+ if(e.code==='KeyG'&&!e.repeat){
+  e.stopImmediatePropagation();vectorFieldGizmosEnabled=!vectorFieldGizmosEnabled;
+  for(const a of vectorFieldActors)if(a.userData?._vectorFieldGizmo)a.userData._vectorFieldGizmo.lines.visible=vectorFieldGizmosEnabled;
+ }
+});
+function vectorFieldRepulsion(position,radius){
+ const force=new THREE.Vector3();
  for(const collider of colliders){
   const b=new THREE.Box3().setFromObject(collider);
-  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
-  const inside=(x,z)=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ;
-  const startInside=inside(x0,z0),endInside=inside(x1,z1);
-  if(startInside){
-   // If an NPC begins overlapping a wall, permit only movement that reduces
-   // its penetration depth. This prevents a tiny overlap from freezing it.
-   const penetration=(x,z)=>Math.max(0,Math.min(x-minX,maxX-x,z-minZ,maxZ-z));
-   if(endInside){
-    if(penetration(x1,z1)>=penetration(x0,z0)-1e-5)return true;
-    continue;
-   }
-   continue;
+  const qx=THREE.MathUtils.clamp(position.x,b.min.x-radius,b.max.x+radius);
+  const qz=THREE.MathUtils.clamp(position.z,b.min.z-radius,b.max.z+radius);
+  let dx=position.x-qx,dz=position.z-qz,d2=dx*dx+dz*dz;
+  if(d2<1e-6){
+   const choices=[
+    {d:Math.abs(position.x-(b.min.x-radius)),x:-1,z:0},
+    {d:Math.abs((b.max.x+radius)-position.x),x:1,z:0},
+    {d:Math.abs(position.z-(b.min.z-radius)),x:0,z:-1},
+    {d:Math.abs((b.max.z+radius)-position.z),x:0,z:1}
+   ].sort((a,b)=>a.d-b.d);
+   dx=choices[0].x;dz=choices[0].z;d2=1;
   }
-  if(endInside)return true;
-  // Segment-vs-expanded-AABB slab test catches thin walls between endpoints.
-  const dx=x1-x0,dz=z1-z0;let enter=0,exit=1;
-  for(const axis of [{p:x0,d:dx,min:minX,max:maxX},{p:z0,d:dz,min:minZ,max:maxZ}]){
-   if(Math.abs(axis.d)<1e-8){if(axis.p<axis.min||axis.p>axis.max){enter=2;break}}
-   else{
-    let lo=(axis.min-axis.p)/axis.d,hi=(axis.max-axis.p)/axis.d;
-    if(lo>hi){const swap=lo;lo=hi;hi=swap}
-    enter=Math.max(enter,lo);exit=Math.min(exit,hi);
-    if(enter>exit){enter=2;break}
-   }
-  }
-  if(enter>1e-4&&enter<=1&&exit>=0)return true;
+  const d=Math.sqrt(d2);
+  if(d<3.6){const strength=(3.6-d)/3.6;force.x+=dx/d*strength*2.8;force.z+=dz/d*strength*2.8}
  }
- return false;
+ return force;
+}
+function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
+ const toTarget=new THREE.Vector3(target.x-position.x,0,target.z-position.z);
+ const distance=toTarget.length();if(distance<.001)return false;toTarget.normalize();
+ const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
+ const repulsion=vectorFieldRepulsion(position,radius);
+ const field=toTarget.clone().multiplyScalar(2.4).add(repulsion);
+ if(field.lengthSq()<.0001)field.copy(toTarget);
+ field.normalize();
+ const desiredYaw=Math.atan2(field.x,field.z);
+ const targetYaw=Math.atan2(toTarget.x,toTarget.z);
+ if(ud){
+  const px=ud._vfLastX??position.x,pz=ud._vfLastZ??position.z;
+  if(Math.hypot(position.x-px,position.z-pz)>.07)ud._vfStallSince=0;
+  else if(!ud._vfStallSince)ud._vfStallSince=performance.now();
+  if(ud._vfStallSince&&performance.now()-ud._vfStallSince>850){
+   ud._vectorFieldSide=-(ud._vectorFieldSide||1);ud._vfStallSince=0;
+  }
+  ud._vfLastX=position.x;ud._vfLastZ=position.z;
+ }
+ const side=ud?._vectorFieldSide||1;
+ const offsets=[0,side*.22,side*.48,side*.78,side*1.08,side*1.38,side*1.72,side*2.08,side*2.48];
+ const arrows=[];let chosen=null;
+ const lookAhead=Math.max(3.1,Math.min(5.2,speed*1.8));
+ for(let i=0;i<offsets.length;i++){
+  const yaw=desiredYaw+offsets[i],dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+  const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
+  const blocked=opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius);
+  const alignment=dir.dot(field),targetAlignment=dir.dot(toTarget);
+  const score=alignment*2.5+targetAlignment*.85-Math.abs(offsets[i])*.13;
+  const item={yaw,blocked,score,chosen:false};arrows.push(item);
+  if(!blocked&&(!chosen||score>chosen.score)){chosen=item}
+ }
+ // If the committed side has no viable vector, flip once and resample.
+ if(!chosen&&ud){
+  ud._vectorFieldSide=-side;
+  for(let i=0;i<offsets.length;i++){
+   const yaw=desiredYaw- offsets[i],dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+   const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
+   const blocked=opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius);
+   if(!blocked){chosen={yaw,blocked:false,score:dir.dot(field)*2.5+dir.dot(toTarget)*.85-Math.abs(offsets[i])*.13,dir};break}
+  }
+ }
+ if(chosen&&!chosen.dir)chosen.dir.set(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
+ if(chosen){const item=arrows.find(a=>Math.abs(a.yaw-chosen.yaw)<1e-4);if(item)item.chosen=true}
+ if(actorObject)vectorFieldGizmo(actorObject,target,arrows);
+ if(!chosen){
+  // Tight-space escape: short tangential movement on the remembered side.
+  for(const offset of [side*1.45,side*1.15,side*.85,side*.55]){
+   const dir=new THREE.Vector3(Math.sin(targetYaw+offset),0,Math.cos(targetYaw+offset));
+   const micro=Math.min(step,.24);
+   if(!opticalFlowSegmentBlocked(position.x,position.z,position.x+dir.x*micro,position.z+dir.z*micro,radius)){chosen={dir,micro};break}
+  }
+ }
+ if(!chosen)return false;
+ const dir=chosen.dir||new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
+ if(velocity)velocity.copy(dir);
+ const amount=chosen.micro||step;
+ position.x+=dir.x*amount;position.z+=dir.z*amount;
+ return true;
 }
 function faceActorAlongMotion(actor,velocity,target,dt){
  if(!actor)return;
@@ -245,69 +326,6 @@ function faceActorAlongMotion(actor,velocity,target,dt){
  if(dx*dx+dz*dz<.000001)return;
  const desired=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(desired-actor.rotation.y),Math.cos(desired-actor.rotation.y));
  actor.rotation.y+=THREE.MathUtils.clamp(delta,-10*dt,10*dt);
-}
-function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z),distance=base.length();
- if(distance<.001)return false;base.normalize();
- const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
- if(actorObject)opticalFlowDesiredYaw(actorObject,target,dt);
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- const risk=ud?._opticalFlowRisk||new Array(9).fill(0),heading=Math.atan2(base.x,base.z);
- const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(opticalFlowDepthCamera.fov/2))*opticalFlowDepthCamera.aspect);
- // Keep a single detour side until it is blocked. If neither side works,
- // switch sides once; never evaluate or blend both sides at the same time.
- if(ud){
-  const px=ud._ofLastX??position.x,pz=ud._ofLastZ??position.z;
-  const moved=Math.hypot(position.x-px,position.z-pz);
-  if(moved>.07){ud._ofStallSince=0}
-  else if(!ud._ofStallSince)ud._ofStallSince=performance.now();
-  if(ud._ofStallSince&&performance.now()-ud._ofStallSince>700){
-   ud._opticalFlowSide=-(ud._opticalFlowSide||1);ud._ofStallSince=0;
-  }
-  ud._ofLastX=position.x;ud._ofLastZ=position.z;
- }
- const leftRisk=risk.slice(0,4).reduce((a,b)=>a+b,0),rightRisk=risk.slice(5).reduce((a,b)=>a+b,0);
- let side=ud?._opticalFlowSide||(leftRisk<=rightRisk?-1:1);
- const trySide=(which)=>{
-  // Probe beyond this frame's movement step so the NPC turns before contact.
-  const offsets=[0,which*.20,which*.42,which*.68,which*.96,which*1.28,which*1.58];
-  const lookAhead=Math.max(step,Math.min(5.0,Math.max(3.2,speed*1.65)));
-  let best=null;
-  for(const offset of offsets){
-   const yaw=heading+offset,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
-   const forward=dir.dot(base);if(forward<.12)continue;
-   const relative=THREE.MathUtils.euclideanModulo(yaw-heading+Math.PI,Math.PI*2)-Math.PI;
-   const screenX=Math.tan(relative)/Math.tan(halfFov);
-   const sector=THREE.MathUtils.clamp(Math.floor((screenX+1)*.5*9),0,8);
-   const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
-   if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
-   const flowRisk=Math.abs(screenX)<=1?(risk[sector]||0):0;
-   const score=forward*3.5-flowRisk*2.2-Math.abs(offset)*.16;
-   if(!best||score>best.score)best={dir,score,side:which};
-  }
-  return best;
- }
- let chosen=trySide(side);
- if(!chosen){side=-side;chosen=trySide(side)}
- if(chosen&&ud)ud._opticalFlowSide=chosen.side;
- if(!chosen){
-  // Last-resort short forward probes keep NPCs moving out of shallow overlaps
-  // without reversing or crossing a blocked segment.
-  // If the full lookahead is boxed in, follow the committed side with a
-  // short tangential step. Never push straight into the obstacle.
-  const tangentOffsets=[side*1.48,side*1.25,side*.98,side*.72,side*.48];
-  for(const offset of tangentOffsets){
-   const dir=new THREE.Vector3(Math.sin(heading+offset),0,Math.cos(heading+offset));
-   const micro=Math.min(step,.28),nx=position.x+dir.x*micro,nz=position.z+dir.z*micro;
-   if(!opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius)){chosen={dir,side,micro};break}
-  }
-  }
- }
- if(!chosen)return false;
- const amount=chosen.micro||step;
- if(velocity)velocity.copy(chosen.dir);
- position.x+=chosen.dir.x*amount;position.z+=chosen.dir.z*amount;
- return true;
 }
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
