@@ -98,7 +98,7 @@ function spawnZombie(x,z){
  const model=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
  // Keep movement/heading on the actor root. The imported Headcrab model
  // faces the opposite local axis, so correct only the visual child.
- model.position.set(0,0,0);if(zombieTemplate)model.rotation.y=Math.PI;model.scale.setScalar(zombieBaseScale);
+ model.position.set(0,0,0);model.scale.setScalar(zombieBaseScale);
  model.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
  const mesh=new THREE.Group();mesh.name='Zombie_Actor_Root';mesh.position.set(x,0,z);mesh.add(model);scene.add(mesh);
  const mixer=zombieClips.length?new THREE.AnimationMixer(model):null;
@@ -143,7 +143,7 @@ function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
  for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
   if(walking)opticalFlowMove(p,goal,dt,a.userData.speed,.38,a.userData.velocity,a);p.y=facilityFloorHeight(p.x,p.z,p.y);
-  a.lookAt(boss.mesh.position.x,p.y,boss.mesh.position.z);
+  faceActorAlongMotion(a,a.userData.velocity,boss.mesh.position,dt);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(distance<8&&now-a.userData.lastShot>3000&&boss.mesh){a.userData.lastShot=now;a.userData.attackUntil=now+620;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
   a.userData.walkPhase+=dt*(walking?8:2.2);const stride=walking?Math.sin(a.userData.walkPhase)*.48:0;const attacking=now<a.userData.attackUntil;
@@ -153,7 +153,7 @@ function moveSurvivors(dt,now){
 
 let scpModelError='',scpWalkAction=null,scpIdleAction=null,scpActiveAction=null;
 const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf=>{
- boss.mesh=gltf.scene;boss.mesh.rotation.y=Math.PI;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,0);
+ boss.mesh=gltf.scene;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,0);
  boss.mesh.traverse(o=>{
   const nodeName=(o.name||'').toLowerCase();
   const isPill=/pill|pills|medicine|capsule_prop/.test(nodeName);
