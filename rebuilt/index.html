@@ -320,8 +320,9 @@ function perlinSegmentBlocked(x0,z0,x1,z1,radius){
 }
 function perlinMove(position,target,dt,speed,radius,seed,velocity,actorObject=null){
  const base=new THREE.Vector3(target.x-position.x,0,target.z-position.z);
- const opticalYaw=actorObject?opticalFlowDesiredYaw(actorObject,target,dt):null;
- if(Number.isFinite(opticalYaw))base.set(Math.sin(opticalYaw),0,Math.cos(opticalYaw));
+ // Optical flow measures obstacle motion, but never replaces the true target vector:
+ // this prevents camera/model yaw conventions from sending SCP backwards.
+ if(actorObject)opticalFlowDesiredYaw(actorObject,target,dt);
  const distance=base.length();if(distance<.001)return false;base.normalize();
  const n=perlinNoise2D(position.x*.115+seed*17.3,position.z*.115-seed*11.7,seed);
  const sideSign=velocity? (velocity._perlinSide||Math.sign(n)||1):(Math.sign(n)||1);
