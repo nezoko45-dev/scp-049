@@ -254,7 +254,23 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
   let safe=true;for(let i=1;i<=parts;i++){const nx=position.x+base.x*step*i/parts,nz=position.z+base.z*step*i/parts;if(opticalFlowSegmentBlocked(position.x+base.x*step*(i-1)/parts,position.z+base.z*step*(i-1)/parts,nx,nz,radius)){safe=false;break}}
   if(safe)chosen=base;else return false;
  }
- if(velocity){const blended=velocity.clone().lerp(chosen,.38);if(blended.lengthSq()>.001){blended.normalize();const sx=position.x+blended.x*step,sz=position.z+blended.z*step;if(!opticalFlowSegmentBlocked(position.x,position.z,sx,sz,radius))chosen=blended}velocity.copy(chosen)}
+ if(velocity){
+  // Never carry momentum through a 180-degree target turn. The old velocity
+  // can point directly away from the target for several frames after a turn.
+  if(velocity.lengthSq()<.001||velocity.dot(chosen)<0){
+   velocity.copy(chosen);
+  }else{
+   const blended=velocity.clone().lerp(chosen,.38);
+   if(blended.lengthSq()>.001){
+    blended.normalize();
+    // Smoothing may not reverse the target-facing component.
+    if(blended.dot(base)<=0)blended.copy(chosen);
+    const sx=position.x+blended.x*step,sz=position.z+blended.z*step;
+    if(!opticalFlowSegmentBlocked(position.x,position.z,sx,sz,radius))chosen=blended;
+   }
+   velocity.copy(chosen);
+  }
+ }
  position.x+=chosen.x*step;position.z+=chosen.z*step;return true;
 }
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
