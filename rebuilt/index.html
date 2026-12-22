@@ -397,7 +397,42 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  const distance=toTarget.length();if(distance<.001)return false;toTarget.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- const repulsion=vectorFieldRepulsion(position,radius,5.2,ud?._scpVectorWaypointMode?null:target);
+ // Vector-to-vector travel must make measurable progress toward its current
+ // waypoint. Do not run the general optical-flow angle scorer on this leg:
+ // its continuously changing tangent can orbit around the waypoint.
+ if(ud?._scpVectorWaypointMode){
+  const legDistance=Math.hypot(target.x-position.x,target.z-position.z);
+  const direct=new THREE.Vector3(toTarget.x,0,toTarget.z);
+  const amount=Math.min(step,Math.max(0,legDistance-.22));
+  if(amount<=.001)return false;
+  if(!opticalFlowSegmentBlocked(position.x,position.z,position.x+direct.x*amount,position.z+direct.z*amount,radius)){
+   if(velocity)velocity.copy(direct);
+   position.x+=direct.x*amount;position.z+=direct.z*amount;
+   ud._vfChosenYaw=Math.atan2(direct.x,direct.z);
+   if(actorObject)vectorFieldGizmo(actorObject,target);
+   return true;
+  }
+  // If blocked, test only the remembered side and choose the first clear
+  // tangent that reduces distance to this waypoint. Never blend both sides.
+  const side=ud._vectorFieldSide||1;
+  for(const angle of [side*.28,side*.55,side*.88,side*1.2]){
+   const dir=new THREE.Vector3(Math.sin(Math.atan2(direct.x,direct.z)+angle),0,Math.cos(Math.atan2(direct.x,direct.z)+angle));
+   const micro=Math.min(amount,.32),nx=position.x+dir.x*micro,nz=position.z+dir.z*micro;
+   if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
+   const before=legDistance,after=Math.hypot(target.x-nx,target.z-nz);
+   if(after<before-.015){
+    if(velocity)velocity.copy(dir);
+    position.x=nx;position.z=nz;
+    ud._vfChosenYaw=Math.atan2(dir.x,dir.z);
+    if(actorObject)vectorFieldGizmo(actorObject,target);
+    return true;
+   }
+  }
+  // A blocked waypoint is abandoned by the caller's stall recovery; don't
+  // spin in place trying to continuously re-aim around it.
+  return false;
+ }
+ const repulsion=vectorFieldRepulsion(position,radius,5.2,target);
  const field=toTarget.clone().multiplyScalar(2.4).add(repulsion);
  if(field.lengthSq()<.0001)field.copy(toTarget);
  field.normalize();
