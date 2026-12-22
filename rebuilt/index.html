@@ -219,7 +219,7 @@ function vectorFieldDirectionAt(x,z,target,radius=.42){
  return direction.normalize();
 }
 function vectorFieldGizmo(actor,target){
- if(!vectorFieldGizmosEnabled||!actor?.position||!target)return;
+ if(!actor?.position||!target)return;
  const ud=actor.userData||(actor.userData={});
  let g=ud._vectorFieldGizmo;
  if(!g){
@@ -245,6 +245,7 @@ function vectorFieldGizmo(actor,target){
   // Bound retained history to prevent unbounded geometry growth during long chases.
   while(g.order.length>1400){const oldest=g.order.shift();g.cells.delete(oldest)}
  }
+ if(!vectorFieldGizmosEnabled){g.lines.visible=false;return;}
  const samples=[];
  for(const cell of g.cells.values()){
   const repulsion=vectorFieldRepulsion(cell,.35,5.2,target);
@@ -276,6 +277,40 @@ document.addEventListener('keydown',e=>{
   for(const a of vectorFieldActors)if(a.userData?._vectorFieldGizmo){const g=a.userData._vectorFieldGizmo;g.lines.visible=vectorFieldGizmosEnabled;if(vectorFieldGizmosEnabled)g.lastUpdate=0;}
  }
 });
+function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
+ if(!actor)return false;
+ // Keep the persistent world lattice alive even when G gizmos are hidden.
+ vectorFieldGizmo(actor,target);
+ const ud=actor.userData||(actor.userData={}),g=ud._vectorFieldGizmo;
+ if(!g||!g.cells?.size)return opticalFlowMove(position,target,dt,speed,radius,velocity,actor);
+ const heading=new THREE.Vector3(Math.sin(actor.rotation.y),0,Math.cos(actor.rotation.y));
+ let waypointKey=ud._scpVectorWaypointKey,waypoint=waypointKey?g.cells.get(waypointKey):null;
+ if(waypoint&&Math.hypot(waypoint.x-position.x,waypoint.z-position.z)<.72){
+  ud._scpVectorWaypointKey=null;waypoint=null;
+ }
+ if(!waypoint){
+  let best=null,bestScore=-Infinity;
+  for(const [key,node] of g.cells){
+   const dx=node.x-position.x,dz=node.z-position.z,distance=Math.hypot(dx,dz);
+   if(distance<1.7||distance>7.4)continue;
+   const travelX=dx/distance,travelZ=dz/distance;
+   const facing=travelX*heading.x+travelZ*heading.z;
+   if(facing<.22)continue;
+   const repulsion=vectorFieldRepulsion(node,.35,5.2,target);
+   const tx=target.x-node.x,tz=target.z-node.z,tl=Math.hypot(tx,tz)||1;
+   let fx=tx/tl*2.4+repulsion.x,fz=tz/tl*2.4+repulsion.z;
+   const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
+   const alignment=fx*travelX+fz*travelZ;
+   const score=facing*2.1+alignment*1.35-Math.abs(distance-3.5)*.16;
+   if(score>bestScore){bestScore=score;best={key,node}}
+  }
+  if(best){waypoint=best.node;ud._scpVectorWaypointKey=best.key}
+ }
+ if(!waypoint)return opticalFlowMove(position,target,dt,speed,radius,velocity,actor);
+ // Advance from one fixed world vector location to the next, using the
+ // existing collision-aware steering for the short segment between nodes.
+ return opticalFlowMove(position,waypoint,dt,speed,radius,velocity,actor);
+}
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
   const b=getColliderBounds(collider);
@@ -410,7 +445,7 @@ function faceActorAlongMotion(actor,velocity,target,dt){
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
 function updateSurvivorRespawns(now){for(const a of survivors){if(!a.userData.dead||!a.userData.respawnAt||now<a.userData.respawnAt)continue;const angle=Math.random()*Math.PI*2,radius=11+Math.random()*4,x=camera.position.x+Math.cos(angle)*radius,z=camera.position.z+Math.sin(angle)*radius;updateFacilityChunks(new THREE.Vector3(x,0,z));a.position.set(x,facilityFloorHeight(x,z),z);a.userData.hp=a.userData.maxHp;a.userData.dead=false;a.userData.respawnAt=0;a.userData.lastHit=now;a.userData.lastShot=now;a.userData.velocity.set(0,0,0);a.visible=true;msg.textContent='SURVIVOR RESPAWNED'}}
-function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=opticalFlowMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);p.y=facilityFloorHeight(p.x,p.z);faceActorAlongMotion(boss.ai,boss.velocity,target,dt);if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
+function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=scpVectorToVectorMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);p.y=facilityFloorHeight(p.x,p.z);faceActorAlongMotion(boss.ai,boss.velocity,target,dt);if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
 function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
    const z=zombies[i],p=z.mesh.position;
