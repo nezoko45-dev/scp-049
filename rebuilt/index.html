@@ -356,25 +356,19 @@ function scpPerlinNoise(x,z,seed){
  const ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142;
 }
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);
- if(distance<.001)return false;
+ const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- const targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
- let best=null,bestScore=-Infinity;
- for(let degrees=-165;degrees<=165;degrees+=15){
-  const yaw=targetYaw+degrees*Math.PI/180,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look;
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=targetYaw+signed*Math.PI/180,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look;
   if(opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius))continue;
-  const noise=scpPerlinNoise(ex*.17+performance.now()*.000025,ez*.17-performance.now()*.000025,seed);
-  const alignment=(dir.x*dx+dir.z*dz)/distance,score=alignment*2.25+noise*1.05-Math.abs(degrees)*.0007;
-  if(score>bestScore){bestScore=score;best={dir,noise,degrees}}
- }
+  const noise=scpPerlinNoise(ex*.17+performance.now()*.000025,ez*.17-performance.now()*.000025,seed),alignment=(dir.x*dx+dir.z*dz)/distance,score=alignment*2.25+noise*1.05-Math.abs(signed)*.0007;
+  if(score>bestScore)bestScore=score,best={dir,noise,degrees:signed};
+ }return best};
+ let side=ud?._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._perlinSide=side}
  if(!best){if(ud)ud.navigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
- if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){
-  if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false;
- }
- if(velocity)velocity.copy(best.dir);
- position.x+=best.dir.x*step;position.z+=best.dir.z*step;
+ if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false}
+ if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;
  if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
  return true;
 }
