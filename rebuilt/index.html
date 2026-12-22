@@ -226,19 +226,33 @@ function vectorFieldGizmo(actor,target){
   const geometry=new THREE.BufferGeometry();
   const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.82}));
   lines.frustumCulled=false;lines.visible=true;scene.add(lines);
-  g=ud._vectorFieldGizmo={geometry,lines,lastUpdate:0};vectorFieldActors.add(actor);
+  g=ud._vectorFieldGizmo={geometry,lines,lastUpdate:0,cells:new Map(),order:[],lastCellX:null,lastCellZ:null};
+  vectorFieldActors.add(actor);
  }
  const now=performance.now();if(now-g.lastUpdate<180)return;g.lastUpdate=now;
- const samples=[],spacing=3.5,half=4;
- // Build a compact 9x9 field centered on this NPC, not across every loaded chunk.
- for(let ix=-half;ix<=half;ix++)for(let iz=-half;iz<=half;iz++){
-  const x=actor.position.x+ix*spacing,z=actor.position.z+iz*spacing;
-  const repulsion=vectorFieldRepulsion({x,z},.35,5.2);
-  const dx=target.x-x,dz=target.z-z,len=Math.hypot(dx,dz);
+ const spacing=3.5,reach=3;
+ const cellX=Math.floor(actor.position.x/spacing),cellZ=Math.floor(actor.position.z/spacing);
+ // Seed new world-anchored arrows around the NPC. Existing arrows stay at
+ // their original coordinates, so the field leaves a persistent trail.
+ if(cellX!==g.lastCellX||cellZ!==g.lastCellZ){
+  for(let ix=-reach;ix<=reach;ix++)for(let iz=-reach;iz<=reach;iz++){
+   const gx=cellX+ix,gz=cellZ+iz,key=gx+','+gz;
+   if(g.cells.has(key))continue;
+   const cell={x:(gx+.5)*spacing,z:(gz+.5)*spacing};
+   g.cells.set(key,cell);g.order.push(key);
+  }
+  g.lastCellX=cellX;g.lastCellZ=cellZ;
+  // Bound retained history to prevent unbounded geometry growth during long chases.
+  while(g.order.length>1400){const oldest=g.order.shift();g.cells.delete(oldest)}
+ }
+ const samples=[];
+ for(const cell of g.cells.values()){
+  const repulsion=vectorFieldRepulsion(cell,.35,5.2);
+  const dx=target.x-cell.x,dz=target.z-cell.z,len=Math.hypot(dx,dz);
   let fx=len>.001?dx/len*2.4:0,fz=len>.001?dz/len*2.4:0;
   fx+=repulsion.x;fz+=repulsion.z;
   const fl=Math.hypot(fx,fz)||1;
-  samples.push({x,z,dx:fx/fl,dz:fz/fl,influence:repulsion.length()});
+  samples.push({x:cell.x,z:cell.z,dx:fx/fl,dz:fz/fl,influence:repulsion.length()});
  }
  const positions=new Float32Array(samples.length*18),colors=new Float32Array(samples.length*18);
  for(let i=0;i<samples.length;i++){
