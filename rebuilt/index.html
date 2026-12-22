@@ -406,6 +406,7 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
   const amount=Math.min(step,Math.max(0,legDistance-.22));
   if(amount<=.001)return false;
   if(!opticalFlowSegmentBlocked(position.x,position.z,position.x+direct.x*amount,position.z+direct.z*amount,radius)){
+   ud._scpVectorWaypointBlockedFrames=0;
    if(velocity)velocity.copy(direct);
    position.x+=direct.x*amount;position.z+=direct.z*amount;
    ud._vfChosenYaw=Math.atan2(direct.x,direct.z);
@@ -421,6 +422,7 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
    if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
    const before=legDistance,after=Math.hypot(target.x-nx,target.z-nz);
    if(after<before-.015){
+    ud._scpVectorWaypointBlockedFrames=0;
     if(velocity)velocity.copy(dir);
     position.x=nx;position.z=nz;
     ud._vfChosenYaw=Math.atan2(dir.x,dir.z);
@@ -428,8 +430,15 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
     return true;
    }
   }
-  // A blocked waypoint is abandoned by the caller's stall recovery; don't
-  // spin in place trying to continuously re-aim around it.
+  // After repeated blocked attempts, discard this node and select a
+  // different forward-progress waypoint instead of circling it indefinitely.
+  ud._scpVectorWaypointBlockedFrames=(ud._scpVectorWaypointBlockedFrames||0)+1;
+  if(ud._scpVectorWaypointBlockedFrames>=12){
+   ud._scpVectorVisited=ud._scpVectorVisited||new Map();
+   if(ud._scpVectorWaypointKey)ud._scpVectorVisited.set(ud._scpVectorWaypointKey,performance.now());
+   ud._scpVectorWaypointKey=null;ud._scpVectorWaypointMode=false;
+   ud._scpVectorWaypointBlockedFrames=0;
+  }
   return false;
  }
  const repulsion=vectorFieldRepulsion(position,radius,5.2,target);
