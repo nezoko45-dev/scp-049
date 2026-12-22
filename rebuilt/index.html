@@ -213,7 +213,9 @@ function getColliderBounds(collider){
 function vectorFieldDirectionAt(x,z,target,radius=.42){
  const dx=target.x-x,dz=target.z-z,len=Math.hypot(dx,dz);
  const attraction=len>.001?new THREE.Vector3(dx/len,0,dz/len):new THREE.Vector3();
- const repulsion=vectorFieldRepulsion({x,z},radius,5.2);
+ // The target-aware field repulsion includes a tangent component chosen to
+ // carry arrows along the nearest wall/object face, not point into the wall.
+ const repulsion=vectorFieldRepulsion({x,z},radius,5.2,target);
  const direction=attraction.multiplyScalar(2.4).add(repulsion);
  if(direction.lengthSq()<.0001)direction.set(dx,0,dz);
  return direction.normalize();
@@ -238,7 +240,11 @@ function vectorFieldGizmo(actor,target){
   for(let ix=-reach;ix<=reach;ix++)for(let iz=-reach;iz<=reach;iz++){
    const gx=cellX+ix,gz=cellZ+iz,key=gx+','+gz;
    if(g.cells.has(key))continue;
-   const cell={x:(gx+.5)*spacing,z:(gz+.5)*spacing};
+   const cell={x:(gx+.5)*spacing,z:(gz+.5)*spacing,dx:0,dz:0};
+   // Every fixed-position waypoint stores its own local flow direction.
+   // Cells near object bounds inherit a wall-tangent direction.
+   const direction=vectorFieldDirectionAt(cell.x,cell.z,target,.35);
+   cell.dx=direction.x;cell.dz=direction.z;
    g.cells.set(key,cell);g.order.push(key);
   }
   g.lastCellX=cellX;g.lastCellZ=cellZ;
@@ -249,11 +255,11 @@ function vectorFieldGizmo(actor,target){
  const samples=[];
  for(const cell of g.cells.values()){
   const repulsion=vectorFieldRepulsion(cell,.35,5.2,target);
-  const dx=target.x-cell.x,dz=target.z-cell.z,len=Math.hypot(dx,dz);
-  let fx=len>.001?dx/len*2.4:0,fz=len>.001?dz/len*2.4:0;
-  fx+=repulsion.x;fz+=repulsion.z;
-  const fl=Math.hypot(fx,fz)||1;
-  samples.push({x:cell.x,z:cell.z,dx:fx/fl,dz:fz/fl,influence:repulsion.length()});
+  // Recompute direction toward the actor's current target while preserving
+  // the waypoint's fixed world position.
+  const direction=vectorFieldDirectionAt(cell.x,cell.z,target,.35);
+  cell.dx=direction.x;cell.dz=direction.z;
+  samples.push({x:cell.x,z:cell.z,dx:cell.dx,dz:cell.dz,influence:repulsion.length()});
  }
  const positions=new Float32Array(samples.length*18),colors=new Float32Array(samples.length*18);
  for(let i=0;i<samples.length;i++){
@@ -309,12 +315,12 @@ function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
    if(progress<Math.max(.18,distance*.035))continue;
    const lastVisited=visited.get(key);
    if(lastVisited&&now-lastVisited<12000)continue;
-   const repulsion=vectorFieldRepulsion(node,.35,5.2,target);
-   const tx=target.x-node.x,tz=target.z-node.z,tl=Math.hypot(tx,tz)||1;
-   let fx=tx/tl*2.4+repulsion.x,fz=tz/tl*2.4+repulsion.z;
-   const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
-   const alignment=fx*travelX+fz*travelZ;
-   const score=progress*1.15+facing*.8+alignment*.45-Math.abs(distance-3.5)*.08;
+   // Prefer the node's own stored flow direction. Near walls and objects
+   // this direction runs alongside the surface, guiding the next waypoint
+   // around the obstacle instead of into or away from it.
+   const nodeDirection=vectorFieldDirectionAt(node.x,node.z,target,.35);
+   const alignment=nodeDirection.x*travelX+nodeDirection.z*travelZ;
+   const score=alignment*2.0+progress*.75+facing*.45-Math.abs(distance-3.5)*.08;
    if(score>bestScore){bestScore=score;best={key,node}}
   }
   if(best){waypoint=best.node;ud._scpVectorWaypointKey=best.key}
