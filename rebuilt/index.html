@@ -247,7 +247,7 @@ function vectorFieldGizmo(actor,target){
  }
  const samples=[];
  for(const cell of g.cells.values()){
-  const repulsion=vectorFieldRepulsion(cell,.35,5.2);
+  const repulsion=vectorFieldRepulsion(cell,.35,5.2,target);
   const dx=target.x-cell.x,dz=target.z-cell.z,len=Math.hypot(dx,dz);
   let fx=len>.001?dx/len*2.4:0,fz=len>.001?dz/len*2.4:0;
   fx+=repulsion.x;fz+=repulsion.z;
@@ -302,25 +302,39 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function vectorFieldRepulsion(position,radius,range=5.2){
+function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  const force=new THREE.Vector3(),reach=range+radius;
  for(const collider of colliders){
   const b=getColliderBounds(collider);
   if(position.x<b.min.x-reach||position.x>b.max.x+reach||position.z<b.min.z-reach||position.z>b.max.z+reach)continue;
-  const qx=THREE.MathUtils.clamp(position.x,b.min.x-radius,b.max.x+radius);
-  const qz=THREE.MathUtils.clamp(position.z,b.min.z-radius,b.max.z+radius);
+  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
+  const qx=THREE.MathUtils.clamp(position.x,minX,maxX);
+  const qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);
   let dx=position.x-qx,dz=position.z-qz,d2=dx*dx+dz*dz;
   if(d2<1e-6){
    const choices=[
-    {d:Math.abs(position.x-(b.min.x-radius)),x:-1,z:0},
-    {d:Math.abs((b.max.x+radius)-position.x),x:1,z:0},
-    {d:Math.abs(position.z-(b.min.z-radius)),x:0,z:-1},
-    {d:Math.abs((b.max.z+radius)-position.z),x:0,z:1}
+    {d:Math.abs(position.x-minX),x:-1,z:0},
+    {d:Math.abs(maxX-position.x),x:1,z:0},
+    {d:Math.abs(position.z-minZ),x:0,z:-1},
+    {d:Math.abs(maxZ-position.z),x:0,z:1}
    ].sort((a,b)=>a.d-b.d);
    dx=choices[0].x;dz=choices[0].z;d2=1;
   }
   const d=Math.sqrt(d2);
-  if(d<range){const strength=(range-d)/range;force.x+=dx/d*strength*3.4;force.z+=dz/d*strength*3.4}
+  if(d>=range)continue;
+  const strength=(range-d)/range,nx=dx/d,nz=dz/d;
+  // Push away from the surface, while bending the field to run alongside it.
+  force.x+=nx*strength*3.4;force.z+=nz*strength*3.4;
+  if(target){
+   const tx=target.x-position.x,tz=target.z-position.z,tl=Math.hypot(tx,tz)||1;
+   const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
+   const towardA=(tangentA.x*tx+tangentA.z*tz)/tl;
+   const towardB=(tangentB.x*tx+tangentB.z*tz)/tl;
+   const tangent=towardA>=towardB?tangentA:tangentB;
+   const tangentWeight=strength*(.65+Math.max(0,1-d/range)*1.35);
+   force.x+=tangent.x*tangentWeight*2.4;
+   force.z+=tangent.z*tangentWeight*2.4;
+  }
  }
  return force;
 }
@@ -329,7 +343,7 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  const distance=toTarget.length();if(distance<.001)return false;toTarget.normalize();
  const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- const repulsion=vectorFieldRepulsion(position,radius);
+ const repulsion=vectorFieldRepulsion(position,radius,5.2,target);
  const field=toTarget.clone().multiplyScalar(2.4).add(repulsion);
  if(field.lengthSq()<.0001)field.copy(toTarget);
  field.normalize();
