@@ -204,42 +204,67 @@ document.querySelector('#start').addEventListener('click',()=>{started=true;cont
 // collider surfaces contribute repulsion. G toggles the live arrow field.
 let vectorFieldGizmosEnabled=false;
 const vectorFieldActors=new Set();
-function vectorFieldGizmo(actor,target,arrows){
- if(!actor?.position)return;
+const colliderBoundsCache=new WeakMap();
+function getColliderBounds(collider){
+ let bounds=colliderBoundsCache.get(collider);
+ if(!bounds){bounds=new THREE.Box3().setFromObject(collider);colliderBoundsCache.set(collider,bounds)}
+ return bounds;
+}
+function vectorFieldDirectionAt(x,z,target,radius=.42){
+ const dx=target.x-x,dz=target.z-z,len=Math.hypot(dx,dz);
+ const attraction=len>.001?new THREE.Vector3(dx/len,0,dz/len):new THREE.Vector3();
+ const repulsion=vectorFieldRepulsion({x,z},radius,5.2);
+ const direction=attraction.multiplyScalar(2.4).add(repulsion);
+ if(direction.lengthSq()<.0001)direction.set(dx,0,dz);
+ return direction.normalize();
+}
+function vectorFieldGizmo(actor,target){
+ if(!vectorFieldGizmosEnabled||!actor?.position||!target)return;
  const ud=actor.userData||(actor.userData={});
  let g=ud._vectorFieldGizmo;
  if(!g){
-  const geometry=new THREE.BufferGeometry(),positions=new Float32Array(9*18),colors=new Float32Array(9*18);
-  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
-  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.95}));
-  lines.frustumCulled=false;lines.visible=false;scene.add(lines);
-  g=ud._vectorFieldGizmo={geometry,lines};vectorFieldActors.add(actor);
+  const geometry=new THREE.BufferGeometry();
+  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.82}));
+  lines.frustumCulled=false;lines.visible=true;scene.add(lines);
+  g=ud._vectorFieldGizmo={geometry,lines,lastUpdate:0};vectorFieldActors.add(actor);
  }
- const p=g.geometry.attributes.position.array,c=g.geometry.attributes.color.array;
- for(let i=0;i<9;i++){
-  const a=arrows[i],base=i*18,x=Math.sin(a.yaw),z=Math.cos(a.yaw),len=a.chosen?3.6:2.7;
-  const sx=actor.position.x,sy=actor.position.y+.35,sz=actor.position.z,ex=sx+x*len,ez=sz+z*len;
-  // Shaft plus two arrowhead strokes.
-  const hx=Math.sin(a.yaw+Math.PI*.82),hz=Math.cos(a.yaw+Math.PI*.82);
-  const jx=Math.sin(a.yaw-Math.PI*.82),jz=Math.cos(a.yaw-Math.PI*.82);
-  const pts=[sx,sy,sz,ex,sy,ez,ex,sy,ez,ex+hx*.55,sy,ez+hz*.55,ex,sy,ez,ex+jx*.55,sy,ez+jz*.55];
-  for(let k=0;k<18;k++)p[base+k]=pts[k];
-  const rgb=a.chosen?[1,.82,.12]:a.blocked?[1,.16,.12]:[.15,.95,.35];
-  for(let k=0;k<18;k+=3){c[base+k]=rgb[0];c[base+k+1]=rgb[1];c[base+k+2]=rgb[2]}
+ const now=performance.now();if(now-g.lastUpdate<180)return;g.lastUpdate=now;
+ const samples=[];
+ // Each loaded chunk contributes a 4x4 lattice. The field is sampled
+ // throughout the world, independently for this actor's current target.
+ for(const chunk of facilityChunks.values()){
+  for(let ix=0;ix<4;ix++)for(let iz=0;iz<4;iz++){
+   const x=chunk.cx*facilityChunkSize+(ix-1.5)*7;
+   const z=chunk.cz*facilityChunkSize+(iz-1.5)*7;
+   const dir=vectorFieldDirectionAt(x,z,target,.35);
+   const influence=vectorFieldRepulsion({x,z},.35,5.2).length();
+   samples.push({x,z,dx:dir.x,dz:dir.z,influence});
+  }
  }
- g.geometry.attributes.position.needsUpdate=true;g.geometry.attributes.color.needsUpdate=true;
- g.lines.visible=vectorFieldGizmosEnabled;
+ const positions=new Float32Array(samples.length*18),colors=new Float32Array(samples.length*18);
+ for(let i=0;i<samples.length;i++){
+  const a=samples[i],base=i*18,len=2.25,sx=a.x,sz=a.z,ex=sx+a.dx*len,ez=sz+a.dz*len;
+  const hx=Math.sin(Math.atan2(a.dx,a.dz)+Math.PI*.82),hz=Math.cos(Math.atan2(a.dx,a.dz)+Math.PI*.82);
+  const jx=Math.sin(Math.atan2(a.dx,a.dz)-Math.PI*.82),jz=Math.cos(Math.atan2(a.dx,a.dz)-Math.PI*.82);
+  const pts=[sx,.24,sz,ex,.24,ez,ex,.24,ez,ex+hx*.42,.24,ez+hz*.42,ex,.24,ez,ex+jx*.42,.24,ez+jz*.42];
+  for(let k=0;k<18;k++)positions[base+k]=pts[k];
+  const t=Math.min(1,a.influence/2.8),rgb=[.12+t*.88,.82-t*.42,1-t*.88];
+  for(let k=0;k<18;k+=3){colors[base+k]=rgb[0];colors[base+k+1]=rgb[1];colors[base+k+2]=rgb[2]}
+ }
+ g.geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+ g.geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
+ g.geometry.computeBoundingSphere();
+ g.lines.visible=true;
 }
 document.addEventListener('keydown',e=>{
  if(e.code==='KeyG'&&!e.repeat){
   e.stopImmediatePropagation();vectorFieldGizmosEnabled=!vectorFieldGizmosEnabled;
-  for(const a of vectorFieldActors)if(a.userData?._vectorFieldGizmo)a.userData._vectorFieldGizmo.lines.visible=vectorFieldGizmosEnabled;
+  for(const a of vectorFieldActors)if(a.userData?._vectorFieldGizmo){const g=a.userData._vectorFieldGizmo;g.lines.visible=vectorFieldGizmosEnabled;if(vectorFieldGizmosEnabled)g.lastUpdate=0;}
  }
 });
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
-  const b=new THREE.Box3().setFromObject(collider);
+  const b=getColliderBounds(collider);
   const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
   const inside=(x,z)=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ;
   const startInside=inside(x0,z0),endInside=inside(x1,z1);
@@ -263,7 +288,7 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function vectorFieldRepulsion(position,radius){
+function vectorFieldRepulsion(position,radius,range=5.2){
  const force=new THREE.Vector3();
  for(const collider of colliders){
   const b=new THREE.Box3().setFromObject(collider);
@@ -280,7 +305,7 @@ function vectorFieldRepulsion(position,radius){
    dx=choices[0].x;dz=choices[0].z;d2=1;
   }
   const d=Math.sqrt(d2);
-  if(d<3.6){const strength=(3.6-d)/3.6;force.x+=dx/d*strength*2.8;force.z+=dz/d*strength*2.8}
+  if(d<range){const strength=(range-d)/range;force.x+=dx/d*strength*3.4;force.z+=dz/d*strength*3.4}
  }
  return force;
 }
@@ -329,7 +354,7 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
  }
  if(chosen&&!chosen.dir)chosen.dir=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
  if(chosen){const item=arrows.find(a=>Math.abs(a.yaw-chosen.yaw)<1e-4);if(item)item.chosen=true}
- if(actorObject)vectorFieldGizmo(actorObject,target,arrows);
+ if(actorObject)vectorFieldGizmo(actorObject,target);
  if(!chosen){
   // Tight-space escape: short tangential movement on the remembered side.
   for(const offset of [side*1.45,side*1.15,side*.85,side*.55]){
