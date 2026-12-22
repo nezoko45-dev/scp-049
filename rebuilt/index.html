@@ -284,57 +284,7 @@ document.addEventListener('keydown',e=>{
  }
 });
 function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
- if(!actor)return false;
- // Keep the persistent world lattice alive even when G gizmos are hidden.
- vectorFieldGizmo(actor,target);
- const ud=actor.userData||(actor.userData={}),g=ud._vectorFieldGizmo;
- if(!g||!g.cells?.size)return opticalFlowMove(position,target,dt,speed,radius,velocity,actor);
- const heading=new THREE.Vector3(Math.sin(actor.rotation.y),0,Math.cos(actor.rotation.y));
- const currentTargetDistance=Math.hypot(target.x-position.x,target.z-position.z);
- let waypointKey=ud._scpVectorWaypointKey,waypoint=waypointKey?g.cells.get(waypointKey):null;
- if(waypoint&&Math.hypot(waypoint.x-position.x,waypoint.z-position.z)<.82){
-  // Mark consumed nodes so the route cannot cycle back through the same arrows.
-  const visited=ud._scpVectorVisited||(ud._scpVectorVisited=new Map());
-  visited.set(waypointKey,performance.now());
-  if(visited.size>90){const oldest=visited.keys().next().value;visited.delete(oldest)}
-  ud._scpVectorWaypointKey=null;waypoint=null;
- }
- if(!waypoint){
-  let best=null,bestScore=-Infinity;
-  const visited=ud._scpVectorVisited||(ud._scpVectorVisited=new Map()),now=performance.now();
-  for(const [key,node] of g.cells){
-   const dx=node.x-position.x,dz=node.z-position.z,distance=Math.hypot(dx,dz);
-   if(distance<1.45||distance>7.4)continue;
-   const travelX=dx/distance,travelZ=dz/distance;
-   const facing=travelX*heading.x+travelZ*heading.z;
-   if(facing<.08)continue;
-   const nextTargetDistance=Math.hypot(target.x-node.x,target.z-node.z);
-   const progress=currentTargetDistance-nextTargetDistance;
-   // A waypoint must make real progress toward the target; this prevents
-   // endlessly orbiting around it or repeatedly choosing lateral arrows.
-   if(progress<Math.max(.18,distance*.035))continue;
-   const lastVisited=visited.get(key);
-   if(lastVisited&&now-lastVisited<12000)continue;
-   // Prefer the node's own stored flow direction. Near walls and objects
-   // this direction runs alongside the surface, guiding the next waypoint
-   // around the obstacle instead of into or away from it.
-   const nodeDirection=vectorFieldDirectionAt(node.x,node.z,target,.35);
-   const alignment=nodeDirection.x*travelX+nodeDirection.z*travelZ;
-   const score=alignment*2.0+progress*.75+facing*.45-Math.abs(distance-3.5)*.08;
-   if(score>bestScore){bestScore=score;best={key,node}}
-  }
-  if(best){waypoint=best.node;ud._scpVectorWaypointKey=best.key}
- }
- if(!waypoint){
-  // No valid forward progress node: steer directly toward the target rather
-  // than orbiting while waiting for a lateral waypoint to become available.
-  ud._scpVectorWaypointMode=false;
-  return opticalFlowMove(position,target,dt,speed,radius,velocity,actor);
- }
- ud._scpVectorWaypointMode=true;
- // The waypoint leg follows its destination without the target-tangent force;
- // obstacle avoidance remains active in opticalFlowMove's collision tests.
- return opticalFlowMove(position,waypoint,dt,speed,radius,velocity,actor);
+ return opticalFlowMove(position,target,dt,speed,radius,velocity,actor);
 }
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
@@ -398,138 +348,42 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
+function scpPerlinNoise(x,z,seed){
+ const hash=(ix,iz)=>{let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295};
+ const fade=t=>t*t*t*(t*(t*6-15)+10),grad=(ix,iz,dx,dz)=>{const a=hash(ix,iz)*Math.PI*2;return Math.cos(a)*dx+Math.sin(a)*dz};
+ const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=fade(fx),v=fade(fz);
+ const a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),c=grad(ix,iz+1,fx,fz-1),d=grad(ix+1,iz+1,fx-1,fz-1);
+ const ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142;
+}
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const toTarget=new THREE.Vector3(target.x-position.x,0,target.z-position.z);
- const distance=toTarget.length();if(distance<.001)return false;toTarget.normalize();
- const step=Math.min(distance-.35,speed*dt);if(step<=0)return false;
+ const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);
+ if(distance<.001)return false;
+ const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- // Vector-to-vector travel must make measurable progress toward its current
- // waypoint. Do not run the general optical-flow angle scorer on this leg:
- // its continuously changing tangent can orbit around the waypoint.
- if(ud?._scpVectorWaypointMode){
-  const legDistance=Math.hypot(target.x-position.x,target.z-position.z);
-  const direct=new THREE.Vector3(toTarget.x,0,toTarget.z);
-  const amount=Math.min(step,Math.max(0,legDistance-.22));
-  if(amount<=.001)return false;
-  if(!opticalFlowSegmentBlocked(position.x,position.z,position.x+direct.x*amount,position.z+direct.z*amount,radius)){
-   ud._scpVectorWaypointBlockedFrames=0;
-   if(velocity)velocity.copy(direct);
-   position.x+=direct.x*amount;position.z+=direct.z*amount;
-   ud._vfChosenYaw=Math.atan2(direct.x,direct.z);
-   if(actorObject)vectorFieldGizmo(actorObject,target);
-   return true;
-  }
-  // If blocked, test only the remembered side and choose the first clear
-  // tangent that reduces distance to this waypoint. Never blend both sides.
-  const side=ud._vectorFieldSide||1;
-  for(const angle of [side*.28,side*.55,side*.88,side*1.2]){
-   const dir=new THREE.Vector3(Math.sin(Math.atan2(direct.x,direct.z)+angle),0,Math.cos(Math.atan2(direct.x,direct.z)+angle));
-   const micro=Math.min(amount,.32),nx=position.x+dir.x*micro,nz=position.z+dir.z*micro;
-   if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius))continue;
-   const before=legDistance,after=Math.hypot(target.x-nx,target.z-nz);
-   if(after<before-.015){
-    ud._scpVectorWaypointBlockedFrames=0;
-    if(velocity)velocity.copy(dir);
-    position.x=nx;position.z=nz;
-    ud._vfChosenYaw=Math.atan2(dir.x,dir.z);
-    if(actorObject)vectorFieldGizmo(actorObject,target);
-    return true;
-   }
-  }
-  // After repeated blocked attempts, discard this node and select a
-  // different forward-progress waypoint instead of circling it indefinitely.
-  ud._scpVectorWaypointBlockedFrames=(ud._scpVectorWaypointBlockedFrames||0)+1;
-  if(ud._scpVectorWaypointBlockedFrames>=12){
-   ud._scpVectorVisited=ud._scpVectorVisited||new Map();
-   if(ud._scpVectorWaypointKey)ud._scpVectorVisited.set(ud._scpVectorWaypointKey,performance.now());
-   ud._scpVectorWaypointKey=null;ud._scpVectorWaypointMode=false;
-   ud._scpVectorWaypointBlockedFrames=0;
-  }
-  return false;
+ const targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
+ let best=null,bestScore=-Infinity;
+ for(let degrees=-165;degrees<=165;degrees+=15){
+  const yaw=targetYaw+degrees*Math.PI/180,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look;
+  if(opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius))continue;
+  const noise=scpPerlinNoise(ex*.17+performance.now()*.000025,ez*.17-performance.now()*.000025,seed);
+  const alignment=(dir.x*dx+dir.z*dz)/distance,score=alignment*2.25+noise*1.05-Math.abs(degrees)*.0007;
+  if(score>bestScore){bestScore=score;best={dir,noise,degrees}}
  }
- const repulsion=vectorFieldRepulsion(position,radius,5.2,target);
- const field=toTarget.clone().multiplyScalar(2.4).add(repulsion);
- if(field.lengthSq()<.0001)field.copy(toTarget);
- field.normalize();
- const desiredYaw=Math.atan2(field.x,field.z);
- const targetYaw=Math.atan2(toTarget.x,toTarget.z);
- if(ud){
-  const px=ud._vfLastX??position.x,pz=ud._vfLastZ??position.z;
-  if(Math.hypot(position.x-px,position.z-pz)>.07)ud._vfStallSince=0;
-  else if(!ud._vfStallSince)ud._vfStallSince=performance.now();
-  if(ud._vfStallSince&&performance.now()-ud._vfStallSince>1500&&performance.now()-(ud._vfLastSideSwitch||0)>2200){
-   // Commit to one side; do not rapidly alternate left/right while stuck.
-   ud._vectorFieldSide=-(ud._vectorFieldSide||1);ud._vfLastSideSwitch=performance.now();ud._vfStallSince=0;
-   ud._vfChosenYaw=undefined;
-  }
-  ud._vfLastX=position.x;ud._vfLastZ=position.z;
+ if(!best){if(ud)ud.navigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){
+  if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false;
  }
- const side=ud?._vectorFieldSide||1;
- const offsets=[0,side*.22,side*.48,side*.78,side*1.08,side*1.38,side*1.72,side*2.08,side*2.48];
- const arrows=[];let chosen=null;
- const lookAhead=Math.max(3.1,Math.min(5.2,speed*1.8));
- for(let i=0;i<offsets.length;i++){
-  const yaw=desiredYaw+offsets[i],dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
-  const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
-  const blocked=opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius);
-  const alignment=dir.dot(field),targetAlignment=dir.dot(toTarget);
-  const previousYaw=ud?._vfChosenYaw;
-  const continuity=Number.isFinite(previousYaw)?Math.cos(Math.atan2(Math.sin(yaw-previousYaw),Math.cos(yaw-previousYaw))):0;
-  const score=alignment*2.5+targetAlignment*.85-Math.abs(offsets[i])*.13+continuity*.9;
-  const item={yaw,blocked,score,chosen:false};arrows.push(item);
-  if(!blocked&&(!chosen||score>chosen.score)){chosen=item}
- }
- // If the committed side has no viable vector, flip once and resample.
- if(!chosen&&ud){
-  ud._vectorFieldSide=-side;
-  for(let i=0;i<offsets.length;i++){
-   const yaw=desiredYaw- offsets[i],dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
-   const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
-   const blocked=opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius);
-   if(!blocked){chosen={yaw,blocked:false,score:dir.dot(field)*2.5+dir.dot(toTarget)*.85-Math.abs(offsets[i])*.13,dir};break}
-  }
- }
- if(chosen&&!chosen.dir)chosen.dir=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
- if(chosen){
-  const item=arrows.find(a=>Math.abs(a.yaw-chosen.yaw)<1e-4);if(item)item.chosen=true;
-  if(ud){
-   // Keep a stable heading between frames; only accept a new direction when
-   // it is collision-clear, and blend gently to prevent waypoint jitter.
-   const previous=ud._vfChosenYaw;
-   if(Number.isFinite(previous)){
-    const delta=Math.atan2(Math.sin(chosen.yaw-previous),Math.cos(chosen.yaw-previous));
-    chosen.yaw=previous+THREE.MathUtils.clamp(delta,-Math.max(.035,dt*2.2),Math.max(.035,dt*2.2));
-    const smoothed=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
-    const testX=position.x+smoothed.x*Math.min(lookAhead,1.35),testZ=position.z+smoothed.z*Math.min(lookAhead,1.35);
-    if(!opticalFlowSegmentBlocked(position.x,position.z,testX,testZ,radius))chosen.dir=smoothed;
-   }
-   if(!chosen.dir)chosen.dir=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
-   ud._vfChosenYaw=Math.atan2(chosen.dir.x,chosen.dir.z);
-  }
- }
- if(actorObject)vectorFieldGizmo(actorObject,target);
- if(!chosen){
-  // Tight-space escape: short tangential movement on the remembered side.
-  for(const offset of [side*1.45,side*1.15,side*.85,side*.55]){
-   const dir=new THREE.Vector3(Math.sin(targetYaw+offset),0,Math.cos(targetYaw+offset));
-   const micro=Math.min(step,.24);
-   if(!opticalFlowSegmentBlocked(position.x,position.z,position.x+dir.x*micro,position.z+dir.z*micro,radius)){chosen={dir,micro};break}
-  }
- }
- if(!chosen)return false;
- const dir=chosen.dir||new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
- if(velocity)velocity.copy(dir);
- const amount=chosen.micro||step;
- position.x+=dir.x*amount;position.z+=dir.z*amount;
+ if(velocity)velocity.copy(best.dir);
+ position.x+=best.dir.x*step;position.z+=best.dir.z*step;
+ if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
  return true;
 }
 function faceActorAlongMotion(actor,velocity,target,dt){
  if(!actor)return;
- let dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
- let dz=velocity&&velocity.lengthSq()>.0001?velocity.z:target.z-actor.position.z;
+ const dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
+ const dz=velocity&&velocity.lengthSq()>.0001?velocity.z:target.z-actor.position.z;
  if(dx*dx+dz*dz<.000001)return;
- const desired=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(desired-actor.rotation.y),Math.cos(desired-actor.rotation.y));
- actor.rotation.y+=THREE.MathUtils.clamp(delta,-10*dt,10*dt);
+ actor.rotation.y=Math.atan2(dx,dz);
 }
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
