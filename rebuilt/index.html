@@ -229,24 +229,24 @@ function vectorFieldGizmo(actor,target){
   g=ud._vectorFieldGizmo={geometry,lines,lastUpdate:0};vectorFieldActors.add(actor);
  }
  const now=performance.now();if(now-g.lastUpdate<180)return;g.lastUpdate=now;
- const samples=[];
- // Each loaded chunk contributes a 4x4 lattice. The field is sampled
- // throughout the world, independently for this actor's current target.
- for(const chunk of facilityChunks.values()){
-  for(let ix=0;ix<4;ix++)for(let iz=0;iz<4;iz++){
-   const x=chunk.cx*facilityChunkSize+(ix-1.5)*7;
-   const z=chunk.cz*facilityChunkSize+(iz-1.5)*7;
-   const dir=vectorFieldDirectionAt(x,z,target,.35);
-   const influence=vectorFieldRepulsion({x,z},.35,5.2).length();
-   samples.push({x,z,dx:dir.x,dz:dir.z,influence});
-  }
+ const samples=[],spacing=3.5,half=4;
+ // Build a compact 9x9 field centered on this NPC, not across every loaded chunk.
+ for(let ix=-half;ix<=half;ix++)for(let iz=-half;iz<=half;iz++){
+  const x=actor.position.x+ix*spacing,z=actor.position.z+iz*spacing;
+  const repulsion=vectorFieldRepulsion({x,z},.35,5.2);
+  const dx=target.x-x,dz=target.z-z,len=Math.hypot(dx,dz);
+  let fx=len>.001?dx/len*2.4:0,fz=len>.001?dz/len*2.4:0;
+  fx+=repulsion.x;fz+=repulsion.z;
+  const fl=Math.hypot(fx,fz)||1;
+  samples.push({x,z,dx:fx/fl,dz:fz/fl,influence:repulsion.length()});
  }
  const positions=new Float32Array(samples.length*18),colors=new Float32Array(samples.length*18);
  for(let i=0;i<samples.length;i++){
-  const a=samples[i],base=i*18,len=2.25,sx=a.x,sz=a.z,ex=sx+a.dx*len,ez=sz+a.dz*len;
-  const hx=Math.sin(Math.atan2(a.dx,a.dz)+Math.PI*.82),hz=Math.cos(Math.atan2(a.dx,a.dz)+Math.PI*.82);
-  const jx=Math.sin(Math.atan2(a.dx,a.dz)-Math.PI*.82),jz=Math.cos(Math.atan2(a.dx,a.dz)-Math.PI*.82);
-  const pts=[sx,.24,sz,ex,.24,ez,ex,.24,ez,ex+hx*.42,.24,ez+hz*.42,ex,.24,ez,ex+jx*.42,.24,ez+jz*.42];
+  const a=samples[i],base=i*18,len=1.65,sx=a.x,sz=a.z,ex=sx+a.dx*len,ez=sz+a.dz*len;
+  const angle=Math.atan2(a.dx,a.dz);
+  const hx=Math.sin(angle+Math.PI*.82),hz=Math.cos(angle+Math.PI*.82);
+  const jx=Math.sin(angle-Math.PI*.82),jz=Math.cos(angle-Math.PI*.82);
+  const pts=[sx,.24,sz,ex,.24,ez,ex,.24,ez,ex+hx*.32,.24,ez+hz*.32,ex,.24,ez,ex+jx*.32,.24,ez+jz*.32];
   for(let k=0;k<18;k++)positions[base+k]=pts[k];
   const t=Math.min(1,a.influence/2.8),rgb=[.12+t*.88,.82-t*.42,1-t*.88];
   for(let k=0;k<18;k+=3){colors[base+k]=rgb[0];colors[base+k+1]=rgb[1];colors[base+k+2]=rgb[2]}
@@ -289,9 +289,10 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  return false;
 }
 function vectorFieldRepulsion(position,radius,range=5.2){
- const force=new THREE.Vector3();
+ const force=new THREE.Vector3(),reach=range+radius;
  for(const collider of colliders){
-  const b=new THREE.Box3().setFromObject(collider);
+  const b=getColliderBounds(collider);
+  if(position.x<b.min.x-reach||position.x>b.max.x+reach||position.z<b.min.z-reach||position.z>b.max.z+reach)continue;
   const qx=THREE.MathUtils.clamp(position.x,b.min.x-radius,b.max.x+radius);
   const qz=THREE.MathUtils.clamp(position.z,b.min.z-radius,b.max.z+radius);
   let dx=position.x-qx,dz=position.z-qz,d2=dx*dx+dz*dz;
