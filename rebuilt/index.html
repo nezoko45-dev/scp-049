@@ -388,8 +388,10 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
   const px=ud._vfLastX??position.x,pz=ud._vfLastZ??position.z;
   if(Math.hypot(position.x-px,position.z-pz)>.07)ud._vfStallSince=0;
   else if(!ud._vfStallSince)ud._vfStallSince=performance.now();
-  if(ud._vfStallSince&&performance.now()-ud._vfStallSince>850){
-   ud._vectorFieldSide=-(ud._vectorFieldSide||1);ud._vfStallSince=0;
+  if(ud._vfStallSince&&performance.now()-ud._vfStallSince>1500&&performance.now()-(ud._vfLastSideSwitch||0)>2200){
+   // Commit to one side; do not rapidly alternate left/right while stuck.
+   ud._vectorFieldSide=-(ud._vectorFieldSide||1);ud._vfLastSideSwitch=performance.now();ud._vfStallSince=0;
+   ud._vfChosenYaw=undefined;
   }
   ud._vfLastX=position.x;ud._vfLastZ=position.z;
  }
@@ -402,7 +404,9 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
   const nx=position.x+dir.x*lookAhead,nz=position.z+dir.z*lookAhead;
   const blocked=opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius);
   const alignment=dir.dot(field),targetAlignment=dir.dot(toTarget);
-  const score=alignment*2.5+targetAlignment*.85-Math.abs(offsets[i])*.13;
+  const previousYaw=ud?._vfChosenYaw;
+  const continuity=Number.isFinite(previousYaw)?Math.cos(Math.atan2(Math.sin(yaw-previousYaw),Math.cos(yaw-previousYaw))):0;
+  const score=alignment*2.5+targetAlignment*.85-Math.abs(offsets[i])*.13+continuity*.9;
   const item={yaw,blocked,score,chosen:false};arrows.push(item);
   if(!blocked&&(!chosen||score>chosen.score)){chosen=item}
  }
@@ -417,7 +421,23 @@ function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=nu
   }
  }
  if(chosen&&!chosen.dir)chosen.dir=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
- if(chosen){const item=arrows.find(a=>Math.abs(a.yaw-chosen.yaw)<1e-4);if(item)item.chosen=true}
+ if(chosen){
+  const item=arrows.find(a=>Math.abs(a.yaw-chosen.yaw)<1e-4);if(item)item.chosen=true;
+  if(ud){
+   // Keep a stable heading between frames; only accept a new direction when
+   // it is collision-clear, and blend gently to prevent waypoint jitter.
+   const previous=ud._vfChosenYaw;
+   if(Number.isFinite(previous)){
+    const delta=Math.atan2(Math.sin(chosen.yaw-previous),Math.cos(chosen.yaw-previous));
+    chosen.yaw=previous+THREE.MathUtils.clamp(delta,-Math.max(.035,dt*2.2),Math.max(.035,dt*2.2));
+    const smoothed=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
+    const testX=position.x+smoothed.x*Math.min(lookAhead,1.35),testZ=position.z+smoothed.z*Math.min(lookAhead,1.35);
+    if(!opticalFlowSegmentBlocked(position.x,position.z,testX,testZ,radius))chosen.dir=smoothed;
+   }
+   if(!chosen.dir)chosen.dir=new THREE.Vector3(Math.sin(chosen.yaw),0,Math.cos(chosen.yaw));
+   ud._vfChosenYaw=Math.atan2(chosen.dir.x,chosen.dir.z);
+  }
+ }
  if(actorObject)vectorFieldGizmo(actorObject,target);
  if(!chosen){
   // Tight-space escape: short tangential movement on the remembered side.
