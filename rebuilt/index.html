@@ -290,6 +290,9 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
  return true;
 }
+// Compatibility alias for any remaining legacy survivor-movement callers.
+function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){return scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject);}
+
 function faceActorAlongMotion(actor,velocity,target,dt){
  if(!actor)return;
  const dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
