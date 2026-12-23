@@ -28,21 +28,8 @@ const flashlight=new THREE.SpotLight(0xe4f0ff,0,32,Math.PI/7,.35,1.4);camera.add
 const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wallMat=new THREE.MeshStandardMaterial({color:0x596168,roughness:.9}),darkMat=new THREE.MeshStandardMaterial({color:0x171d22,roughness:1});
 const colliders=[];
 const facilityChunkSize=28,facilityChunkRadius=2,facilityChunks=new Map();
-function curlNoise2D(x,z,time,seed=0){
- // Lorenz-attractor steering field: deterministic per NPC and world sample.
- // The attractor perturbs heading only; target pursuit and collision tests remain authoritative.
- let ax=((seed*0.000173+x*0.013+time*0.071)%1)*2-1;
- let ay=((seed*0.000317+z*0.017-time*0.053)%1)*2-1;
- let az=24+(((seed*0.000119+x*.007-z*.009)%1)+1)*2;
- const sigma=10,rho=28,beta=8/3,h=.006;
- for(let i=0;i<64;i++){
-  const dx=sigma*(ay-ax),dy=ax*(rho-az)-ay,dz=ax*ay-beta*az;
-  ax+=dx*h;ay+=dy*h;az+=dz*h;
-  if(!Number.isFinite(ax+ay+az)){ax=1;ay=1;az=25;break}
- }
- const vx=ay, vz=ax*.72+((az-25)/18)*.28, n=Math.hypot(vx,vz)||1;
- return {x:vx/n,z:vz/n};
-}
+
+function scpPerlinNoise(x,z,seed){const hash=(ix,iz)=>{let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295},fade=t=>t*t*t*(t*(t*6-15)+10),grad=(ix,iz,dx,dz)=>{const a=hash(ix,iz)*Math.PI*2;return Math.cos(a)*dx+Math.sin(a)*dz},ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),c=grad(ix,iz+1,fx,fz-1),d=grad(ix+1,iz+1,fx-1,fz-1),ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142}
 function facilityFloorHeight(){return 0}
 function facilityHash(x,z,salt=0){let n=Math.imul(x+374761393,668265263)^Math.imul(z+1442695041,2246822519)^salt;n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
 function facilityWall(chunk,x,z,w,d,h=4){
@@ -286,17 +273,23 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
-function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){
-  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
-  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
-  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;if(ud&&!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
-  const flow=curlNoise2D(position.x,position.z,performance.now()/1000,ud?ud._curlSeed:0),fx=dx/distance,fz=dz/distance;let side=ud?ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1):1;
-  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return new THREE.Vector3(x/n,0,z/n)};
-  let v=dir(side),look=Math.max(step,1.5);
-  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+v.x*look,position.z+v.z*look,radius)){side=-side;v=dir(side);if(opticalFlowSegmentBlocked(position.x,position.z,position.x+v.x*look,position.z+v.z*look,radius)){if(ud)ud.navigationMode='LORENZ_COLLISION_HOLD';return false}}
-  if(ud)ud._curlSide=side;if(opticalFlowSegmentBlocked(position.x,position.z,position.x+v.x*step,position.z+v.z*step,radius)){if(ud)ud.navigationMode='LORENZ_STEP_BLOCKED';return false}
-  if(velocity)velocity.copy(v);position.x+=v.x*step;position.z+=v.z*step;if(ud){ud._vfChosenYaw=Math.atan2(v.x,v.z);ud.navigationMode='LORENZ_CHAOS_STEERING'}return true;
- }
+function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
+ const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
+ const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=targetYaw+signed*Math.PI/180,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look;
+  if(opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius))continue;
+  const noise=scpPerlinNoise(ex*.17+performance.now()*.000025,ez*.17-performance.now()*.000025,seed),alignment=(dir.x*dx+dir.z*dz)/distance,score=alignment*2.25+noise*1.05-Math.abs(signed)*.0007;
+  if(score>bestScore)bestScore=score,best={dir,noise,degrees:signed};
+ }return best};
+ let side=ud?._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._perlinSide=side}
+ if(!best){if(ud)ud.navigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false}
+ if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;
+ if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
+ return true;
+}
 function faceActorAlongMotion(actor,velocity,target,dt){
  if(!actor)return;
  const dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
