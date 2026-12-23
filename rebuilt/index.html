@@ -273,7 +273,7 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
-function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
+function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
