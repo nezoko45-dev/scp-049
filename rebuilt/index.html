@@ -142,7 +142,7 @@ function chooseOriginalStyleTarget(){
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
  for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
-  if(walking)opticalFlowMove(p,goal,dt,a.userData.speed,.38,a.userData.velocity,a);p.y=facilityFloorHeight(p.x,p.z,p.y);
+  if(walking)independentRayMove(p,goal,dt,a.userData.speed,.38,a.userData.velocity,a);p.y=facilityFloorHeight(p.x,p.z,p.y);
   faceActorAlongMotion(a,a.userData.velocity,boss.mesh.position,dt);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(distance<8&&now-a.userData.lastShot>3000&&boss.mesh){a.userData.lastShot=now;a.userData.attackUntil=now+620;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
@@ -208,7 +208,7 @@ function getColliderBounds(collider){
  return bounds;
 }
 function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
- return opticalFlowMove(position,target,dt,speed,radius,velocity,actor);
+ return independentRayMove(position,target,dt,speed,radius,velocity,actor);
 }
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
@@ -277,7 +277,7 @@ function updateScpRayGizmo(index,p,x,z,clearPath){
  let line=scpRayGizmoLines[index];if(!line){line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x35ff8a,transparent:true,opacity:.92,depthTest:false}));line.frustumCulled=false;line.renderOrder=999;scene.add(line);scpRayGizmoLines[index]=line}
  line.geometry.setFromPoints([new THREE.Vector3(p.x,p.y+.25,p.z),new THREE.Vector3(x,p.y+.25,z)]);line.material.color.setHex(clearPath?0x35ff8a:0xff4055);line.visible=scpRayGizmosVisible;
 }
-function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
+function independentRayMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),time=performance.now()/1000;
@@ -316,7 +316,7 @@ function updateZombies(dt,now){
     if(d<dist){dist=d;target=candidate}
    }
    const targetPos=target.obj.position,attacking=dist<1.45;
-   if(!attacking&&dist>1.05)opticalFlowMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
+   if(!attacking&&dist>1.05)independentRayMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
    faceActorAlongMotion(z.mesh,z.velocity,targetPos,dt);
    if(attacking&&now-z.lastAttack>1050){
