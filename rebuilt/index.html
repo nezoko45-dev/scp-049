@@ -28,6 +28,15 @@ const flashlight=new THREE.SpotLight(0xe4f0ff,0,32,Math.PI/7,.35,1.4);camera.add
 const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wallMat=new THREE.MeshStandardMaterial({color:0x596168,roughness:.9}),darkMat=new THREE.MeshStandardMaterial({color:0x171d22,roughness:1});
 const colliders=[];
 const facilityChunkSize=28,facilityChunkRadius=2,facilityChunks=new Map();
+function curlNoise2D(x,z,time,seed=0){
+ const fade=t=>t*t*(3-2*t),mix=(a,b,t)=>a+(b-a)*t;
+ const hash=(ix,iy,iz)=>{let h=(Math.imul(ix|0,374761393)^Math.imul(iy|0,668265263)^Math.imul(iz|0,1442695041)^Math.imul(seed|0,1274126177))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/2147483647.5-1};
+ const noise=(a,b,c)=>{const ix=Math.floor(a),iy=Math.floor(b),iz=Math.floor(c),u=fade(a-ix),v=fade(b-iy),w=fade(c-iz);const x00=mix(hash(ix,iy,iz),hash(ix+1,iy,iz),u),x10=mix(hash(ix,iy+1,iz),hash(ix+1,iy+1,iz),u),x01=mix(hash(ix,iy,iz+1),hash(ix+1,iy,iz+1),u),x11=mix(hash(ix,iy+1,iz+1),hash(ix+1,iy+1,iz+1),u);return mix(mix(x00,x10,v),mix(x01,x11,v),w)};
+ const px=x*.115,pz=z*.115,pt=time*.19,eps=.055;
+ const dx=(noise(px+eps,pz,pt)-noise(px-eps,pz,pt))/(2*eps);
+ const dz=(noise(px,pz+eps,pt)-noise(px,pz-eps,pt))/(2*eps);
+ const len=Math.hypot(dx,dz)||1;return {x:dz/len,z:-dx/len};
+}
 function facilityFloorHeight(){return 0}
 function facilityHash(x,z,salt=0){let n=Math.imul(x+374761393,668265263)^Math.imul(z+1442695041,2246822519)^salt;n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
 function facilityWall(chunk,x,z,w,d,h=4){
@@ -278,23 +287,16 @@ function updateScpRayGizmo(index,p,x,z,clearPath){
  line.geometry.setFromPoints([new THREE.Vector3(p.x,p.y+.25,p.z),new THREE.Vector3(x,p.y+.25,z)]);line.material.color.setHex(clearPath?0x35ff8a:0xff4055);line.visible=scpRayGizmosVisible;
 }
 function independentRayMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
- const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),time=performance.now()/1000;
- if(ud&&!Number.isFinite(ud._rayGizmoBase))ud._rayGizmoBase=scpNextRayGizmoBase+=17;
- const base=ud?ud._rayGizmoBase:0,rays=[];
- for(let i=0;i<17;i++){
-  const baseAngle=(i-8)*18.75*Math.PI/180,wobble=Math.sin(time*(.6+(i%5)*.12)+i*2.399)*.13+Math.sin(time*(.38+(i%4)*.1)+i*1.713)*.075,angle=baseAngle+wobble,yaw=targetYaw+angle,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look,clearPath=!opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius);
-  if(ud)updateScpRayGizmo(base+i,position,ex,ez,clearPath);rays.push({dir,clearPath,degrees:angle*180/Math.PI});
+  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
+  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
+  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;if(ud&&!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
+  const flow=curlNoise2D(position.x,position.z,performance.now()/1000,ud?ud._curlSeed:0),fx=dx/distance,fz=dz/distance;let side=ud?ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1):1;
+  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return new THREE.Vector3(x/n,0,z/n)};
+  let v=dir(side),look=Math.max(step,1.5);
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+v.x*look,position.z+v.z*look,radius)){side=-side;v=dir(side);if(opticalFlowSegmentBlocked(position.x,position.z,position.x+v.x*look,position.z+v.z*look,radius)){if(ud)ud.navigationMode='CURL_COLLISION_HOLD';return false}}
+  if(ud)ud._curlSide=side;if(opticalFlowSegmentBlocked(position.x,position.z,position.x+v.x*step,position.z+v.z*step,radius)){if(ud)ud.navigationMode='CURL_STEP_BLOCKED';return false}
+  if(velocity)velocity.copy(v);position.x+=v.x*step;position.z+=v.z*step;if(ud){ud._vfChosenYaw=Math.atan2(v.x,v.z);ud.navigationMode='CURL_NOISE_STEERING'}return true;
  }
- const pick=side=>{let best=null,bestScore=-Infinity;for(const ray of rays){if(!ray.clearPath)continue;if(side>0&&ray.degrees<-.01||side<0&&ray.degrees>.01)continue;const alignment=(ray.dir.x*dx+ray.dir.z*dz)/distance,score=alignment*2.25-Math.abs(ray.degrees)*.0007;if(score>bestScore){bestScore=score;best=ray}}return best};
- let side=ud?._raySide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._raySide=side}
- if(!best){if(ud)ud.navigationMode='RAYS_NO_CLEAR_DIRECTION';return false}
- if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='RAYS_STEP_BLOCKED';return false}
- if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;
- if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.rayTurn=best.degrees;ud.navigationMode='INDEPENDENT_RAY_STEERING'}
- return true;
-}
 function faceActorAlongMotion(actor,velocity,target,dt){
  if(!actor)return;
  const dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
