@@ -11,7 +11,7 @@
 </script>
 </head>
 <body>
-<div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT BUILD</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. This is a separate rebuilt page; the original game page is unchanged.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
+<div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT BUILD</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. This is a separate rebuilt page; the original game page is unchanged.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · G ray gizmos · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
 <div id="hud"><div id="top"><div>LAST SHIFT / SCP-049</div><div id="stats">HP 100 · STAMINA 100</div></div><div id="bossbar"><div id="bossfill"></div></div><div id="cross"></div><div id="message"></div></div>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
@@ -197,6 +197,7 @@ if(boss.mesh){
 }
 if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
 spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){scpRayGizmosVisible=!scpRayGizmosVisible;for(const line of scpRayGizmoLines)if(line)line.visible=scpRayGizmosVisible}});
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}});addEventListener('keyup',e=>keys[e.code]=false);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;const msg=document.querySelector('#message');
 document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
@@ -271,28 +272,27 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
-function scpPerlinNoise(x,z,seed){
- const hash=(ix,iz)=>{let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295};
- const fade=t=>t*t*t*(t*(t*6-15)+10),grad=(ix,iz,dx,dz)=>{const a=hash(ix,iz)*Math.PI*2;return Math.cos(a)*dx+Math.sin(a)*dz};
- const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=fade(fx),v=fade(fz);
- const a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),c=grad(ix,iz+1,fx,fz-1),d=grad(ix+1,iz+1,fx-1,fz-1);
- const ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142;
+let scpRayGizmosVisible=false,scpNextRayGizmoBase=0;const scpRayGizmoLines=[];
+function updateScpRayGizmo(index,p,x,z,clearPath){
+ let line=scpRayGizmoLines[index];if(!line){line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x35ff8a,transparent:true,opacity:.92,depthTest:false}));line.frustumCulled=false;line.renderOrder=999;scene.add(line);scpRayGizmoLines[index]=line}
+ line.geometry.setFromPoints([new THREE.Vector3(p.x,p.y+.25,p.z),new THREE.Vector3(x,p.y+.25,z)]);line.material.color.setHex(clearPath?0x35ff8a:0xff4055);line.visible=scpRayGizmosVisible;
 }
 function opticalFlowMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
- const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
-  const signed=degrees===0?0:degrees*side,yaw=targetYaw+signed*Math.PI/180,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look;
-  if(opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius))continue;
-  const noise=scpPerlinNoise(ex*.17+performance.now()*.000025,ez*.17-performance.now()*.000025,seed),alignment=(dir.x*dx+dir.z*dz)/distance,score=alignment*2.25+noise*1.05-Math.abs(signed)*.0007;
-  if(score>bestScore)bestScore=score,best={dir,noise,degrees:signed};
- }return best};
- let side=ud?._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._perlinSide=side}
- if(!best){if(ud)ud.navigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
- if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false}
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),time=performance.now()/1000;
+ if(ud&&!Number.isFinite(ud._rayGizmoBase))ud._rayGizmoBase=scpNextRayGizmoBase+=17;
+ const base=ud?ud._rayGizmoBase:0,rays=[];
+ for(let i=0;i<17;i++){
+  const baseAngle=(i-8)*18.75*Math.PI/180,wobble=Math.sin(time*(.6+(i%5)*.12)+i*2.399)*.13+Math.sin(time*(.38+(i%4)*.1)+i*1.713)*.075,angle=baseAngle+wobble,yaw=targetYaw+angle,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look,clearPath=!opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius);
+  if(ud)updateScpRayGizmo(base+i,position,ex,ez,clearPath);rays.push({dir,clearPath,degrees:angle*180/Math.PI});
+ }
+ const pick=side=>{let best=null,bestScore=-Infinity;for(const ray of rays){if(!ray.clearPath)continue;if(side>0&&ray.degrees<-.01||side<0&&ray.degrees>.01)continue;const alignment=(ray.dir.x*dx+ray.dir.z*dz)/distance,score=alignment*2.25-Math.abs(ray.degrees)*.0007;if(score>bestScore){bestScore=score;best=ray}}return best};
+ let side=ud?._raySide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._raySide=side}
+ if(!best){if(ud)ud.navigationMode='RAYS_NO_CLEAR_DIRECTION';return false}
+ if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='RAYS_STEP_BLOCKED';return false}
  if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;
- if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
+ if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.rayTurn=best.degrees;ud.navigationMode='INDEPENDENT_RAY_STEERING'}
  return true;
 }
 function faceActorAlongMotion(actor,velocity,target,dt){
