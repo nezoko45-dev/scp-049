@@ -216,7 +216,7 @@ function getColliderBounds(collider){
  return bounds;
 }
 function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
- return independentRayMove(position,target,dt,speed,radius,velocity,actor);
+ return curlNoiseMove(position,target,dt,speed,radius,velocity,actor);
 }
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
@@ -280,7 +280,7 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
-function independentRayMove(position,target,dt,speed,radius,velocity,actorObject=null){
+function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){
   const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
   const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
   const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;if(ud&&!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
@@ -312,7 +312,7 @@ function updateZombies(dt,now){
     if(d<dist){dist=d;target=candidate}
    }
    const targetPos=target.obj.position,attacking=dist<1.45;
-   if(!attacking&&dist>1.05)independentRayMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
+   if(!attacking&&dist>1.05)curlNoiseMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
    faceActorAlongMotion(z.mesh,z.velocity,targetPos,dt);
    if(attacking&&now-z.lastAttack>1050){
