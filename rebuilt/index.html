@@ -273,6 +273,25 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
+
+let perlinGizmosEnabled=false;
+const perlinGizmoArrows=new Map();
+function updatePerlinGizmo(actor,vx,vz){
+ if(!actor?.position||!Number.isFinite(vx)||!Number.isFinite(vz))return;
+ let arrow=perlinGizmoArrows.get(actor);
+ if(!arrow){
+  arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),4,0x55f5ff,.8,.38);
+  arrow.renderOrder=30;arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;scene.add(arrow);perlinGizmoArrows.set(actor,arrow);
+ }
+ arrow.position.set(actor.position.x,actor.position.y+.48,actor.position.z);
+ arrow.setDirection(new THREE.Vector3(vx,0,vz).normalize());arrow.setLength(4,.8,.38);arrow.visible=perlinGizmosEnabled;
+}
+function togglePerlinGizmos(){
+ perlinGizmosEnabled=!perlinGizmosEnabled;
+ for(const arrow of perlinGizmoArrows.values())arrow.visible=perlinGizmosEnabled;
+}
+
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
@@ -286,7 +305,7 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  let side=ud?._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._perlinSide=side}
  if(!best){if(ud)ud.navigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false}
- if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;
+ if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;if(actorObject)updatePerlinGizmo(actorObject,best.dir.x,best.dir.z);
  if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
  return true;
 }
