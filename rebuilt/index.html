@@ -144,7 +144,7 @@ function chooseOriginalStyleTarget(){
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
  for(const a of survivors){const p=a.position,angle=a.userData.phase+now*.00022,radius=4.1;const goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
-  if(walking)curlNoiseMove(p,goal,dt,a.userData.speed,.38,a.userData.velocity,a);p.y=facilityFloorHeight(p.x,p.z,p.y);
+  if(walking)scpPerlinMove(p,goal,dt,a.userData.speed,.38,a.userData.velocity,a);p.y=facilityFloorHeight(p.x,p.z,p.y);
   faceActorAlongMotion(a,a.userData.velocity,boss.mesh.position,dt);
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(distance<8&&now-a.userData.lastShot>3000&&boss.mesh){a.userData.lastShot=now;a.userData.attackUntil=now+620;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
@@ -209,7 +209,7 @@ function getColliderBounds(collider){
  return bounds;
 }
 function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
- return curlNoiseMove(position,target,dt,speed,radius,velocity,actor);
+ return scpPerlinMove(position,target,dt,speed,radius,velocity,actor);
 }
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  for(const collider of colliders){
@@ -273,7 +273,7 @@ function vectorFieldRepulsion(position,radius,range=5.2,target=null){
  }
  return force;
 }
-function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){
+function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
@@ -311,7 +311,7 @@ function updateZombies(dt,now){
     if(d<dist){dist=d;target=candidate}
    }
    const targetPos=target.obj.position,attacking=dist<1.45;
-   if(!attacking&&dist>1.05)curlNoiseMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
+   if(!attacking&&dist>1.05)scpPerlinMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
    faceActorAlongMotion(z.mesh,z.velocity,targetPos,dt);
    if(attacking&&now-z.lastAttack>1050){
