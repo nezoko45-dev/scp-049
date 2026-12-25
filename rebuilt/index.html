@@ -314,19 +314,27 @@ function togglePerlinGizmos(){
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
- const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(distance-.35,speed*fd);if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,targetYaw=Math.atan2(dx,dz),look=Math.min(5.5,Math.max(2.8,distance)),seed=actorObject?.id||49;
- const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
-  const signed=degrees===0?0:degrees*side,yaw=targetYaw+signed*Math.PI/180,dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)),ex=position.x+dir.x*look,ez=position.z+dir.z*look;
-  if(opticalFlowSegmentBlocked(position.x,position.z,ex,ez,radius))continue;
-  const noise=scpPerlinNoise(ex*.17+performance.now()*.000025,ez*.17-performance.now()*.000025,seed),alignment=(dir.x*dx+dir.z*dz)/distance,score=alignment*2.25+noise*1.05-Math.abs(signed)*.0007;
-  if(score>bestScore)bestScore=score,best={dir,noise,degrees:signed};
- }return best};
- let side=ud?._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best&&ud)ud._perlinSide=side}
- if(!best){if(ud)ud.navigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
- if(opticalFlowSegmentBlocked(position.x,position.z,position.x+best.dir.x*step,position.z+best.dir.z*step,radius)){if(ud)ud.navigationMode='PERLIN_STEP_BLOCKED';return false}
- if(velocity)velocity.copy(best.dir);position.x+=best.dir.x*step;position.z+=best.dir.z*step;if(actorObject)updatePerlinGizmo(actorObject,best.dir.x,best.dir.z);
- if(ud){ud._vfChosenYaw=Math.atan2(best.dir.x,best.dir.z);ud.perlinNoiseValue=best.noise;ud.perlinTurn=best.degrees;ud.navigationMode='PERLIN_NOISE_STEERING'}
+ const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(Math.max(0,distance-.35),speed*fd);if(step<=.0001)return false;
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
+ const goal={x:target.x,z:target.z},force=vectorFieldRepulsion(position,radius,6.2,goal);
+ const gl=Math.hypot(dx,dz)||1;force.x+=dx/gl*3.0;force.z+=dz/gl*3.0;
+ let n=Math.hypot(force.x,force.z)||1,vx=force.x/n,vz=force.z/n;
+ const heading=ud&&Number.isFinite(ud._objectFieldHeading)?ud._objectFieldHeading:(velocity&&velocity.lengthSq()>.0001?Math.atan2(velocity.x,velocity.z):Math.atan2(dx,dz));
+ const hx=Math.sin(heading),hz=Math.cos(heading),blend=.14;
+ vx=vx*(1-blend)+hx*blend;vz=vz*(1-blend)+hz*blend;n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;
+ const candidates=[[vx,vz],[vx*.82-vz*.42,vz*.82+vx*.42],[vx*.82+vz*.42,vz*.82-vx*.42],[dx/gl,dz/gl]];
+ let chosen=null;
+ for(let i=0;i<candidates.length;i++){
+  let [cx,cz]=candidates[i],cl=Math.hypot(cx,cz)||1;cx/=cl;cz/=cl;
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius))continue;
+  const score=(cx*dx+cz*dz)/gl*1.8+(cx*hx+cz*hz)*.2-i*.015;
+  if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
+ }
+ if(!chosen){if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';return false}
+ if(velocity)velocity.set(chosen.x,0,chosen.z);
+ position.x+=chosen.x*step;position.z+=chosen.z*step;
+ if(actorObject){actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);updatePerlinGizmo(actorObject,chosen.x,chosen.z)}
+ if(ud){ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);ud.navigationMode='OBJECT_FIELD_STEERING'}
  return true;
 }
 // Compatibility alias for any remaining legacy survivor-movement callers.
