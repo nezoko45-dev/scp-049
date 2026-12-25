@@ -409,10 +409,10 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
  const direction=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),step=Math.min(Math.max(0,Math.min(dt,.05))*speed,Math.max(0,dist-.35));
  if(step<=.0001)return false;
- const slide=scpMoveWithSurfaceSlide(position,direction.x*step,direction.z*step,radius);
- if(!slide.moved){if(velocity)velocity.set(0,0,0);if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.navigationMode='SPHERE_BOUNDARY_BLOCKED'}return false}
- const length=Math.hypot(slide.dx,slide.dz)||1,vx=slide.dx/length,vz=slide.dz/length;
- if(velocity)velocity.set(vx,0,vz);position.x+=slide.dx;position.z+=slide.dz;
+ const vx=direction.x,vz=direction.z;
+ // NPCs sense nearby colliders with the steering sphere but are not solid bodies.
+ position.x+=vx*step;position.z+=vz*step;
+ if(velocity)velocity.set(vx,0,vz);
  if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.selectedCandidate=null;actorObject.rotation.y=Math.atan2(vx,vz)}
  return true;
 }
