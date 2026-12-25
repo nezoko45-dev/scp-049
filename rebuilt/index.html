@@ -316,25 +316,25 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(Math.max(0,distance-.35),speed*fd);if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
+ const gl=Math.hypot(dx,dz)||1,gx=dx/gl,gz=dz/gl;
  const goal={x:target.x,z:target.z},force=vectorFieldRepulsion(position,radius,6.2,goal);
- const gl=Math.hypot(dx,dz)||1;force.x+=dx/gl*3.0;force.z+=dz/gl*3.0;
- let n=Math.hypot(force.x,force.z)||1,vx=force.x/n,vz=force.z/n;
+ force.x+=gx*2.25;force.z+=gz*2.25;
+ let n=Math.hypot(force.x,force.z)||1,fx=force.x/n,fz=force.z/n;
  const heading=ud&&Number.isFinite(ud._objectFieldHeading)?ud._objectFieldHeading:(velocity&&velocity.lengthSq()>.0001?Math.atan2(velocity.x,velocity.z):Math.atan2(dx,dz));
- const hx=Math.sin(heading),hz=Math.cos(heading),blend=.14;
- vx=vx*(1-blend)+hx*blend;vz=vz*(1-blend)+hz*blend;n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;
- const candidates=[
-  [vx,vz],
-  [vx*.82-vz*.42,vz*.82+vx*.42],
-  [vx*.82+vz*.42,vz*.82-vx*.42],
-  [dx/gl*.72-dz/gl*.62,dz/gl*.72+dx/gl*.62],
-  [dx/gl*.72+dz/gl*.62,dz/gl*.72-dx/gl*.62],
-  [dx/gl,dz/gl]
- ];
+ const hx=Math.sin(heading),hz=Math.cos(heading);
+ // Search a wide fan around the combined object-field/tangent direction.
+ // The previous narrow fan over-favored direct pursuit and could reject the
+ // very sideways motion needed to pass around a wall or doorway.
+ const angles=[0,18,-18,36,-36,55,-55,75,-75,95,-95,120,-120,145,-145,180];
  let chosen=null;
- for(let i=0;i<candidates.length;i++){
-  let [cx,cz]=candidates[i],cl=Math.hypot(cx,cz)||1;cx/=cl;cz/=cl;
+ for(let i=0;i<angles.length;i++){
+  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
+  const cx=fx*c-fz*sn,cz=fx*sn+fz*c;
   if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius))continue;
-  const score=(cx*dx+cz*dz)/gl*1.8+(cx*hx+cz*hz)*.2-i*.015;
+  const goalScore=cx*gx+cz*gz;
+  const fieldScore=cx*fx+cz*fz;
+  const inertiaScore=cx*hx+cz*hz;
+  const score=goalScore*.82+fieldScore*1.25+inertiaScore*.18;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
  if(!chosen){if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';return false}
