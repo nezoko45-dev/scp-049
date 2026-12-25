@@ -197,8 +197,9 @@ function moveSurvivors(dt,now){
   }
   const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
   if(walking){
-   const step=Math.min(ud.speed*Math.min(Math.max(dt,0),.05),Math.max(0,d-.65));
-   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,dx/d*step,dz/d*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz)}}
+   const goal=npcLockedCandidateTarget(a,goal.x,goal.z,.38,colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z}}),'box');
+   const gx=goal.x-p.x,gz=goal.z-p.z,gd=Math.hypot(gx,gz),step=Math.min(ud.speed*Math.min(Math.max(dt,0),.05),Math.max(0,gd-.04));
+   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,gx/gd*step,gz/gd*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz)}}
   }
   p.y=facilityFloorHeight(p.x,p.z,p.y);
   
@@ -544,18 +545,17 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
 }
 function scpCrowdSeparation(actor,minGap=1.2){const p=actor?.position;if(!p)return {x:0,z:0};let x=0,z=0;const peers=[...survivors,...zombies.map(q=>q.mesh),...(bossAI?[bossAI]:[])];for(const q of peers){if(!q||q===actor)continue;const dx=p.x-q.position.x,dz=p.z-q.position.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;x+=dx*k;z+=dz*k}}const n=Math.hypot(x,z);return n>1?{x:x/n,z:z/n}:{x,z}}
 function scpTangentVelocityMove(position,target,dt,speed,radius,actorObject=null,externalVelocity=null){
- const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz),fd=Math.max(0,Math.min(dt,.05));if(dist<.001||fd<=0)return false;
- const ud=actorObject?.userData||(actorObject?(actorObject.userData={}):{}),steeringActor=actorObject||{position,userData:{}},d=scpBranchRaySteer(steeringActor,target.x,target.z,radius),limit=Math.min(Math.max(0,dist-.35),d.waypointDistance||Infinity);if(limit<=.0001)return false;
- const crowd=scpCrowdSeparation(actorObject,1.25),move=scpVelocityDisplacement(actorObject,externalVelocity,d.x+crowd.x*.72,d.z+crowd.z*.72,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
- let resolved=scpMoveWithSurfaceSlide(position,move.x,move.z,radius);
- if(!resolved.moved||Math.hypot(resolved.x-position.x,resolved.z-position.z)<.003){
-  if(ud){ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;ud.navigationMode='STUCK_RECOVERY'}
-  const v=externalVelocity||(ud&&ud._npcMoveVelocity);if(v){v.x=0;v.z=0}
-  let best=null,bestScore=-Infinity;const step=Math.max(.12,Math.min(speed*fd,.32));
-  for(let i=0;i<48;i++){const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a),test=scpMoveWithSurfaceSlide(position,vx*step,vz*step,radius);if(!test.moved)continue;const ax=test.x-position.x,az=test.z-position.z,len=Math.hypot(ax,az);if(len<.025)continue;const score=(ax*dx+az*dz)/(len*dist)+Math.min(len,step)*.2;if(score>bestScore){bestScore=score;best={x:test.x,z:test.z,dx:ax,dz:az}}}
-  if(!best)return false;resolved={moved:true,...best};
- }
- position.x=resolved.x;position.z=resolved.z;if(actorObject?.isObject3D){npcHardSnapPositionToTrail(actorObject,.55);actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);actorObject.userData.navigationMode=d.branch?'SOUND_TANGENT_COLLISION':'VELOCITY_COLLISION';actorObject.userData.collisionResolved=true}return true;
+ const fd=Math.max(0,Math.min(dt,.05)),root=actorObject||{position,userData:{}},ud=root.userData||(root.userData={});
+ if(fd<=0||speed<=0)return false;
+ const boxes=colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z}});
+ const goal=npcLockedCandidateTarget(root,target.x,target.z,radius,boxes,'box');
+ const dx=goal.x-position.x,dz=goal.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
+ const travel=Math.min(speed*fd,dist),resolved=scpMoveWithSurfaceSlide(position,dx/dist*travel,dz/dist*travel,radius);
+ if(!resolved.moved||Math.hypot(resolved.dx,resolved.dz)<.001)return false;
+ position.x=resolved.x;position.z=resolved.z;
+ if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);ud.navigationMode=goal.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE';ud.collisionResolved=true}
+ const v=externalVelocity||(ud._npcMoveVelocity);if(v){v.x=resolved.dx/(Math.hypot(resolved.dx,resolved.dz)||1)*speed;v.z=resolved.dz/(Math.hypot(resolved.dx,resolved.dz)||1)*speed}
+ return true;
 }
 
 
@@ -744,15 +744,70 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){
- const route=gameYukaWaypoint(root,targetX,targetZ),steerTarget=route||{x:targetX,z:targetZ};
- const local=perlinSteer(root,steerTarget.x,steerTarget.z,radius,hits);
- const result=npcContinuousTrailSteer(root,steerTarget.x,steerTarget.z,local);
- const ud=root?.userData||(root&&(root.userData={}));
- if(ud)ud._yukaPathDiagnostics={active:!!route,waypoint:route?{x:route.x,z:route.z}:null,version:gameYukaNav.version};
- return {...result,yukaPathActive:!!route};
-}
 
+function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='box'){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
+ if(!p||!ud)return {x:targetX,z:targetZ,locked:false};
+ const lock=ud._npcCandidateLock;
+ if(lock){
+  const remaining=Math.hypot(lock.x-p.x,lock.z-p.z);
+  if(remaining>.34)return {x:lock.x,z:lock.z,locked:true};
+  delete ud._npcCandidateLock;
+ }
+ const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
+ const distanceToObstacle=o=>{
+  if(shape==='box'){const qx=THREE.MathUtils.clamp(p.x,o.minX,o.maxX),qz=THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ);return Math.hypot(p.x-qx,p.z-qz)}
+  return Math.max(0,Math.hypot(p.x-o.x,p.z-o.z)-(o.r||.7));
+ };
+ const nearby=items.filter(o=>distanceToObstacle(o)<=8);
+ ud._npcCandidateDiagnostics={detected:nearby.length,candidateCount:0,locked:false,range:8};
+ if(!nearby.length)return {x:targetX,z:targetZ,locked:false};
+ const collides=(x,z,o)=>{
+  if(shape==='box')return x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius;
+  return Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
+ };
+ const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
+ const clearSegment=(x1,z1,x2,z2)=>{
+  const len=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(len/.22));
+  for(const o of items){
+   let startInside=collides(x1,z1,o),lastDepth=0;
+   if(startInside){
+    if(shape==='box')lastDepth=Math.min(x1-(o.minX-radius),o.maxX+radius-x1,z1-(o.minZ-radius),o.maxZ+radius-z1);
+    else lastDepth=radius+(o.r||.7)-Math.hypot(x1-o.x,z1-o.z);
+   }
+   for(let i=1;i<=steps;i++){
+    const t=i/steps,x=x1+(x2-x1)*t,z=z1+(z2-z1)*t;
+    if(!collides(x,z,o)){startInside=false;continue}
+    if(startInside&&t*len<.7){
+     let depth=shape==='box'?Math.min(x-(o.minX-radius),o.maxX+radius-x,z-(o.minZ-radius),o.maxZ+radius-z):radius+(o.r||.7)-Math.hypot(x-o.x,z-o.z);
+     if(depth<lastDepth-.002){lastDepth=depth;continue}
+    }
+    return false;
+   }
+  }
+  return true;
+ };
+ const dx=targetX-p.x,dz=targetZ-p.z,dl=Math.hypot(dx,dz)||1,ring=Math.max(1.65,radius*3.4),candidates=[];
+ for(let i=0;i<12;i++){const a=i*Math.PI/6;candidates.push({x:p.x+Math.cos(a)*ring,z:p.z+Math.sin(a)*ring,index:i})}
+ candidates.push({x:p.x+dx/dl*(ring+1.0),z:p.z+dz/dl*(ring+1.0),index:12});
+ let best=null,bestScore=Infinity;
+ for(const c of candidates){
+  if(!clearPoint(c.x,c.z)||!clearSegment(p.x,p.z,c.x,c.z))continue;
+  const toTarget=Math.hypot(targetX-c.x,targetZ-c.z),approach=Math.hypot(c.x-p.x,c.z-p.z);
+  const score=toTarget+approach*.0005;
+  if(score<bestScore){bestScore=score;best=c}
+ }
+ ud._npcCandidateDiagnostics.candidateCount=candidates.length;
+ if(!best)return {x:targetX,z:targetZ,locked:false};
+ ud._npcCandidateLock={x:best.x,z:best.z,createdAt:performance.now(),targetX,targetZ};
+ ud._npcCandidateDiagnostics.locked=true;
+ ud._npcCandidateDiagnostics.selected={x:best.x,z:best.z};
+ return {x:best.x,z:best.z,locked:true};
+}
+function directTargetSteer(root,targetX,targetZ,radius,hits){
+ const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz)||1;
+ return {x:dx/dist,z:dz/dist,branch:false,obstacleContact:false,waypointDistance:Math.hypot(dx,dz),yukaPathActive:false};
+}
 
 function npcHardSnapPositionToTrail(root,maxOffset=.55){
  const p=root?.position,points=root?.userData?._continuousGroundTrail?.points;
