@@ -365,11 +365,11 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  const targetShift=memory?Math.hypot(target.x-memory.tx,target.z-memory.tz):Infinity;
  if(!memory||reached||blocked||targetShift>2.25||now-memory.time>1100){
   const next=actorObject?scpBuildCandidateWaypoint(actorObject,target,radius):null;
-  if(!next){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='POSITION_CANDIDATE_NO_ROUTE';return false}
+  if(!next){if(ud)ud.scpPositionMemory=null;const headings=[0,18,-18,36,-36,58,-58,82,-82,110,-110,145,-145,180],base=Math.atan2(dx,dz);let chosen=null,best=-Infinity;for(const degrees of headings){const a=base+degrees*Math.PI/180,vx=Math.sin(a),vz=Math.cos(a),nx=position.x+vx*step,nz=position.z+vz*step;if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius+.08))continue;const progress=vx*dx/dist+vz*dz/dist,score=progress;if(score>best){best=score;chosen={vx,vz}}}if(!chosen){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='TARGET_FALLBACK_BLOCKED';return false}if(velocity)velocity.set(chosen.vx,0,chosen.vz);position.x+=chosen.vx*step;position.z+=chosen.vz*step;if(actorObject){actorObject.rotation.y=Math.atan2(chosen.vx,chosen.vz);updateScpCandidateGizmo(actorObject)}if(ud){ud._objectFieldHeading=Math.atan2(chosen.vx,chosen.vz);ud.navigationMode='TARGET_FALLBACK_NO_CANDIDATE'}return true;}
   memory=ud.scpPositionMemory={x:next.x,z:next.z,tx:target.x,tz:target.z,time:now};
  }
  const wx=memory.x-position.x,wz=memory.z-position.z,wl=Math.hypot(wx,wz);if(wl<.001)return false;
- const vx=wx/wl,vz=wz/wl,move=Math.min(step,wl);
+ const vx=wx/wl,vz=wz/wl,move=step;
  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+vx*move,position.z+vz*move,radius+.08)){memory.time=0;return false}
  if(velocity)velocity.set(vx,0,vz);position.x+=vx*move;position.z+=vz*move;
  if(actorObject){actorObject.rotation.y=Math.atan2(vx,vz);updateScpCandidateGizmo(actorObject)}
