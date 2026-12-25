@@ -407,8 +407,8 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  const lock=ud?ud._sphereEdgeLock:null;return lock?{x:lock.x,z:lock.z}:{x:gx,z:gz};
 }
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const sphereDirection=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),sphereMagnitude=Math.hypot(dx,dz);const sphereDX=sphereDirection.x*sphereMagnitude,sphereDZ=sphereDirection.z*sphereMagnitude;
  const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
+ const sphereDirection=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),sphereDX=sphereDirection.x*dist,sphereDZ=sphereDirection.z*dist,steerTarget={x:position.x+sphereDirection.x*Math.min(8,dist),z:position.z+sphereDirection.z*Math.min(8,dist)};
  const step=Math.min(Math.max(0,dist-.35),speed*Math.max(0,Math.min(dt,.05)));if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,now=performance.now();
  let memory=ud?.scpPositionMemory;
@@ -416,8 +416,8 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  // Candidate coordinates are snapshotted on selection and stay fixed
  // until the actor reaches them; obstruction checks affect movement only.
  if(!memory||reached){
-  const next=actorObject?scpBuildCandidateWaypoint(actorObject,target,radius):null;
-  if(!next){if(ud)ud.scpPositionMemory=null;const headings=[0,18,-18,36,-36,58,-58,82,-82,110,-110,145,-145,180],base=Math.atan2(dx,dz);let chosen=null,best=-Infinity;for(const degrees of headings){const a=base+degrees*Math.PI/180,vx=Math.sin(a),vz=Math.cos(a),nx=position.x+vx*step,nz=position.z+vz*step;if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius+.08))continue;const progress=vx*sphereDX/(Math.hypot(sphereDX,sphereDZ)||1)+vz*sphereDZ/(Math.hypot(sphereDX,sphereDZ)||1),score=progress;if(score>best){best=score;chosen={vx,vz}}}if(!chosen){
+  const next=actorObject?scpBuildCandidateWaypoint(actorObject,steerTarget,radius):null;
+  if(!next){if(ud)ud.scpPositionMemory=null;const headings=[0,18,-18,36,-36,58,-58,82,-82,110,-110,145,-145,180],base=Math.atan2(sphereDX,sphereDZ);let chosen=null,best=-Infinity;for(const degrees of headings){const a=base+degrees*Math.PI/180,vx=Math.sin(a),vz=Math.cos(a),nx=position.x+vx*step,nz=position.z+vz*step;if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius+.08))continue;const progress=vx*sphereDX/(Math.hypot(sphereDX,sphereDZ)||1)+vz*sphereDZ/(Math.hypot(sphereDX,sphereDZ)||1),score=progress;if(score>best){best=score;chosen={vx,vz}}}if(!chosen){
    const slide=scpMoveWithSurfaceSlide(position,sphereDX/(Math.hypot(sphereDX,sphereDZ)||1)*step,sphereDZ/(Math.hypot(sphereDX,sphereDZ)||1)*step,radius+.08);
    if(!slide.moved){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='TARGET_FALLBACK_BLOCKED';return false}
    const sl=Math.hypot(slide.dx,slide.dz)||1,sx=slide.dx/sl,sz=slide.dz/sl;
@@ -426,7 +426,7 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
    if(ud){ud._objectFieldHeading=Math.atan2(sx,sz);ud.navigationMode='TARGET_FALLBACK_SURFACE_SLIDE'}
    return true
   }if(velocity)velocity.set(chosen.vx,0,chosen.vz);position.x+=chosen.vx*step;position.z+=chosen.vz*step;if(actorObject){actorObject.rotation.y=Math.atan2(chosen.vx,chosen.vz);updateScpCandidateGizmo(actorObject)}if(ud){ud._objectFieldHeading=Math.atan2(chosen.vx,chosen.vz);ud.navigationMode='TARGET_FALLBACK_NO_CANDIDATE'}return true;}
-  memory=ud.scpPositionMemory={x:next.x,z:next.z,tx:target.x,tz:target.z,time:now};
+  memory=ud.scpPositionMemory={x:next.x,z:next.z,tx:steerTarget.x,tz:steerTarget.z,time:now};
  }
  const wx=memory.x-position.x,wz=memory.z-position.z,wl=Math.hypot(wx,wz);if(wl<.001)return false;
  const vx=wx/wl,vz=wz/wl,move=Math.min(step,wl);
