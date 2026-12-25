@@ -292,8 +292,8 @@ function scpMoveWithSurfaceSlide(position,dx,dz,radius){
  }
  return {moved,dx:x-startX,dz:z-startZ,x,z};
 }
-function scpVectorToVectorMove(position,target,dt,speed,radius,actor){
- return scpPerlinMove(position,target,dt,speed,radius,actor);
+function scpVectorToVectorMove(position,target,dt,speed,radius,actor,velocity){
+ return scpPerlinMove(position,target,dt,speed,radius,actor,velocity);
 }
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  const dx=x1-x0,dz=z1-z0,length=Math.hypot(dx,dz);
@@ -556,15 +556,22 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  let lock=ud?ud._sphereEdgeLock:null;
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock={key,collider:best.collider,anchor:{x:position.x,z:position.z},nx, nz,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1};if(ud)ud._sphereEdgeLock=lock}
  const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:nx,normalZ:nz,bounce}:{x:nz,z:-nx,normalX:nx,normalZ:nz,bounce};
-}function scpPerlinMove(position,target,dt,speed,radius,actorObject=null){
+}function scpVelocityDisplacement(actor,externalVelocity,dirX,dirZ,speed,dt,maxDistance){
+ const ud=actor?.userData||(actor?(actor.userData={}):{}),v=externalVelocity||ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0}),len=Math.hypot(dirX,dirZ)||1;
+ const tx=dirX/len*speed,tz=dirZ/len*speed,dot=(v.x||0)*tx+(v.z||0)*tz,blend=Math.min(1,(dot<0?32:18)*dt);
+ v.x=(v.x||0)+(tx-(v.x||0))*blend;v.z=(v.z||0)+(tz-(v.z||0))*blend;
+ let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}
+ return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
+}
+function scpPerlinMove(position,target,dt,speed,radius,actorObject=null,externalVelocity=null){
  const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz),fd=Math.max(0,Math.min(dt,.05));
  if(dist<.001||fd<=0)return false;
- const d=scpBranchRaySteer(actorObject||{position,userData:{}},target.x,target.z,radius),step=Math.min(speed*fd,Math.max(0,dist-.35),d.waypointDistance||Infinity);
- if(step<=.0001)return false;
- // NPC bodies do not collide with environment bounds. Camera/sphere sensors
- // remain responsible for steering; movement itself is deliberately unblocked.
- position.x+=d.x*step;position.z+=d.z*step;
- if(actorObject){actorObject.rotation.y=Math.atan2(d.x,d.z);actorObject.userData.navigationMode=d.branch?'TARGET_RAY_BRANCH':'DIRECT_TARGET_RAY';actorObject.userData.collisionResolved=false}
+ const steeringActor=actorObject||{position,userData:{}},d=scpBranchRaySteer(steeringActor,target.x,target.z,radius),limit=Math.min(Math.max(0,dist-.35),d.waypointDistance||Infinity);
+ if(limit<=.0001)return false;
+ const move=scpVelocityDisplacement(actorObject,externalVelocity,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
+ // Velocity is integrated in world space; sensor steering remains unblocked.
+ position.x+=move.x;position.z+=move.z;
+ if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(move.x,move.z);actorObject.userData.navigationMode=d.branch?'TARGET_RAY_BRANCH':'VELOCITY_DIRECT';actorObject.userData.collisionResolved=false}
  return true;
 }
 function curlNoiseMove(position,target,dt,speed,radius,actorObject=null){return scpPerlinMove(position,target,dt,speed,radius,actorObject);}
@@ -579,7 +586,7 @@ function moveBoss(dt,now){
  const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z),dist=to.length();
  let isWalking=false;
  if(dist>1.65){
-  isWalking=scpVectorToVectorMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);
+  isWalking=scpVectorToVectorMove(p,target,dt,2.7,.55,boss.ai,boss.velocity);
  }else{
   // Stop cleanly inside attack range; never face using an old steering vector.
   boss.velocity.set(0,0,0);
