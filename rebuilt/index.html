@@ -247,7 +247,7 @@ function scpMoveWithSurfaceSlide(position,dx,dz,radius){
   const len=Math.hypot(rx,rz);if(len<.0001)break;
   let hit=1,hnx=0,hnz=0;
   for(const collider of colliders){
-   const box=getColliderBounds(collider),minX=box.min.x-radius-.10,maxX=box.max.x+radius+.10,minZ=box.min.z-radius-.10,maxZ=box.max.z+radius+.10;
+   const box=getColliderBounds(collider),minX=box.min.x-radius-.012,maxX=box.max.x+radius+.012,minZ=box.min.z-radius-.012,maxZ=box.max.z+radius+.012;
    if(x>minX&&x<maxX&&z>minZ&&z<maxZ){
     const sides=[{d:x-minX,nx:-1,nz:0},{d:maxX-x,nx:1,nz:0},{d:z-minZ,nx:0,nz:-1},{d:maxZ-z,nx:0,nz:1}].sort((u,v)=>u.d-v.d);
     x+=sides[0].nx*(sides[0].d+skin);z+=sides[0].nz*(sides[0].d+skin);moved=true;
@@ -281,8 +281,8 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  const samples=Math.max(2,Math.ceil(length/.07));
  for(const collider of colliders){
   const b=getColliderBounds(collider);
-  const minX=b.min.x-radius-.10,maxX=b.max.x+radius+.10;
-  const minZ=b.min.z-radius-.10,maxZ=b.max.z+radius+.10;
+  const minX=b.min.x-radius-.012,maxX=b.max.x+radius+.012;
+  const minZ=b.min.z-radius-.012,maxZ=b.max.z+radius+.012;
   const inside=(x,z)=>x>minX&&x<maxX&&z>minZ&&z<maxZ;
   const penetration=(x,z)=>Math.min(x-minX,maxX-x,z-minZ,maxZ-z);
   const startInside=inside(x0,z0);
