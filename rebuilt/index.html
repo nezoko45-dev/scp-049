@@ -290,7 +290,7 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  const step=Math.min(Math.max(0,distance-.35),speed*Math.max(0,Math.min(dt,.05)));if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,gx=dx/distance,gz=dz/distance,steering={x:gx,z:gz};
  const base=scpThreeBehaviorGuidance(position,radius,5.4,target,null),angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180],now=performance.now();
- const old=ud?ud._steerMemory:null,same=old&&now-old.time<1400&&old.tx===Math.round(target.x*2)&&old.tz===Math.round(target.z*2),mx=same?old.x:gx,mz=same?old.z:gz;
+ const old=ud?ud._steerMemory:null,same=old&&now-old.time<1400,mx=same?old.x:gx,mz=same?old.z:gz;
  let selected=null;
  for(let i=0;i<angles.length;i++){const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=gx*c-gz*sn,vz=gx*sn+gz*c;
   if(opticalFlowSegmentBlocked(position.x,position.z,position.x+vx*step,position.z+vz*step,radius+.08))continue;
