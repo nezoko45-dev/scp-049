@@ -386,7 +386,7 @@ let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();
 function ensureSCPSteeringSphere(actor){
  if(!actor)return;
  const ud=actor.userData||(actor.userData={});
- if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(.8,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 0.8-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}
+ if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(.90,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 0.90-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}
  ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 function scpSphereEdgeDirection(position,dx,dz,radius,actor){
@@ -395,7 +395,7 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  let best=null;
  for(const collider of colliders){
   const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),ox=qx-position.x,oz=qz-position.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(clearance>.8||ox*gx+oz*gz<-.18*Math.max(.001,d))continue;
+  if(clearance>.90||ox*gx+oz*gz<-.18*Math.max(.001,d))continue;
   if(!best||clearance<best.clearance)best={collider,b,ox,oz,d,clearance};
  }
  if(!best){if(ud)ud._sphereEdgeLock=null;return {x:gx,z:gz}}
