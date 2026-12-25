@@ -323,19 +323,23 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  let n=Math.hypot(force.x,force.z)||1,fx=force.x/n,fz=force.z/n;
  const heading=ud&&Number.isFinite(ud._objectFieldHeading)?ud._objectFieldHeading:(velocity&&velocity.lengthSq()>.0001?Math.atan2(velocity.x,velocity.z):Math.atan2(dx,dz));
  const hx=Math.sin(heading),hz=Math.cos(heading);
- // Search a wide fan around the combined object-field/tangent direction.
- // The previous narrow fan over-favored direct pursuit and could reject the
- // very sideways motion needed to pass around a wall or doorway.
- const angles=[0,-18,18,-36,36,-55,55,-75,75,-95,95,-120,120,-145,145,180];
+ // Evaluate a forward-looking fan around the object-field direction.
+ // In Three.js world coordinates (+Z forward), positive rotation is LEFT.
+ // Test farther than this frame's tiny movement step so SCP-049 commits to
+ // a corridor that remains clear instead of repeatedly scraping a wall.
+ const angles=[0,18,-18,36,-36,55,-55,75,-75,95,-95,120,-120,145,-145,180];
+ const lookAhead=Math.max(step,Math.min(1.15,speed*.42));
  let chosen=null;
  for(let i=0;i<angles.length;i++){
   const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
   const cx=fx*c-fz*sn,cz=fx*sn+fz*c;
-  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius))continue;
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*lookAhead,position.z+cz*lookAhead,radius))continue;
   const goalScore=cx*gx+cz*gz;
   const fieldScore=cx*fx+cz*fz;
   const inertiaScore=cx*hx+cz*hz;
-  const score=goalScore*.82+fieldScore*1.25+inertiaScore*.18;
+  // The field and goal remain dominant; inertia is only a small stabilizer.
+  // Tiny index bias resolves exact ties to the LEFT before the RIGHT.
+  const score=goalScore*.95+fieldScore*1.35+inertiaScore*.10-i*.00001;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
  if(!chosen){
