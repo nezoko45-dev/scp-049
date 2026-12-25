@@ -51,7 +51,7 @@ function scpRebuildChunkNavMesh(chunk){
  const shape=new THREE.Shape();shape.moveTo(x0,-z0);shape.lineTo(x1,-z0);shape.lineTo(x1,-z1);shape.lineTo(x0,-z1);shape.closePath();
  const rects=colliders.map(collider=>{const b=getColliderBounds(collider);return {minX:Math.max(x0,b.min.x-.48),maxX:Math.min(x1,b.max.x+.48),minZ:Math.max(z0,b.min.z-.48),maxZ:Math.min(z1,b.max.z+.48)}}).filter(b=>b.maxX-b.minX>.06&&b.maxZ-b.minZ>.06);for(const b of gameYukaMergeRects(rects)){const h=new THREE.Path();h.moveTo(b.minX,-b.minZ);h.lineTo(b.minX,-b.maxZ);h.lineTo(b.maxX,-b.maxZ);h.lineTo(b.maxX,-b.minZ);h.closePath();shape.holes.push(h)}
  const geo=new THREE.ShapeGeometry(shape);
- if(!scpContinuousNavMask){scpContinuousNavMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false}));scpContinuousNavMask.name='SCP single continuous blue walkable mask';scpContinuousNavMask.rotation.x=-Math.PI/2;scpContinuousNavMask.position.y=.025;Object.assign(scpContinuousNavMask.userData,{navigationOnly:true,noCollision:true,walkableFloor:true});scene.add(scpContinuousNavMask)}else{scpContinuousNavMask.geometry.dispose();scpContinuousNavMask.geometry=geo}
+ if(!scpContinuousNavMask){scpContinuousNavMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false}));scpContinuousNavMask.visible=false;scpContinuousNavMask.name='SCP single continuous blue walkable mask';scpContinuousNavMask.rotation.x=-Math.PI/2;scpContinuousNavMask.position.y=.025;Object.assign(scpContinuousNavMask.userData,{navigationOnly:true,noCollision:true,walkableFloor:true});scene.add(scpContinuousNavMask)}else{scpContinuousNavMask.geometry.dispose();scpContinuousNavMask.geometry=geo}
  scpNavChunkMeshes.clear();scpNavChunkMeshes.set('continuous',scpContinuousNavMask);return buildGameYukaNav(scpContinuousNavMask);
 }
 function scpSnapNpcToNavMesh(object){
@@ -407,54 +407,29 @@ function ensureSCPSteeringSphere(actor,radius){
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
 const npcFloorMaskObjectsNow=()=>{return scpContinuousNavMask?.geometry?[scpContinuousNavMask]:[];};
-
-function npcMaskEnergyFieldSteer(root,targetX,targetZ,radius,desired){
- const masks=npcFloorMaskObjectsNow(),p=root?.position,ud=root?.userData||(root&&(root.userData={}));
- if(!masks.length||!p||!ud||!desired)return desired;
- const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz)||1,dl=Math.hypot(desired.x,desired.z)||1;
- const gx=dx/dist,gz=dz/dist,bx=desired.x/dl,bz=desired.z/dl,now=performance.now();
- const cached=ud._maskEnergyField;
- if(cached&&now-cached.at<85&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.7&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.34)return cached.result;
- const hitAt=(x,z)=>{
-  npcFloorMaskOrigin.set(x,Math.max(6,(p.y||0)+5),z);
-  npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);
-  npcFloorMaskRaycaster.near=0;npcFloorMaskRaycaster.far=30;
-  return npcFloorMaskRaycaster.intersectObjects(masks,false).length>0;
- };
- const body=Math.max(.28,radius||.5),reach=Math.min(1.55,Math.max(.95,body*2.8)),count=16,step=Math.PI*2/count,base=Math.atan2(bz,bx);
- let best=null,bestEnergy=Infinity,valid=0;
- const previous=ud._maskEnergyHeading||{x:bx,z:bz};
- for(let i=0;i<count;i++){
-  const a=base+i*step,cx=Math.cos(a),cz=Math.sin(a);
-  const midX=p.x+cx*reach*.48,midZ=p.z+cz*reach*.48,endX=p.x+cx*reach,endZ=p.z+cz*reach;
-  // The blue mesh defines the walkable field: a ray missing it samples a high-energy cutout.
-  if(!hitAt(midX,midZ)||!hitAt(endX,endZ))continue;
+function npcThermalVisionSteer(root,targetX,targetZ,radius,desired,redHits){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={})),masks=npcFloorMaskObjectsNow();
+ if(!p||!desired)return {x:desired?.x||0,z:desired?.z||0,branch:false,waypointDistance:1};
+ const ray=npcFloorMaskRaycaster,origin=npcFloorMaskOrigin,down=npcFloorMaskDown;
+ const blueAt=(x,z)=>{if(!masks?.length)return true;origin.set(x,Math.max(6,(p.y||0)+5),z);ray.set(origin,down);ray.near=0;ray.far=30;return ray.intersectObjects(masks,false).length>0};
+ const redAt=(x,z)=>{for(const h of redHits||[]){const pad=radius+.12;if(x>=h.x-h.halfX-pad&&x<=h.x+h.halfX+pad&&z>=h.z-h.halfZ-pad&&z<=h.z+h.halfZ+pad)return true}return false};
+ const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz)||1,dl=Math.hypot(desired.x,desired.z)||1,bx=desired.x/dl,bz=desired.z/dl;
+ let best=null,bestScore=Infinity,valid=0;
+ for(let i=0;i<32;i++){
+  const a=i*Math.PI*2/32,x=Math.cos(a),z=Math.sin(a),probe=Math.min(3.1,Math.max(1.35,dist));
+  const mx=p.x+x*probe*.52,mz=p.z+z*probe*.52,ex=p.x+x*probe,ez=p.z+z*probe;
+  if(!blueAt(mx,mz)||!blueAt(ex,ez)||redAt(mx,mz)||redAt(ex,ez))continue;
   valid++;
-  // Lateral samples estimate the width of the low-energy corridor at its far end.
-  const sideX=-cz,sideZ=cx,side=body*1.18;
-  const left=hitAt(endX+sideX*side,endZ+sideZ*side);
-  const right=hitAt(endX-sideX*side,endZ-sideZ*side);
-  const endpointDistance=Math.hypot(targetX-endX,targetZ-endZ);
-  const targetEnergy=endpointDistance;
-  const corridorEnergy=(left?0:body*1.35)+(right?0:body*1.35);
-  const headingEnergy=(1-(cx*bx+cz*bz))*body*.24;
-  const continuityEnergy=(1-(cx*previous.x+cz*previous.z))*body*.12;
-  const energy=targetEnergy+corridorEnergy+headingEnergy+continuityEnergy;
-  if(energy<bestEnergy){bestEnergy=energy;best={x:cx,z:cz,energy,width:(left?1:0)+(right?1:0)}}
+  const goal=(dx*x+dz*z)/dist,heading=bx*x+bz*z,progress=Math.hypot(targetX-ex,targetZ-ez);
+  const score=progress*.52+(1-heading)*.85+(1-goal)*.72;
+  if(score<bestScore){bestScore=score;best={x,z}}
  }
- let result;
- if(best){
-  const changed=best.x*bx+best.z*bz<.995;
-  result={x:best.x,z:best.z,branch:changed,obstacleContact:changed,waypointDistance:Math.min(dist,reach)};
-  ud._maskEnergyHeading={x:best.x,z:best.z};
- }else{
-  // Every sampled route enters a cutout: do not push the NPC off the walkable field.
-  result={x:0,z:0,branch:true,obstacleContact:true,waypointDistance:0};
-  ud._maskEnergyHeading=null;
- }
- ud._maskEnergyField={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result,valid};
- return result;
+ if(!best)return {x:desired.x/dl,z:desired.z/dl,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,1.15)};
+ const length=Math.hypot(best.x,best.z)||1;
+ ud._thermalVision={redCount:(redHits||[]).length,blueSamples:valid,mode:'red-obstacles-blue-clear'};
+ return {x:best.x/length,z:best.z/length,branch:valid<20,obstacleContact:false,waypointDistance:Math.min(dist,3.1)};
 }
+
 
 const npcFloorMaskPointAllowed=(x,z)=>true;
 function npcUpdateFloorMaskSensor(root){const ud=root?.userData||(root&&(root.userData={}));if(ud){ud._npcFloorMaskMissing=false;ud._npcFloorMaskRecovery=null;}}
@@ -680,6 +655,5 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  if(len<.0001){vx=gx;vz=gz;len=1}
  vx/=len;vz/=len;
  ud._perlinFlow={x:vx,z:vz,pressure,blocked:forwardBlocked};
- const maskSteer=npcMaskEnergyFieldSteer(root,targetX,targetZ,radius,{x:vx,z:vz});
-  return {x:maskSteer.x,z:maskSteer.z,branch:forwardBlocked||pressure>.08||!!maskSteer.branch,obstacleContact:forwardBlocked||!!maskSteer.obstacleContact,waypointDistance:maskSteer.waypointDistance|| (forwardBlocked?Math.min(dist,2.4):dist)};
+ const thermal=npcThermalVisionSteer(root,targetX,targetZ,radius,{x:vx,z:vz},hits);return {x:thermal.x,z:thermal.z,branch:forwardBlocked||pressure>.08||thermal.branch,obstacleContact:forwardBlocked||thermal.obstacleContact,waypointDistance:thermal.waypointDistance|| (forwardBlocked?Math.min(dist,2.4):dist)};
 }
