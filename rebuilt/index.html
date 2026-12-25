@@ -392,15 +392,13 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  if(actor)ensureSCPSteeringSphere(actor,radius);
  const goalLen=Math.hypot(dx,dz)||1,gx=dx/goalLen,gz=dz/goalLen,ud=actor?(actor.userData||(actor.userData={})):null;
  let best=null;const boundaryStates=ud?(ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map())):new Map();let boundaryCrossed=false;
- for(const collider of colliders){
+ const scanNow=performance.now();if(ud&&(!Number.isFinite(ud._sphereCollisionScanAt)||scanNow-ud._sphereCollisionScanAt>=100)){ud._sphereCollisionScanAt=scanNow;const contacts=[];for(const collider of colliders){const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),intersects=Math.hypot(qx-position.x,qz-position.z)-radius<=5,key=collider.uuid||collider.id||collider,was=boundaryStates.get(key);if(was!==undefined&&was!==intersects)boundaryCrossed=true;boundaryStates.set(key,intersects);if(intersects)contacts.push(collider)}ud._sphereCollisionContacts=contacts;ud._sphereBoundaryCrossed=boundaryCrossed;if(boundaryCrossed)ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1}
+ const scanContacts=ud?(ud._sphereCollisionContacts||[]):colliders;
+ for(const collider of scanContacts){
   const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),ox=qx-position.x,oz=qz-position.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  const key=collider.uuid||collider.id||collider,intersects=clearance<=5,was=boundaryStates.get(key);
-  if(was!==undefined&&was!==intersects)boundaryCrossed=true;
-  boundaryStates.set(key,intersects);
   if(clearance>5)continue;
   if(!best||clearance<best.clearance)best={collider,b,ox,oz,d,clearance};
  }
- if(ud){if(boundaryCrossed){ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1;ud._sphereBoundaryCrossed=true}else ud._sphereBoundaryCrossed=false;}
  if(!best){if(ud)ud._sphereEdgeLock=null;return {x:gx,z:gz}}
  const key=best.collider.uuid||best.collider.id||best.collider;
  let nx,nz;
