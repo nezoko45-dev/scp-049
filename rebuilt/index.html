@@ -257,43 +257,36 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function vectorFieldRepulsion(position,radius,range=5.2,target=null){
+function vectorFieldRepulsion(position,radius,range=4.2){
+ // Build a local vector field directly from the facility's actual wall objects.
+ // Each wall contributes only a surface-normal repulsion; there is no tangent
+ // force, wall-following state, or preferred side of an obstacle.
  const force=new THREE.Vector3(),reach=range+radius;
  for(const collider of colliders){
   const b=getColliderBounds(collider);
   if(position.x<b.min.x-reach||position.x>b.max.x+reach||position.z<b.min.z-reach||position.z>b.max.z+reach)continue;
-  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
+  const minX=b.min.x-radius-.12,maxX=b.max.x+radius+.12;
+  const minZ=b.min.z-radius-.12,maxZ=b.max.z+radius+.12;
   const qx=THREE.MathUtils.clamp(position.x,minX,maxX);
   const qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);
-  let dx=position.x-qx,dz=position.z-qz,d2=dx*dx+dz*dz;
-  if(d2<1e-6){
-   const choices=[
+  let dx=position.x-qx,dz=position.z-qz,d=Math.hypot(dx,dz);
+  if(d<.0001){
+   const exits=[
     {d:Math.abs(position.x-minX),x:-1,z:0},
     {d:Math.abs(maxX-position.x),x:1,z:0},
     {d:Math.abs(position.z-minZ),x:0,z:-1},
     {d:Math.abs(maxZ-position.z),x:0,z:1}
-   ].sort((a,b)=>a.d-b.d);
-   dx=choices[0].x;dz=choices[0].z;d2=1;
+   ].sort((u,v)=>u.d-v.d);
+   dx=exits[0].x;dz=exits[0].z;d=.001;
   }
-  const d=Math.sqrt(d2);
   if(d>=range)continue;
-  const strength=(range-d)/range,nx=dx/d,nz=dz/d;
-  // Push away from the surface, while bending the field to run alongside it.
-  force.x+=nx*strength*3.4;force.z+=nz*strength*3.4;
-  if(target){
-   const tx=target.x-position.x,tz=target.z-position.z,tl=Math.hypot(tx,tz)||1;
-   const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
-   const towardA=(tangentA.x*tx+tangentA.z*tz)/tl;
-   const towardB=(tangentB.x*tx+tangentB.z*tz)/tl;
-   const tangent=towardA>=towardB?tangentA:tangentB;
-   const tangentWeight=strength*(.65+Math.max(0,1-d/range)*1.35);
-   force.x+=tangent.x*tangentWeight*2.4;
-   force.z+=tangent.z*tangentWeight*2.4;
-  }
+  const influence=(range-d)/range;
+  const strength=5.5*influence*influence/(d+.22);
+  force.x+=(dx/d)*strength;
+  force.z+=(dz/d)*strength;
  }
  return force;
 }
-
 let perlinGizmosEnabled=false;
 const perlinGizmoArrows=new Map();
 function updatePerlinGizmo(actor,vx,vz){
@@ -313,46 +306,48 @@ function togglePerlinGizmos(){
 
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
- const fd=Math.max(0,Math.min(dt,.05)),step=Math.min(Math.max(0,distance-.35),speed*fd);if(step<=.0001)return false;
+ const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);
+ if(distance<.001)return false;
+ const step=Math.min(Math.max(0,distance-.35),speed*Math.max(0,Math.min(dt,.05)));
+ if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- const gl=Math.hypot(dx,dz)||1,gx=dx/gl,gz=dz/gl;
- const goal={x:target.x,z:target.z},force=vectorFieldRepulsion(position,radius,6.2,goal);
- force.x+=gx*2.25;force.z+=gz*2.25;
- let n=Math.hypot(force.x,force.z)||1,fx=force.x/n,fz=force.z/n;
- const heading=ud&&Number.isFinite(ud._objectFieldHeading)?ud._objectFieldHeading:(velocity&&velocity.lengthSq()>.0001?Math.atan2(velocity.x,velocity.z):Math.atan2(dx,dz));
- const hx=Math.sin(heading),hz=Math.cos(heading);
- // Evaluate a forward-looking fan around the object-field direction.
- // In Three.js world coordinates (+Z forward), positive rotation is LEFT.
- // Test farther than this frame's tiny movement step so SCP-049 commits to
- // a corridor that remains clear instead of repeatedly scraping a wall.
- const angles=[0,18,-18,36,-36,55,-55,75,-75,95,-95,120,-120,145,-145,180];
- const lookAhead=Math.max(step,Math.min(1.15,speed*.42));
+ const gx=dx/distance,gz=dz/distance;
+ // The target creates an attraction vector; nearby wall objects add their
+ // surface-normal repulsion vectors. Their sum IS the steering field.
+ const field=vectorFieldRepulsion(position,radius,4.2);
+ field.x+=gx*3.8;field.z+=gz*3.8;
+ let fl=Math.hypot(field.x,field.z);
+ if(fl<.0001){field.set(gx,0,gz);fl=1}
+ const fx=field.x/fl,fz=field.z/fl;
+ // Follow the field directly whenever possible. If the immediate move is
+ // physically blocked, sample short alternatives around the target direction
+ // and choose the one most aligned with the combined object field.
  let chosen=null;
+ const angles=[0,15,-15,30,-30,45,-45,60,-60,80,-80,105,-105,135,-135,180];
  for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
-  const cx=fx*c-fz*sn,cz=fx*sn+fz*c;
-  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*lookAhead,position.z+cz*lookAhead,radius))continue;
-  const goalScore=cx*gx+cz*gz;
-  const fieldScore=cx*fx+cz*fz;
-  const inertiaScore=cx*hx+cz*hz;
-  // The field and goal remain dominant; inertia is only a small stabilizer.
-  // Tiny index bias resolves exact ties to the LEFT before the RIGHT.
-  const score=goalScore*.95+fieldScore*1.35+inertiaScore*.10-i*.00001;
+  const ang=angles[i]*Math.PI/180,c=Math.cos(ang),s=Math.sin(ang);
+  const cx=gx*c-gz*s,cz=gx*s+gz*c;
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius))continue;
+  const fieldAlignment=cx*fx+cz*fz;
+  const goalProgress=cx*gx+cz*gz;
+  const score=fieldAlignment*1.7+goalProgress*.65;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
  if(!chosen){
-  // Do not leave the previous frame's movement vector active when every
-  // swept candidate is blocked. Keep the remembered heading for the next
-  // steering attempt, but clear actual motion so facing cannot override it.
   if(velocity)velocity.set(0,0,0);
   if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';
   return false;
  }
  if(velocity)velocity.set(chosen.x,0,chosen.z);
  position.x+=chosen.x*step;position.z+=chosen.z*step;
- if(actorObject){actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);updatePerlinGizmo(actorObject,chosen.x,chosen.z)}
- if(ud){ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);ud.navigationMode='OBJECT_FIELD_STEERING'}
+ if(actorObject){
+  actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);
+  updatePerlinGizmo(actorObject,chosen.x,chosen.z);
+ }
+ if(ud){
+  ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);
+  ud.navigationMode='OBJECT_FIELD_STEERING';
+ }
  return true;
 }
 // Compatibility alias for any remaining legacy survivor-movement callers.
