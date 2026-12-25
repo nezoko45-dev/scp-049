@@ -262,41 +262,27 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function vectorFieldRepulsion(position,radius,range=4.2,target=null){
- // Object-field steering: every nearby wall contributes a normal force away
- // from its surface plus a short-range tangent force that bends around it.
- // The tangent side is selected by which direction makes progress to target.
- const force=new THREE.Vector3(),reach=range+radius;
- const gx=target?target.x-position.x:0,gz=target?target.z-position.z:0;
- const gl=Math.hypot(gx,gz)||1,goalX=gx/gl,goalZ=gz/gl;
+function vectorFieldRepulsion(position,radius,range=5.8,target=null){
+ // Actual three-force field: goal attraction is added by the caller;
+ // each nearby collider contributes a strong surface-normal repulsion
+ // and a weaker goal-oriented tangent force.
+ const force=new THREE.Vector3(),reach=range+radius,gx=target?target.x-position.x:0,gz=target?target.z-position.z:0,gl=Math.hypot(gx,gz)||1,goalX=gx/gl,goalZ=gz/gl;
  for(const collider of colliders){
-  const b=getColliderBounds(collider);
-  if(position.x<b.min.x-reach||position.x>b.max.x+reach||position.z<b.min.z-reach||position.z>b.max.z+reach)continue;
-  const minX=b.min.x-radius-.12,maxX=b.max.x+radius+.12;
-  const minZ=b.min.z-radius-.12,maxZ=b.max.z+radius+.12;
-  const qx=THREE.MathUtils.clamp(position.x,minX,maxX);
-  const qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);
+  const b=getColliderBounds(collider),minX=b.min.x-radius-.14,maxX=b.max.x+radius+.14,minZ=b.min.z-radius-.14,maxZ=b.max.z+radius+.14;
+  if(position.x<minX-range||position.x>maxX+range||position.z<minZ-range||position.z>maxZ+range)continue;
+  const qx=THREE.MathUtils.clamp(position.x,minX,maxX),qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);
   let nx=position.x-qx,nz=position.z-qz,d=Math.hypot(nx,nz);
-  if(d<.0001){
-   const exits=[
-    {d:Math.abs(position.x-minX),x:-1,z:0},
-    {d:Math.abs(maxX-position.x),x:1,z:0},
-    {d:Math.abs(position.z-minZ),x:0,z:-1},
-    {d:Math.abs(maxZ-position.z),x:0,z:1}
-   ].sort((u,v)=>u.d-v.d);
-   nx=exits[0].x;nz=exits[0].z;d=.001;
+  if(d>.0001){nx/=d;nz/=d}
+  else{
+   const sides=[{d:position.x-minX,x:-1,z:0},{d:maxX-position.x,x:1,z:0},{d:position.z-minZ,x:0,z:-1},{d:maxZ-position.z,x:0,z:1}].sort((a,b)=>a.d-b.d);
+   nx=sides[0].x;nz=sides[0].z;d=0;
   }
   if(d>=range)continue;
-  nx/=Math.hypot(nx,nz);nz/=Math.hypot(position.x-qx,position.z-qz)||1;
   const influence=(range-d)/range;
-  const close=Math.max(0,Math.min(1,(range-d)/Math.max(.1,range-radius)));
-  const normalStrength=5.2*influence*influence/(d+.32);
+  const normalStrength=17*influence*influence/Math.max(.18,d);
   force.x+=nx*normalStrength;force.z+=nz*normalStrength;
-  // Tangent force is local and fades quickly; it is not a wall-following
-  // command. Pick the tangent that points most toward the current target.
-  let tx=-nz,tz=nx;
-  if(tx*goalX+tz*goalZ<0){tx=-tx;tz=-tz}
-  const tangentStrength=2.15*close*close;
+  let tx=-nz,tz=nx;if(tx*goalX+tz*goalZ<0){tx=-tx;tz=-tz}
+  const tangentStrength=2.8*influence*influence;
   force.x+=tx*tangentStrength;force.z+=tz*tangentStrength;
  }
  return force;
@@ -320,45 +306,25 @@ function togglePerlinGizmos(){
 
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
- const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);
- if(distance<.001)return false;
- const step=Math.min(Math.max(0,distance-.35),speed*Math.max(0,Math.min(dt,.05)));
- if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
- const gx=dx/distance,gz=dz/distance;
- // The target attraction and each actual facility object's repulsion +
- // tangent contribution form one combined steering field.
- const field=vectorFieldRepulsion(position,radius,4.2,target);
- field.x+=gx*4.4;field.z+=gz*4.4;
+ const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
+ const step=Math.min(Math.max(0,distance-.35),speed*Math.max(0,Math.min(dt,.05)));if(step<=.0001)return false;
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,gx=dx/distance,gz=dz/distance;
+ const field=vectorFieldRepulsion(position,radius,5.8,target);
+ field.x+=gx*3.0;field.z+=gz*3.0;
  const fl=Math.hypot(field.x,field.z)||1,fx=field.x/fl,fz=field.z/fl;
- let chosen=null;
- // Try the field heading first, then nearby alternatives. The short swept
- // test validates the real movement step, not a long speculative wall trace.
- const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
+ let chosen=null;const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
  for(let i=0;i<angles.length;i++){
-  const ang=angles[i]*Math.PI/180,c=Math.cos(ang),s=Math.sin(ang);
-  const cx=fx*c-fz*s,cz=fx*s+fz*c;
-  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius))continue;
-  const goalProgress=cx*gx+cz*gz;
-  const fieldAlignment=cx*fx+cz*fz;
-  const score=goalProgress*1.35+fieldAlignment*.65-i*.00001;
+  const a=angles[i]*Math.PI/180,c=Math.cos(a),s=Math.sin(a),cx=fx*c-fz*s,cz=fx*s+fz*c;
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius+.08))continue;
+  const goalProgress=cx*gx+cz*gz,fieldAlignment=cx*fx+cz*fz;
+  const score=fieldAlignment*2.2+goalProgress*.85-i*.00001;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
- if(!chosen){
-  if(velocity)velocity.set(0,0,0);
-  if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';
-  return false;
- }
+ if(!chosen){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';return false}
  if(velocity)velocity.set(chosen.x,0,chosen.z);
  position.x+=chosen.x*step;position.z+=chosen.z*step;
- if(actorObject){
-  actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);
-  updatePerlinGizmo(actorObject,chosen.x,chosen.z);
- }
- if(ud){
-  ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);
-  ud.navigationMode='OBJECT_FIELD_TANGENT_FORCE';
- }
+ if(actorObject){actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);updatePerlinGizmo(actorObject,chosen.x,chosen.z)}
+ if(ud){ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);ud.navigationMode='THREE_FORCE_OBJECT_FIELD'}
  return true;
 }
 // Compatibility alias for any remaining legacy survivor-movement callers.
