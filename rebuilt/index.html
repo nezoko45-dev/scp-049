@@ -744,7 +744,14 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){return npcContinuousTrailSteer(root,targetX,targetZ,perlinSteer(root,targetX,targetZ,radius,hits));}
+function directTargetSteer(root,targetX,targetZ,radius,hits){
+ const route=gameYukaWaypoint(root,targetX,targetZ),steerTarget=route||{x:targetX,z:targetZ};
+ const local=perlinSteer(root,steerTarget.x,steerTarget.z,radius,hits);
+ const result=npcContinuousTrailSteer(root,steerTarget.x,steerTarget.z,local);
+ const ud=root?.userData||(root&&(root.userData={}));
+ if(ud)ud._yukaPathDiagnostics={active:!!route,waypoint:route?{x:route.x,z:route.z}:null,version:gameYukaNav.version};
+ return {...result,yukaPathActive:!!route};
+}
 
 
 function npcHardSnapPositionToTrail(root,maxOffset=.55){
