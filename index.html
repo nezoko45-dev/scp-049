@@ -138,6 +138,45 @@ function floorRayGuideDirection(from,target,moveDistance=2.7){
 const FACILITY_CHUNK_SIZE=40,FACILITY_STREAM_RADIUS=1;
 const facilityChunks=new Set();
 let facilityStreamX=NaN,facilityStreamZ=NaN;
+// Each streamed ground sector gets a blue navigation plane. Collider footprints
+// are union-clipped into real holes; NPCs use downward rays against these meshes.
+const scpNavChunkMeshes=new Map(),scpNavRaycaster=new THREE.Raycaster();
+const SCP_NAV_AGENT_RADIUS=.42;
+function scpBuildChunkNavMesh(ix,iz){
+ const key=ix+','+iz,x0=ix*FACILITY_CHUNK_SIZE-20,z0=iz*FACILITY_CHUNK_SIZE-20,x1=x0+FACILITY_CHUNK_SIZE,z1=z0+FACILITY_CHUNK_SIZE;
+ const cuts=[];
+ for(const collider of colliders){
+  const b=new THREE.Box3().setFromObject(collider);
+  if(b.max.y<-.03||b.min.y>2.8||b.max.x<x0||b.min.x>x1||b.max.z<z0||b.min.z>z1)continue;
+  const minX=Math.max(x0,b.min.x-SCP_NAV_AGENT_RADIUS),maxX=Math.min(x1,b.max.x+SCP_NAV_AGENT_RADIUS),minZ=Math.max(z0,b.min.z-SCP_NAV_AGENT_RADIUS),maxZ=Math.min(z1,b.max.z+SCP_NAV_AGENT_RADIUS);
+  if(minX<maxX&&minZ<maxZ)cuts.push({minX,maxX,minZ,maxZ});
+ }
+ const xs=[...new Set([x0,x1,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b),holes=[],active=new Map();
+ for(let i=0;i<xs.length-1;i++){
+  const ax=xs[i],bx=xs[i+1];if(bx-ax<1e-5)continue;
+  const spans=cuts.filter(b=>b.minX<bx-1e-5&&b.maxX>ax+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];
+  for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}
+  const next=new Map();
+  for(const [az,bz] of merged){const k=az.toFixed(5)+','+bz.toFixed(5),prior=active.get(k);if(prior){prior.maxX=bx;next.set(k,prior)}else{const rect={minX:ax,maxX:bx,minZ:az,maxZ:bz};holes.push(rect);next.set(k,rect)}}
+  active.clear();for(const [k,v] of next)active.set(k,v);
+ }
+ const shape=new THREE.Shape();shape.moveTo(0,0);shape.lineTo(FACILITY_CHUNK_SIZE,0);shape.lineTo(FACILITY_CHUNK_SIZE,-FACILITY_CHUNK_SIZE);shape.lineTo(0,-FACILITY_CHUNK_SIZE);shape.closePath();
+ for(const b of holes){const h=new THREE.Path();h.moveTo(b.minX-x0,-(b.minZ-z0));h.lineTo(b.minX-x0,-(b.maxZ-z0));h.lineTo(b.maxX-x0,-(b.maxZ-z0));h.lineTo(b.maxX-x0,-(b.minZ-z0));h.closePath();shape.holes.push(h)}
+ const geo=new THREE.ShapeGeometry(shape);let mesh=scpNavChunkMeshes.get(key);
+ if(!mesh){mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.13,depthWrite:false}));mesh.name='SCP049_Blue_Clipped_NavMesh_'+key;mesh.userData.navigationFloorMask=true;mesh.frustumCulled=false;scene.add(mesh);scpNavChunkMeshes.set(key,mesh)}
+ else{mesh.geometry.dispose();mesh.geometry=geo}
+ mesh.rotation.x=-Math.PI/2;mesh.position.set(x0,0,z0);mesh.updateMatrixWorld(true);
+}
+function scpSnapNpcToNavMesh(object){
+ if(!object||facilityFloorHeight(object.position.x,object.position.z)>.5)return false;
+ scpNavRaycaster.set(new THREE.Vector3(object.position.x,24,object.position.z),new THREE.Vector3(0,-1,0));
+ const hits=scpNavRaycaster.intersectObjects([...scpNavChunkMeshes.values()],false),hit=hits[0];
+ if(!hit)return false;
+ object.position.y=hit.point.y;
+ object.userData=object.userData||{};object.userData.lastNavFloorHit={x:hit.point.x,y:hit.point.y,z:hit.point.z};
+ return true;
+}
+
 function facilityChunkRandom(ix,iz){
  let n=(Math.imul(ix|0,374761393)+Math.imul(iz|0,668265263))|0;
  n=Math.imul(n^(n>>>13),1274126177);
@@ -169,7 +208,7 @@ function generateFacilityChunk(ix,iz){
  }
  // Sparse ceiling lights make newly discovered sectors readable without heavy lighting.
  const light=new THREE.PointLight(0x9bbbd4,5.5,15);light.position.set(cx,3.45,cz);scene.add(light);
-
+ scpBuildChunkNavMesh(ix,iz);
  return true;
 }
 function streamFacility(position){
@@ -432,7 +471,7 @@ function finish(victory){dead=!victory;won=victory;controls.unlock();document.qu
 addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<1200)return;lastShot=now;const targets=[...(boss.mesh?[{kind:'boss',obj:boss.mesh,root:boss.ai}]:[]),...zombies.map(z=>({kind:'zombie',obj:z.mesh,root:z.mesh}))];let hit=null,nearest=8;for(const target of targets){const p=target.root.position,d=Math.hypot(p.x-camera.position.x,p.z-camera.position.z);if(d<nearest){nearest=d;hit=target}}if(!hit){msg.textContent='OUT OF REACH';return}if(hit.kind==='boss'){boss.hp=Math.max(0,boss.hp-5);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='MELEE HIT — SCP-049';if(boss.hp<=0)finish(true)}else{const z=zombies.find(v=>v.mesh===hit.obj);if(z){z.hp-=50;msg.textContent='MELEE HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}}}); 
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){const on=objectRayGizmos.toggle();msg.textContent=on?'OBJECT-TO-NPC RAYS · ON':'OBJECT-TO-NPC RAYS · OFF'}});
 function tick(now){
-requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){streamFacility(camera.position);movePlayer(dt);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
+requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){streamFacility(camera.position);movePlayer(dt);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);scpSnapNpcToNavMesh(boss.ai);for(const a of survivors)if(a.userData.hp>0)scpSnapNpcToNavMesh(a);for(const z of zombies)scpSnapNpcToNavMesh(z.mesh);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
 requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
