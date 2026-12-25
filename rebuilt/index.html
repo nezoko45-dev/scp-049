@@ -552,7 +552,7 @@ function scpTangentVelocityMove(position,target,dt,speed,radius,actorObject=null
   for(let i=0;i<48;i++){const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a),test=scpMoveWithSurfaceSlide(position,vx*step,vz*step,radius);if(!test.moved)continue;const ax=test.x-position.x,az=test.z-position.z,len=Math.hypot(ax,az);if(len<.025)continue;const score=(ax*dx+az*dz)/(len*dist)+Math.min(len,step)*.2;if(score>bestScore){bestScore=score;best={x:test.x,z:test.z,dx:ax,dz:az}}}
   if(!best)return false;resolved={moved:true,...best};
  }
- position.x=resolved.x;position.z=resolved.z;if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);actorObject.userData.navigationMode=d.branch?'SOUND_TANGENT_COLLISION':'VELOCITY_COLLISION';actorObject.userData.collisionResolved=true}return true;
+ position.x=resolved.x;position.z=resolved.z;if(actorObject?.isObject3D){npcHardSnapPositionToTrail(actorObject,.55);actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);actorObject.userData.navigationMode=d.branch?'SOUND_TANGENT_COLLISION':'VELOCITY_COLLISION';actorObject.userData.collisionResolved=true}return true;
 }
 
 
@@ -743,6 +743,25 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
 }
 function directTargetSteer(root,targetX,targetZ,radius,hits){return npcContinuousTrailSteer(root,targetX,targetZ,perlinSteer(root,targetX,targetZ,radius,hits));}
 
+
+function npcHardSnapPositionToTrail(root,maxOffset=.55){
+ const p=root?.position,points=root?.userData?._continuousGroundTrail?.points;
+ if(!p||!points||points.length<2)return false;
+ let best=null,bestD=Infinity;
+ for(let i=0;i<points.length-1;i++){
+  const a=points[i],b=points[i+1],dx=b.x-a.x,dz=b.z-a.z,ll=dx*dx+dz*dz;
+  if(ll<1e-8)continue;
+  const t=THREE.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/ll,0,1);
+  const x=a.x+dx*t,z=a.z+dz*t,d=Math.hypot(p.x-x,p.z-z);
+  if(d<bestD){bestD=d;best={x,z}}
+ }
+ if(!best||bestD>maxOffset)return false;
+ // Hard positional correction: the NPC's ground-plane center is placed
+ // directly on the closest point of its own trail after collision movement.
+ p.x=best.x;p.z=best.z;
+ root.userData._trailSnapOffset=bestD;
+ return true;
+}
 function npcContinuousTrailSteer(root,targetX,targetZ,base){
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
  if(!p||!ud||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return base;
