@@ -197,9 +197,9 @@ function moveSurvivors(dt,now){
   }
   const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
   if(walking){
-   const goal=npcLockedCandidateTarget(a,goal.x,goal.z,.38,colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z}}),'box');
-   const gx=goal.x-p.x,gz=goal.z-p.z,gd=Math.hypot(gx,gz),step=Math.min(ud.speed*Math.min(Math.max(dt,0),.05),Math.max(0,gd-.04));
-   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,gx/gd*step,gz/gd*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz)}}
+   const candidateGoal=npcLockedCandidateTarget(a,goal.x,goal.z,.38,colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z}}),'box');
+   const gx=candidateGoal.x-p.x,gz=candidateGoal.z-p.z,gd=Math.hypot(gx,gz),step=Math.min(ud.speed*Math.min(Math.max(dt,0),.05),Math.max(0,gd-.04));
+   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,gx/gd*step,gz/gd*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz);a.userData.navigationMode=candidateGoal.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE'}}
   }
   p.y=facilityFloorHeight(p.x,p.z,p.y);
   
