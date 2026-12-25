@@ -397,8 +397,8 @@ function fitNPCSteeringVolume(actor,mesh,radius){
 }
 function ensureSCPSteeringSphere(actor,radius){
  if(!actor)return;const ud=actor.userData||(actor.userData={});
- if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC fitted radius-and-height steering volume';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;fitNPCSteeringVolume(actor,mesh,radius);actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}
- ud._steeringSphere.visible=steeringSphereGizmosVisible;
+ if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}
+ ud._steeringSphere.position.set(0,0,0);ud._steeringSphere.scale.set(1,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  if(actor)ensureSCPSteeringSphere(actor,radius);
@@ -421,7 +421,7 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
  const direction=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),step=Math.min(Math.max(0,Math.min(dt,.05))*speed,Math.max(0,dist-.35));
  if(step<=.0001)return false;
- const slide=scpMoveWithSurfaceSlide(position,direction.x*step,direction.z*step,radius+.08);
+ const slide=scpMoveWithSurfaceSlide(position,direction.x*step,direction.z*step,radius);
  if(!slide.moved){if(velocity)velocity.set(0,0,0);if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.navigationMode='SPHERE_BOUNDARY_BLOCKED'}return false}
  const length=Math.hypot(slide.dx,slide.dz)||1,vx=slide.dx/length,vz=slide.dz/length;
  if(velocity)velocity.set(vx,0,vz);position.x+=slide.dx;position.z+=slide.dz;
