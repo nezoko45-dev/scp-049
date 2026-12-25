@@ -282,7 +282,6 @@ function scpMoveWithSurfaceSlide(position,dx,dz,radius){
   const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*nx+leftZ*nz;
   if(into<0){rx=leftX-into*nx;rz=leftZ-into*nz}else break;
  }
- if(moved){position.x=x;position.z=z}
  return {moved,dx:x-startX,dz:z-startZ,x,z};
 }
 function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
