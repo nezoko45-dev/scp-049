@@ -571,6 +571,7 @@ function scpTangentVelocityMove(position,target,dt,speed,radius,actorObject=null
  // Restore swept object collision and wall sliding for the moving NPC body.
  const resolved=scpMoveWithSurfaceSlide(position,move.x,move.z,radius);
  if(!resolved.moved)return false;
+ position.x=resolved.x;position.z=resolved.z;
  if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);actorObject.userData.navigationMode=d.branch?'SOUND_TANGENT_COLLISION':'VELOCITY_COLLISION';actorObject.userData.collisionResolved=true}
  return true;
 }
