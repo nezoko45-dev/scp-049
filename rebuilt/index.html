@@ -365,10 +365,19 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  }
  const wx=memory.x-position.x,wz=memory.z-position.z,wl=Math.hypot(wx,wz);if(wl<.001)return false;
  const vx=wx/wl,vz=wz/wl,move=Math.min(step,wl);
- if(opticalFlowSegmentBlocked(position.x,position.z,position.x+vx*move,position.z+vz*move,radius+.08)){if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
- if(velocity)velocity.set(vx,0,vz);position.x+=vx*move;position.z+=vz*move;
- if(actorObject){actorObject.rotation.y=Math.atan2(vx,vz);updateScpCandidateGizmo(actorObject)}
- if(ud){ud._objectFieldHeading=Math.atan2(vx,vz);ud.navigationMode='OBJECT_CANDIDATE_MEMORY'}
+ let moveX=vx*move,moveZ=vz*move;
+ if(opticalFlowSegmentBlocked(position.x,position.z,position.x+moveX,position.z+moveZ,radius+.08)){
+  // Test independent axis sweeps against the same expanded collider bounds.
+  const canX=Math.abs(moveX)>.00001&&!opticalFlowSegmentBlocked(position.x,position.z,position.x+moveX,position.z,radius+.08);
+  const canZ=Math.abs(moveZ)>.00001&&!opticalFlowSegmentBlocked(position.x,position.z,position.x,position.z+moveZ,radius+.08);
+  if(!canX&&!canZ){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
+  if(canX&&(!canZ||Math.abs(moveX*vx)>=Math.abs(moveZ*vz)))moveZ=0;else moveX=0;
+ }
+ const actualLength=Math.hypot(moveX,moveZ);if(actualLength<.0001)return false;
+ const actualVx=moveX/actualLength,actualVz=moveZ/actualLength;
+ if(velocity)velocity.set(actualVx,0,actualVz);position.x+=moveX;position.z+=moveZ;
+ if(actorObject){actorObject.rotation.y=Math.atan2(actualVx,actualVz);updateScpCandidateGizmo(actorObject)}
+ if(ud){ud._objectFieldHeading=Math.atan2(actualVx,actualVz);ud.navigationMode=actualLength<move-.0001?'OBJECT_CANDIDATE_AXIS_SLIDE':'OBJECT_CANDIDATE_MEMORY'}
  return true;
 }
 // Compatibility alias for any remaining legacy survivor-movement callers.
