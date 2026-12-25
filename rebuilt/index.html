@@ -350,7 +350,7 @@ function updateScpCandidateGizmo(actor){
  const ud=actor?.userData;if(!ud)return;
  let g=scpCandidateGizmoMap.get(actor);
  if(!g){g=new THREE.Group();scene.add(g);scpCandidateGizmoMap.set(actor,g);const dots=new THREE.Group();g.add(dots);g.userData.dots=dots;const selected=new THREE.Mesh(new THREE.SphereGeometry(.25,10,8),new THREE.MeshBasicMaterial({color:0x39ff91,depthTest:false}));selected.renderOrder=1002;g.add(selected);g.userData.selected=selected}
- const dots=g.userData.dots;while(dots.children.length){const m=dots.children.pop();dots.remove(m);m.geometry?.dispose();m.material?.dispose()}
+ const dots=g.userData.dots;while(dots.children.length){const m=dots.children[0];dots.remove(m);m.geometry?.dispose();m.material?.dispose()}
  for(const q of ud.scpCandidatePositions||[]){const m=new THREE.Mesh(new THREE.SphereGeometry(.11,6,5),new THREE.MeshBasicMaterial({color:q.clear?(q.exit?0x39e879:0xffc04a):0xff4545,depthTest:false}));m.position.set(q.x,actor.position.y+.22,q.z);m.renderOrder=1001;dots.add(m)}
  const pick=ud.scpSelectedCandidate;g.userData.selected.visible=!!pick;if(pick)g.userData.selected.position.set(pick.x,actor.position.y+.3,pick.z);
  g.visible=scpCandidateGizmosEnabled;
