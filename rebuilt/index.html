@@ -405,12 +405,10 @@ function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
    const z=zombies[i],p=z.mesh.position;
    const targets=[...(player.hp>0&&!dead?[{kind:'player',obj:camera}]:[]),...survivors.filter(a=>a.userData.hp>0&&!a.userData.dead).map(obj=>({kind:'survivor',obj}))];
-   let target=targets[0]||{kind:'player',obj:camera},dist=Infinity;
-   for(const candidate of targets){
-    const d=Math.hypot(candidate.obj.position.x-p.x,candidate.obj.position.z-p.z);
-    if(d<dist){dist=d;target=candidate}
-   }
-   const targetPos=target.obj.position,attacking=dist<1.45;
+   // Acquire the first available target once; keep it until it dies or becomes invalid.
+   let target=targets.find(q=>q.obj===z.target?.obj)||null;
+   if(!target){target=targets[0]||{kind:'player',obj:camera};z.target=target}
+   const targetPos=target.obj.position,dist=Math.hypot(targetPos.x-p.x,targetPos.z-p.z),attacking=dist<1.45;
    if(!attacking&&dist>1.05)scpPerlinMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
    faceActorAlongMotion(z.mesh,z.velocity,targetPos,dt);
