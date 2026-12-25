@@ -396,7 +396,7 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  const scanContacts=ud?(ud._sphereCollisionContacts||[]):colliders;
  for(const collider of scanContacts){
   const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),ox=qx-position.x,oz=qz-position.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(clearance>5)continue;
+  if(clearance>5||(d>.001&&ox*gx+oz*gz<=0))continue;
   if(!best||clearance<best.clearance)best={collider,b,ox,oz,d,clearance};
  }
  if(!best){if(ud)ud._sphereEdgeLock=null;return {x:gx,z:gz}}
