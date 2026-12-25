@@ -338,7 +338,14 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
   const score=goalScore*.82+fieldScore*1.25+inertiaScore*.18;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
- if(!chosen){if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';return false}
+ if(!chosen){
+  // Do not leave the previous frame's movement vector active when every
+  // swept candidate is blocked. Keep the remembered heading for the next
+  // steering attempt, but clear actual motion so facing cannot override it.
+  if(velocity)velocity.set(0,0,0);
+  if(ud)ud.navigationMode='OBJECT_FIELD_BLOCKED';
+  return false;
+ }
  if(velocity)velocity.set(chosen.x,0,chosen.z);
  position.x+=chosen.x*step;position.z+=chosen.z*step;
  if(actorObject){actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);updatePerlinGizmo(actorObject,chosen.x,chosen.z)}
@@ -358,7 +365,23 @@ function faceActorAlongMotion(actor,velocity,target,dt){
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
 function updateSurvivorRespawns(now){for(const a of survivors){if(!a.userData.dead||!a.userData.respawnAt||now<a.userData.respawnAt)continue;const angle=Math.random()*Math.PI*2,radius=11+Math.random()*4,x=camera.position.x+Math.cos(angle)*radius,z=camera.position.z+Math.sin(angle)*radius;updateFacilityChunks(new THREE.Vector3(x,0,z));a.position.set(x,facilityFloorHeight(x,z),z);a.userData.hp=a.userData.maxHp;a.userData.dead=false;a.userData.respawnAt=0;a.userData.lastHit=now;a.userData.lastShot=now;a.userData.lastRegen=now;a.userData.velocity.set(0,0,0);a.visible=true;msg.textContent='SURVIVOR RESPAWNED'}}
-function moveBoss(dt,now){if(!boss.mesh||dead||won)return;const p=boss.ai.position,target=chooseOriginalStyleTarget().position;const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z);const dist=to.length();let isWalking=false;if(dist>1.65)isWalking=scpVectorToVectorMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);p.y=facilityFloorHeight(p.x,p.z);faceActorAlongMotion(boss.ai,boss.velocity,target,dt);if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
+function moveBoss(dt,now){
+ if(!boss.mesh||dead||won)return;
+ const p=boss.ai.position,target=chooseOriginalStyleTarget().position;
+ const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z),dist=to.length();
+ let isWalking=false;
+ if(dist>1.65){
+  isWalking=scpVectorToVectorMove(p,target,dt,2.7,.55,boss.velocity,boss.ai);
+ }else{
+  // Stop cleanly inside attack range; never face using an old steering vector.
+  boss.velocity.set(0,0,0);
+ }
+ p.y=facilityFloorHeight(p.x,p.z);
+ // Steering owns SCP-049's facing while moving. Only use direct target-facing
+ // when stationary; this prevents the old post-steering facing pass from
+ // overwriting a valid tangent/avoidance heading.
+ if(!isWalking&&dist>.001)boss.ai.rotation.y=Math.atan2(target.x-p.x,target.z-p.z);
+ if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
 function updateZombies(dt,now){
   for(let i=zombies.length-1;i>=0;i--){
    const z=zombies[i],p=z.mesh.position;
