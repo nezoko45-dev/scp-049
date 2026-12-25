@@ -367,11 +367,20 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  const vx=wx/wl,vz=wz/wl,move=Math.min(step,wl);
  let moveX=vx*move,moveZ=vz*move;
  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+moveX,position.z+moveZ,radius+.08)){
-  // Test independent axis sweeps against the same expanded collider bounds.
+  // Validate each axis independently, then recheck the second axis from the
+  // updated position. Try the larger component first, then reverse the order.
   const canX=Math.abs(moveX)>.00001&&!opticalFlowSegmentBlocked(position.x,position.z,position.x+moveX,position.z,radius+.08);
   const canZ=Math.abs(moveZ)>.00001&&!opticalFlowSegmentBlocked(position.x,position.z,position.x,position.z+moveZ,radius+.08);
-  if(!canX&&!canZ){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
-  if(canX&&(!canZ||Math.abs(moveX*vx)>=Math.abs(moveZ*vz)))moveZ=0;else moveX=0;
+  const tryOrder=(xFirst)=>{
+   let ax=0,az=0;
+   if(xFirst&&canX){ax=moveX;if(canZ&&!opticalFlowSegmentBlocked(position.x+ax,position.z,position.x+ax,position.z+moveZ,radius+.08))az=moveZ}
+   else if(!xFirst&&canZ){az=moveZ;if(canX&&!opticalFlowSegmentBlocked(position.x,position.z+az,position.x+moveX,position.z+az,radius+.08))ax=moveX}
+   if(Math.abs(ax)+Math.abs(az)<.00001){if(canX)ax=moveX;else if(canZ)az=moveZ}
+   return Math.abs(ax)+Math.abs(az)>.00001?{x:ax,z:az}:null;
+  };
+  const result=tryOrder(Math.abs(moveX)>=Math.abs(moveZ))||tryOrder(Math.abs(moveX)<Math.abs(moveZ));
+  if(!result){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
+  moveX=result.x;moveZ=result.z;
  }
  const actualLength=Math.hypot(moveX,moveZ);if(actualLength<.0001)return false;
  const actualVx=moveX/actualLength,actualVz=moveZ/actualLength;
