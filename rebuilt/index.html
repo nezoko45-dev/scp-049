@@ -568,9 +568,10 @@ function scpTangentVelocityMove(position,target,dt,speed,radius,actorObject=null
  const steeringActor=actorObject||{position,userData:{}},d=scpBranchRaySteer(steeringActor,target.x,target.z,radius),limit=Math.min(Math.max(0,dist-.35),d.waypointDistance||Infinity);
  if(limit<=.0001)return false;
  const move=scpVelocityDisplacement(actorObject,externalVelocity,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
- // Velocity is integrated in world space; sensor steering remains unblocked.
- position.x+=move.x;position.z+=move.z;
- if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(move.x,move.z);actorObject.userData.navigationMode=d.branch?'TARGET_RAY_BRANCH':'VELOCITY_DIRECT';actorObject.userData.collisionResolved=false}
+ // Restore swept object collision and wall sliding for the moving NPC body.
+ const resolved=scpMoveWithSurfaceSlide(position,move.x,move.z,radius);
+ if(!resolved.moved)return false;
+ if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);actorObject.userData.navigationMode=d.branch?'SOUND_TANGENT_COLLISION':'VELOCITY_COLLISION';actorObject.userData.collisionResolved=true}
  return true;
 }
 
