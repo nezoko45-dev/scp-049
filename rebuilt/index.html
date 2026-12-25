@@ -164,17 +164,12 @@ function chooseOriginalStyleTarget(){
  if(!pool.length){scpTargetState.target=null;scpTargetState.kind=null;return camera}
  const distanceTo=t=>Math.hypot(t.obj.position.x-boss.ai.position.x,t.obj.position.z-boss.ai.position.z);
  const current=pool.find(t=>t.obj===scpTargetState.target);
- // Reacquire every 11 seconds, or immediately if the current target is invalid.
- if(!current||performance.now()>=scpTargetState.until){
-  const moving=pool.filter(t=>{
-   const v=t.obj===camera?null:t.obj.userData?.velocity;
-   return t.obj===camera||(v&&v.lengthSq()>.01);
-  });
-  const candidates=moving.length?moving:pool;
-  const pick=candidates[Math.floor(Math.random()*candidates.length)];
+ // Keep the first acquired target. Only acquire another when it becomes invalid.
+ if(!current){
+  const pick=pool[0];
   scpTargetState.target=pick.obj;
   scpTargetState.kind=pick.kind;
-  scpTargetState.until=performance.now()+11000;
+  scpTargetState.until=Infinity;
  }
  return scpTargetState.target;
 }
