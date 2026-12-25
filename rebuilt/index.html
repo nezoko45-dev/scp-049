@@ -468,7 +468,28 @@ function npcUpdateFloorMaskSensor(root){
  }else ud._npcFloorMaskRecovery=null;
 }
 
+function ensureNPCVisionCamera(root){
+ const ud=root.userData||(root.userData={});
+ // Keep only the downward-facing floor-mask camera.
+ npcUpdateFloorMaskSensor(root);
+ return ud._npcFloorMaskCamera||null;
+}
+function npcVisionInspectionHold(){return false;}
+function npcVisualTangentSide(){return 0;}
 
+function npcVisionObstacleHits(root,records,radius=.5){
+ ensureNPCVisionCamera(root);
+ const hits=[];
+ for(const b of records){
+  const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
+  const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
+  const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
+  // Use the actor's actual movement clearance; no dome volume or contact audio.
+  if(clearance<=Math.max(.7,radius+ .45)){
+   hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
+  }
+ }
+ return hits;
 }
 function scpBranchRaySteer(actor,targetX,targetZ,radius){
  const root=actor,p=root.position,ud=root.userData||(root.userData={});
@@ -653,13 +674,4 @@ function tick(now){
 requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){updatePlayerRespawn(now);updateSurvivorRespawns(now);movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);scpSnapNpcToNavMesh(boss.ai);for(const a of survivors)if(a.userData.hp>0)scpSnapNpcToNavMesh(a);for(const z of zombies)scpSnapNpcToNavMesh(z.mesh);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
 requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
-</body></htmlfunction ensureNPCVisionCamera(root){
- const ud=root.userData||(root.userData={});
- // The underside camera is the only remaining NPC camera.
- npcUpdateFloorMaskSensor(root);
- return ud._npcFloorMaskCamera||null;
-}
-function npcVisionInspectionHold(){return false;}
-function npcVisualTangentSide(){return 0;}
-
->
+</body></html>
