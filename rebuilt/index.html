@@ -476,7 +476,8 @@ function npcVisionObstacleHits(root,records,radius=.5){
   const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
   const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
   // Use the actor's actual movement clearance; no dome volume or contact audio.
-  if(clearance<=Math.max(.7,radius+ .45)){
+  // Infrared thermal detection ignores visual occlusion and senses obstacles through walls.
+  if(clearance<=18){
    hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
   }
  }
