@@ -131,14 +131,19 @@ function chooseOriginalStyleTarget(){
  if(!pool.length){scpTargetState.target=null;scpTargetState.kind=null;return camera}
  const distanceTo=t=>Math.hypot(t.obj.position.x-boss.ai.position.x,t.obj.position.z-boss.ai.position.z);
  const current=pool.find(t=>t.obj===scpTargetState.target);
- const nearest=pool.reduce((best,t)=>!best||distanceTo(t)<distanceTo(best)?t:best,null);
- // Keep the current chase target to prevent random retargeting. Switch only
- // when it disappears or another valid target is at least 25% closer.
- const switchTarget=!current||distanceTo(nearest)<distanceTo(current)*.75;
- const pick=switchTarget?nearest:current;
- scpTargetState.target=pick.obj;
- scpTargetState.kind=pick.kind;
- return pick.obj;
+ // Reacquire every 11 seconds, or immediately if the current target is invalid.
+ if(!current||performance.now()>=scpTargetState.until){
+  const moving=pool.filter(t=>{
+   const v=t.obj===camera?null:t.obj.userData?.velocity;
+   return t.obj===camera||(v&&v.lengthSq()>.01);
+  });
+  const candidates=moving.length?moving:pool;
+  const pick=candidates[Math.floor(Math.random()*candidates.length)];
+  scpTargetState.target=pick.obj;
+  scpTargetState.kind=pick.kind;
+  scpTargetState.until=performance.now()+11000;
+ }
+ return scpTargetState.target;
 }
 function survivorPosition(a){return a.position}
 function moveSurvivors(dt,now){
