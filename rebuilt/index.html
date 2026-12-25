@@ -257,11 +257,13 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function vectorFieldRepulsion(position,radius,range=4.2){
- // Build a local vector field directly from the facility's actual wall objects.
- // Each wall contributes only a surface-normal repulsion; there is no tangent
- // force, wall-following state, or preferred side of an obstacle.
+function vectorFieldRepulsion(position,radius,range=4.2,target=null){
+ // Object-field steering: every nearby wall contributes a normal force away
+ // from its surface plus a short-range tangent force that bends around it.
+ // The tangent side is selected by which direction makes progress to target.
  const force=new THREE.Vector3(),reach=range+radius;
+ const gx=target?target.x-position.x:0,gz=target?target.z-position.z:0;
+ const gl=Math.hypot(gx,gz)||1,goalX=gx/gl,goalZ=gz/gl;
  for(const collider of colliders){
   const b=getColliderBounds(collider);
   if(position.x<b.min.x-reach||position.x>b.max.x+reach||position.z<b.min.z-reach||position.z>b.max.z+reach)continue;
@@ -269,7 +271,7 @@ function vectorFieldRepulsion(position,radius,range=4.2){
   const minZ=b.min.z-radius-.12,maxZ=b.max.z+radius+.12;
   const qx=THREE.MathUtils.clamp(position.x,minX,maxX);
   const qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);
-  let dx=position.x-qx,dz=position.z-qz,d=Math.hypot(dx,dz);
+  let nx=position.x-qx,nz=position.z-qz,d=Math.hypot(nx,nz);
   if(d<.0001){
    const exits=[
     {d:Math.abs(position.x-minX),x:-1,z:0},
@@ -277,13 +279,20 @@ function vectorFieldRepulsion(position,radius,range=4.2){
     {d:Math.abs(position.z-minZ),x:0,z:-1},
     {d:Math.abs(maxZ-position.z),x:0,z:1}
    ].sort((u,v)=>u.d-v.d);
-   dx=exits[0].x;dz=exits[0].z;d=.001;
+   nx=exits[0].x;nz=exits[0].z;d=.001;
   }
   if(d>=range)continue;
+  nx/=Math.hypot(nx,nz);nz/=Math.hypot(position.x-qx,position.z-qz)||1;
   const influence=(range-d)/range;
-  const strength=5.5*influence*influence/(d+.22);
-  force.x+=(dx/d)*strength;
-  force.z+=(dz/d)*strength;
+  const close=Math.max(0,Math.min(1,(range-d)/Math.max(.1,range-radius)));
+  const normalStrength=5.2*influence*influence/(d+.32);
+  force.x+=nx*normalStrength;force.z+=nz*normalStrength;
+  // Tangent force is local and fades quickly; it is not a wall-following
+  // command. Pick the tangent that points most toward the current target.
+  let tx=-nz,tz=nx;
+  if(tx*goalX+tz*goalZ<0){tx=-tx;tz=-tz}
+  const tangentStrength=2.15*close*close;
+  force.x+=tx*tangentStrength;force.z+=tz*tangentStrength;
  }
  return force;
 }
@@ -312,25 +321,22 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  if(step<=.0001)return false;
  const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null;
  const gx=dx/distance,gz=dz/distance;
- // The target creates an attraction vector; nearby wall objects add their
- // surface-normal repulsion vectors. Their sum IS the steering field.
- const field=vectorFieldRepulsion(position,radius,4.2);
- field.x+=gx*3.8;field.z+=gz*3.8;
- let fl=Math.hypot(field.x,field.z);
- if(fl<.0001){field.set(gx,0,gz);fl=1}
- const fx=field.x/fl,fz=field.z/fl;
- // Follow the field directly whenever possible. If the immediate move is
- // physically blocked, sample short alternatives around the target direction
- // and choose the one most aligned with the combined object field.
+ // The target attraction and each actual facility object's repulsion +
+ // tangent contribution form one combined steering field.
+ const field=vectorFieldRepulsion(position,radius,4.2,target);
+ field.x+=gx*4.4;field.z+=gz*4.4;
+ const fl=Math.hypot(field.x,field.z)||1,fx=field.x/fl,fz=field.z/fl;
  let chosen=null;
- const angles=[0,15,-15,30,-30,45,-45,60,-60,80,-80,105,-105,135,-135,180];
+ // Try the field heading first, then nearby alternatives. The short swept
+ // test validates the real movement step, not a long speculative wall trace.
+ const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
  for(let i=0;i<angles.length;i++){
   const ang=angles[i]*Math.PI/180,c=Math.cos(ang),s=Math.sin(ang);
-  const cx=gx*c-gz*s,cz=gx*s+gz*c;
+  const cx=fx*c-fz*s,cz=fx*s+fz*c;
   if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius))continue;
-  const fieldAlignment=cx*fx+cz*fz;
   const goalProgress=cx*gx+cz*gz;
-  const score=fieldAlignment*1.7+goalProgress*.65;
+  const fieldAlignment=cx*fx+cz*fz;
+  const score=goalProgress*1.35+fieldAlignment*.65-i*.00001;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
  if(!chosen){
@@ -346,7 +352,7 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  }
  if(ud){
   ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);
-  ud.navigationMode='OBJECT_FIELD_STEERING';
+  ud.navigationMode='OBJECT_FIELD_TANGENT_FORCE';
  }
  return true;
 }
