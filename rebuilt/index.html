@@ -260,6 +260,31 @@ function getColliderBounds(collider){
  if(!bounds){bounds=new THREE.Box3().setFromObject(collider);colliderBoundsCache.set(collider,bounds)}
  return bounds;
 }
+function scpMoveWithSurfaceSlide(position,dx,dz,radius){
+ let x=position.x,z=position.z,rx=dx,rz=dz,moved=false;
+ for(let pass=0;pass<3;pass++){
+  const length=Math.hypot(rx,rz);if(length<.0001)break;
+  if(!opticalFlowSegmentBlocked(x,z,x+rx,z+rz,radius)){x+=rx;z+=rz;moved=true;break}
+  let lo=0,hi=1;
+  for(let i=0;i<14;i++){const mid=(lo+hi)*.5;if(opticalFlowSegmentBlocked(x,z,x+rx*mid,z+rz*mid,radius))hi=mid;else lo=mid}
+  const advance=Math.max(0,lo-Math.min(.02/length,.08));
+  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
+  const cx=x+rx*(1-advance),cz=z+rz*(1-advance);let nx=0,nz=0,best=Infinity;
+  for(const collider of colliders){
+   const b=getColliderBounds(collider),minX=b.min.x-radius-.10,maxX=b.max.x+radius+.10,minZ=b.min.z-radius-.10,maxZ=b.max.z+radius+.10;
+   if(cx<minX-.08||cx>maxX+.08||cz<minZ-.08||cz>maxZ+.08)continue;
+   const qx=THREE.MathUtils.clamp(cx,minX,maxX),qz=THREE.MathUtils.clamp(cz,minZ,maxZ);
+   let ax=cx-qx,az=cz-qz,n=Math.hypot(ax,az);
+   if(n<1e-5){const sides=[{d:cx-minX,x:-1,z:0},{d:maxX-cx,x:1,z:0},{d:cz-minZ,x:0,z:-1},{d:maxZ-cz,x:0,z:1}].sort((a,b)=>a.d-b.d);ax=sides[0].x;az=sides[0].z;n=1}
+   const score=Math.hypot(cx-qx,cz-qz);if(score<best){best=score;nx=ax/n;nz=az/n}
+  }
+  if(best===Infinity)break;
+  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*nx+leftZ*nz;
+  if(into<0){rx=leftX-into*nx;rz=leftZ-into*nz}else break;
+ }
+ if(moved){position.x=x;position.z=z}
+ return {moved,dx:x-position.x,dz:z-position.z,x,z};
+}
 function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
  return scpPerlinMove(position,target,dt,speed,radius,velocity,actor);
 }
@@ -365,23 +390,9 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  }
  const wx=memory.x-position.x,wz=memory.z-position.z,wl=Math.hypot(wx,wz);if(wl<.001)return false;
  const vx=wx/wl,vz=wz/wl,move=Math.min(step,wl);
- let moveX=vx*move,moveZ=vz*move;
- if(opticalFlowSegmentBlocked(position.x,position.z,position.x+moveX,position.z+moveZ,radius+.08)){
-  // Validate each axis independently, then recheck the second axis from the
-  // updated position. Try the larger component first, then reverse the order.
-  const canX=Math.abs(moveX)>.00001&&!opticalFlowSegmentBlocked(position.x,position.z,position.x+moveX,position.z,radius+.08);
-  const canZ=Math.abs(moveZ)>.00001&&!opticalFlowSegmentBlocked(position.x,position.z,position.x,position.z+moveZ,radius+.08);
-  const tryOrder=(xFirst)=>{
-   let ax=0,az=0;
-   if(xFirst&&canX){ax=moveX;if(canZ&&!opticalFlowSegmentBlocked(position.x+ax,position.z,position.x+ax,position.z+moveZ,radius+.08))az=moveZ}
-   else if(!xFirst&&canZ){az=moveZ;if(canX&&!opticalFlowSegmentBlocked(position.x,position.z+az,position.x+moveX,position.z+az,radius+.08))ax=moveX}
-   if(Math.abs(ax)+Math.abs(az)<.00001){if(canX)ax=moveX;else if(canZ)az=moveZ}
-   return Math.abs(ax)+Math.abs(az)>.00001?{x:ax,z:az}:null;
-  };
-  const result=tryOrder(Math.abs(moveX)>=Math.abs(moveZ))||tryOrder(Math.abs(moveX)<Math.abs(moveZ));
-  if(!result){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
-  moveX=result.x;moveZ=result.z;
- }
+ const slide=scpMoveWithSurfaceSlide(position,vx*move,vz*move,radius+.08);
+ if(!slide.moved){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
+ const moveX=slide.dx,moveZ=slide.dz;
  const actualLength=Math.hypot(moveX,moveZ);if(actualLength<.0001)return false;
  const actualVx=moveX/actualLength,actualVz=moveZ/actualLength;
  if(velocity)velocity.set(actualVx,0,actualVz);position.x+=moveX;position.z+=moveZ;
