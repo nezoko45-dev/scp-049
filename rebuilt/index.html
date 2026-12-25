@@ -195,9 +195,9 @@ function moveSurvivors(dt,now){
    goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);
   }
   const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
-  if(walking)scpPerlinMove(p,goal,dt,ud.speed,.38,ud.velocity,a);
+  if(walking)scpPerlinMove(p,goal,dt,ud.speed,.38,a);
   p.y=facilityFloorHeight(p.x,p.z,p.y);
-  faceActorAlongMotion(a,ud.velocity,goal,dt);
+  
   const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
   if(!fleeing&&distance<8&&now-ud.lastShot>3000&&boss.mesh){ud.lastShot=now;ud.attackUntil=now+620;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
   ud.walkPhase+=dt*(walking?8:2.2);const stride=walking?Math.sin(ud.walkPhase)*.48:0;const attacking=now<ud.attackUntil&&!fleeing;
@@ -292,8 +292,8 @@ function scpMoveWithSurfaceSlide(position,dx,dz,radius){
  }
  return {moved,dx:x-startX,dz:z-startZ,x,z};
 }
-function scpVectorToVectorMove(position,target,dt,speed,radius,velocity,actor){
- return scpPerlinMove(position,target,dt,speed,radius,velocity,actor);
+function scpVectorToVectorMove(position,target,dt,speed,radius,actor){
+ return scpPerlinMove(position,target,dt,speed,radius,actor);
 }
 function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  const dx=x1-x0,dz=z1-z0,length=Math.hypot(dx,dz);
@@ -407,26 +407,19 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  let lock=ud?ud._sphereEdgeLock:null;
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock={key,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1};if(ud)ud._sphereEdgeLock=lock}
  return lock.side===1?{x:-nz,z:nx}:{x:nz,z:-nx};
-}function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
+}function scpPerlinMove(position,target,dt,speed,radius,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
  const direction=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),step=Math.min(Math.max(0,Math.min(dt,.05))*speed,Math.max(0,dist-.35));
  if(step<=.0001)return false;
- const vx=direction.x,vz=direction.z;
- // NPCs sense nearby colliders with the steering sphere but are not solid bodies.
- position.x+=vx*step;position.z+=vz*step;
- if(velocity)velocity.set(vx,0,vz);
- if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.selectedCandidate=null;actorObject.rotation.y=Math.atan2(vx,vz)}
+ const moveX=direction.x*step,moveZ=direction.z*step;
+ // Directly translate the NPC; no velocity integration or velocity steering.
+ position.x+=moveX;position.z+=moveZ;
+ if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.selectedCandidate=null;actorObject.rotation.y=Math.atan2(direction.x,direction.z)}
  return true;
 }
-function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){return scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject);}
+function curlNoiseMove(position,target,dt,speed,radius,actorObject=null){return scpPerlinMove(position,target,dt,speed,radius,actorObject);}
 
-function faceActorAlongMotion(actor,velocity,target,dt){
- if(!actor)return;
- const dx=velocity&&velocity.lengthSq()>.0001?velocity.x:target.x-actor.position.x;
- const dz=velocity&&velocity.lengthSq()>.0001?velocity.z:target.z-actor.position.z;
- if(dx*dx+dz*dz<.000001)return;
- actor.rotation.y=Math.atan2(dx,dz);
-}
+
 function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
 function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
 function updateSurvivorRespawns(now){for(const a of survivors){if(!a.userData.dead||!a.userData.respawnAt||now<a.userData.respawnAt)continue;const angle=Math.random()*Math.PI*2,radius=11+Math.random()*4,x=camera.position.x+Math.cos(angle)*radius,z=camera.position.z+Math.sin(angle)*radius;updateFacilityChunks(new THREE.Vector3(x,0,z));a.position.set(x,facilityFloorHeight(x,z),z);a.userData.hp=a.userData.maxHp;a.userData.dead=false;a.userData.respawnAt=0;a.userData.lastHit=now;a.userData.lastShot=now;a.userData.lastRegen=now;a.userData.velocity.set(0,0,0);a.visible=true;msg.textContent='SURVIVOR RESPAWNED'}}
@@ -455,9 +448,9 @@ function updateZombies(dt,now){
    let target=targets.find(q=>q.obj===z.target?.obj)||null;
    if(!target){target=targets[0]||{kind:'player',obj:camera};z.target=target}
    const targetPos=target.obj.position,dist=Math.hypot(targetPos.x-p.x,targetPos.z-p.z),attacking=dist<1.45;
-   if(!attacking&&dist>1.05)scpPerlinMove(p,targetPos,dt,1.75,.42,z.velocity,z.mesh);
+   if(!attacking&&dist>1.05)scpPerlinMove(p,targetPos,dt,1.75,.42,z.mesh);
    p.y=facilityFloorHeight(p.x,p.z);
-   faceActorAlongMotion(z.mesh,z.velocity,targetPos,dt);
+   
    if(attacking&&now-z.lastAttack>1050){
     z.lastAttack=now;
     if(target.kind==='player'){
