@@ -394,7 +394,7 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
  let best=null;const boundaryStates=ud?(ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map())):new Map();let boundaryCrossed=false;
  for(const collider of colliders){
   const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),ox=qx-position.x,oz=qz-position.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  const key=collider.uuid||collider.id||collider,intersects=clearance<=0,was=boundaryStates.get(key);
+  const key=collider.uuid||collider.id||collider,intersects=clearance<=5,was=boundaryStates.get(key);
   if(was!==undefined&&was!==intersects)boundaryCrossed=true;
   boundaryStates.set(key,intersects);
   if(clearance>5)continue;
