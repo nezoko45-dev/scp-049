@@ -262,29 +262,10 @@ function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
  }
  return false;
 }
-function scpThreeBehaviorGuidance(position,radius,range=5.4,target=null){
- const repulsion=new THREE.Vector3(),tangent=new THREE.Vector3();
- const gx=target?target.x-position.x:0,gz=target?target.z-position.z:0,gl=Math.hypot(gx,gz)||1,goalX=gx/gl,goalZ=gz/gl;
- for(const collider of colliders){
-  const b=getColliderBounds(collider),minX=b.min.x-radius-.14,maxX=b.max.x+radius+.14,minZ=b.min.z-radius-.14,maxZ=b.max.z+radius+.14;
-  if(position.x<minX-range||position.x>maxX+range||position.z<minZ-range||position.z>maxZ+range)continue;
-  const qx=THREE.MathUtils.clamp(position.x,minX,maxX),qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);
-  let nx=position.x-qx,nz=position.z-qz,d=Math.hypot(nx,nz);
-  if(d>.0001){nx/=d;nz/=d}else{
-   const sides=[{d:position.x-minX,x:-1,z:0},{d:maxX-position.x,x:1,z:0},{d:position.z-minZ,x:0,z:-1},{d:maxZ-position.z,x:0,z:1}].sort((u,v)=>u.d-v.d);
-   nx=sides[0].x;nz=sides[0].z;d=0;
-  }
-  if(d>=range)continue;
-  const influence=(range-d)/range;
-  const normal=1.25*influence*influence;
-  repulsion.x+=nx*normal;repulsion.z+=nz*normal;
-  let tx=-nz,tz=nx;if(tx*goalX+tz*goalZ<0){tx=-tx;tz=-tz}
-  const side=.72*influence*influence;
-  tangent.x+=tx*side;tangent.z+=tz*side;
- }
- const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};
- cap(repulsion,1.35);cap(tangent,.9);
- return {repulsion,tangent};
+function scpThreeBehaviorGuidance(position,radius,range=5.4,target=null,guide=null){
+ const repulsion=new THREE.Vector3(),tangent=new THREE.Vector3(),gx=target?target.x-position.x:0,gz=target?target.z-position.z:0,gl=Math.hypot(gx,gz)||1,goalX=gx/gl,goalZ=gz/gl,direction=guide||{x:goalX,z:goalZ};
+ for(const collider of colliders){const b=getColliderBounds(collider),minX=b.min.x-radius-.14,maxX=b.max.x+radius+.14,minZ=b.min.z-radius-.14,maxZ=b.max.z+radius+.14;if(position.x<minX-range||position.x>maxX+range||position.z<minZ-range||position.z>maxZ+range)continue;const qx=THREE.MathUtils.clamp(position.x,minX,maxX),qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);let nx=position.x-qx,nz=position.z-qz,d=Math.hypot(nx,nz);if(d>.0001){nx/=d;nz/=d}else{const sides=[{d:position.x-minX,x:-1,z:0},{d:maxX-position.x,x:1,z:0},{d:position.z-minZ,x:0,z:-1},{d:maxZ-position.z,x:0,z:1}].sort((u,v)=>u.d-v.d);nx=sides[0].x;nz=sides[0].z;d=0}if(d>=range)continue;const influence=(range-d)/range,normal=1.25*influence*influence;repulsion.x+=nx*normal;repulsion.z+=nz*normal;let tx=-nz,tz=nx;if(tx*direction.x+tz*direction.z<0){tx=-tx;tz=-tz}const side=.72*influence*influence;tangent.x+=tx*side;tangent.z+=tz*side}
+ const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};cap(repulsion,1.35);cap(tangent,.9);return {repulsion,tangent};
 }
 let perlinGizmosEnabled=false;
 const perlinGizmoArrows=new Map();
@@ -307,23 +288,29 @@ document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImm
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const step=Math.min(Math.max(0,distance-.35),speed*Math.max(0,Math.min(dt,.05)));if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,gx=dx/distance,gz=dz/distance;
- const guidance=scpThreeBehaviorGuidance(position,radius,5.4,target);
- const steering={x:gx,z:gz},repulsion=guidance.repulsion,tangent=guidance.tangent;
- const desired={x:steering.x+repulsion.x*.9+tangent.x*.75,z:steering.z+repulsion.z*.9+tangent.z*.75};
- const dl=Math.hypot(desired.x,desired.z)||1;desired.x/=dl;desired.z/=dl;
- let chosen=null;const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
- for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),cx=desired.x*c-desired.z*sn,cz=desired.x*sn+desired.z*c;
-  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+cx*step,position.z+cz*step,radius+.08))continue;
-  const score=(cx*steering.x+cz*steering.z)*1.05+(cx*repulsion.x+cz*repulsion.z)*.72+(cx*tangent.x+cz*tangent.z)*.62-i*.00001;
-  if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
+ const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,gx=dx/distance,gz=dz/distance,steering={x:gx,z:gz};
+ const base=scpThreeBehaviorGuidance(position,radius,5.4,target,null),angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180],now=performance.now();
+ const old=ud?ud._steerMemory:null,same=old&&now-old.time<1400&&old.tx===Math.round(target.x*2)&&old.tz===Math.round(target.z*2),mx=same?old.x:gx,mz=same?old.z:gz;
+ let selected=null;
+ for(let i=0;i<angles.length;i++){const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=gx*c-gz*sn,vz=gx*sn+gz*c;
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+vx*step,position.z+vz*step,radius+.08))continue;
+  const score=vx*gx*1.15+(vx*base.repulsion.x+vz*base.repulsion.z)*.8+(vx*mx+vz*mz)*.48-i*.00001;
+  if(!selected||score>selected.score)selected={x:vx,z:vz,score};
  }
- if(!chosen){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='THREE_BEHAVIOR_BLOCKED';return false}
- if(velocity)velocity.set(chosen.x,0,chosen.z);
- position.x+=chosen.x*step;position.z+=chosen.z*step;
+ if(!selected){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='STEERMEMORY_BLOCKED';return false}
+ const sl=Math.hypot(selected.x,selected.z)||1,remember={x:selected.x/sl,z:selected.z/sl};
+ if(ud)ud._steerMemory={x:remember.x,z:remember.z,time:now,tx:Math.round(target.x*2),tz:Math.round(target.z*2)};
+ const guided=scpThreeBehaviorGuidance(position,radius,5.4,target,remember),desired={x:remember.x+guided.tangent.x*.85,z:remember.z+guided.tangent.z*.85},dl=Math.hypot(desired.x,desired.z)||1;
+ desired.x/=dl;desired.z/=dl;let chosen=null;
+ for(let i=0;i<angles.length;i++){const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=desired.x*c-desired.z*sn,vz=desired.x*sn+desired.z*c;
+  if(opticalFlowSegmentBlocked(position.x,position.z,position.x+vx*step,position.z+vz*step,radius+.08))continue;
+  const score=(vx*remember.x+vz*remember.z)*1.25+(vx*guided.tangent.x+vz*guided.tangent.z)*.9+(vx*guided.repulsion.x+vz*guided.repulsion.z)*.35-i*.00001;
+  if(!chosen||score>chosen.score)chosen={x:vx,z:vz,score};
+ }
+ if(!chosen){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='STEERMEMORY_BLOCKED';return false}
+ if(velocity)velocity.set(chosen.x,0,chosen.z);position.x+=chosen.x*step;position.z+=chosen.z*step;
  if(actorObject){actorObject.rotation.y=Math.atan2(chosen.x,chosen.z);updatePerlinGizmo(actorObject,chosen.x,chosen.z)}
- if(ud){ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);ud.navigationMode='REPULSION_STEERING_TANGENT'}
+ if(ud){ud._steerMemory.x=chosen.x;ud._steerMemory.z=chosen.z;ud._objectFieldHeading=Math.atan2(chosen.x,chosen.z);ud.navigationMode='REPULSION_STEERING_MEMORY_TANGENT'}
  return true;
 }
 // Compatibility alias for any remaining legacy survivor-movement callers.
