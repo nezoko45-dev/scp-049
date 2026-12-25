@@ -318,7 +318,7 @@ function togglePerlinGizmos(){
 }
 
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
-const SCP_CANDIDATE_RANGE=23;
+const SCP_CANDIDATE_RANGE=8;
 let scpCandidateGizmosEnabled=false;
 const scpCandidateGizmoMap=new Map();
 function scpBuildCandidateWaypoint(actor,target,radius){
