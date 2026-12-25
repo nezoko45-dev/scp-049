@@ -326,7 +326,7 @@ function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null
  // Search a wide fan around the combined object-field/tangent direction.
  // The previous narrow fan over-favored direct pursuit and could reject the
  // very sideways motion needed to pass around a wall or doorway.
- const angles=[0,18,-18,36,-36,55,-55,75,-75,95,-95,120,-120,145,-145,180];
+ const angles=[0,-18,18,-36,36,-55,55,-75,75,-95,95,-120,120,-145,145,180];
  let chosen=null;
  for(let i=0;i<angles.length;i++){
   const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
