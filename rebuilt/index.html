@@ -17,9 +17,14 @@
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/PointerLockControls.js';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
+const gameYukaNav={mesh:null,mask:null,version:0};
+function buildGameYukaNav(mask){if(!mask?.geometry?.attributes?.position)return null;mask.updateMatrixWorld(true);const g=mask.geometry,a=g.attributes.position,idx=g.index?.array,polys=[],count=idx?idx.length/3:a.count/3;for(let i=0;i<count;i++){const ids=idx?[idx[i*3],idx[i*3+1],idx[i*3+2]]:[i*3,i*3+1,i*3+2];const pts=ids.map(k=>{const v=new THREE.Vector3().fromBufferAttribute(a,k);mask.localToWorld(v);return v});const area=(pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x);if(Math.abs(area)<1e-7)continue;if(area<0)[pts[1],pts[2]]=[pts[2],pts[1]];const poly=new YUKA.Polygon();poly.fromContour(pts.map(v=>new YUKA.Vector3(v.x,v.y,v.z)));polys.push(poly)}if(!polys.length)return null;const nav=new YUKA.NavMesh();nav.fromPolygons(polys);gameYukaNav.mesh=nav;gameYukaNav.mask=mask;gameYukaNav.version++;return nav}
+function gameYukaWaypoint(root,targetX,targetZ){const nav=gameYukaNav.mesh,p=root?.position;if(!nav||!p||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return null;const ud=root.userData||(root.userData={}),now=performance.now();let c=ud._yukaMaskPath;if(!c||now-c.at>420||Math.hypot(c.tx-targetX,c.tz-targetZ)>1.15||c.version!==gameYukaNav.version){let path=[];try{path=nav.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}c=ud._yukaMaskPath={at:now,tx:targetX,tz:targetZ,version:gameYukaNav.version,path,index:1}}if(!c.path||c.path.length<2)return null;while(c.index<c.path.length-1&&Math.hypot(c.path[c.index].x-p.x,c.path[c.index].z-p.z)<.85)c.index++;const q=c.path[Math.min(c.index,c.path.length-1)];return {x:q.x,z:q.z}}
+
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080d12);scene.fog=new THREE.Fog(0x080d12,18,78);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,120);camera.position.set(0,1.7,13);
@@ -31,7 +36,17 @@ const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wa
 const colliders=[];
 const facilityChunkSize=28,facilityChunkRadius=2,facilityChunks=new Map();
 const scpNavChunkMeshes=new Map();
-function scpRebuildChunkNavMesh(chunk){}
+let scpContinuousNavMask=null;
+function scpRebuildChunkNavMesh(chunk){
+ const chunks=[...facilityChunks.values()];if(!chunks.length)return null;
+ const x0=Math.min(...chunks.map(c=>c.cx))*facilityChunkSize-facilityChunkSize/2,x1=(Math.max(...chunks.map(c=>c.cx))+1)*facilityChunkSize-facilityChunkSize/2;
+ const z0=Math.min(...chunks.map(c=>c.cz))*facilityChunkSize-facilityChunkSize/2,z1=(Math.max(...chunks.map(c=>c.cz))+1)*facilityChunkSize-facilityChunkSize/2;
+ const shape=new THREE.Shape();shape.moveTo(x0,-z0);shape.lineTo(x1,-z0);shape.lineTo(x1,-z1);shape.lineTo(x0,-z1);shape.closePath();
+ for(const collider of colliders){const b=getColliderBounds(collider),l=Math.max(x0,b.min.x-.48),r=Math.min(x1,b.max.x+.48),n=Math.max(z0,b.min.z-.48),f=Math.min(z1,b.max.z+.48);if(r-l<.06||f-n<.06)continue;const h=new THREE.Path();h.moveTo(l,-n);h.lineTo(l,-f);h.lineTo(r,-f);h.lineTo(r,-n);h.closePath();shape.holes.push(h)}
+ const geo=new THREE.ShapeGeometry(shape);
+ if(!scpContinuousNavMask){scpContinuousNavMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false}));scpContinuousNavMask.name='SCP single continuous blue walkable mask';scpContinuousNavMask.rotation.x=-Math.PI/2;scpContinuousNavMask.position.y=.025;Object.assign(scpContinuousNavMask.userData,{navigationOnly:true,noCollision:true,walkableFloor:true});scene.add(scpContinuousNavMask)}else{scpContinuousNavMask.geometry.dispose();scpContinuousNavMask.geometry=geo}
+ scpNavChunkMeshes.clear();scpNavChunkMeshes.set('continuous',scpContinuousNavMask);return buildGameYukaNav(scpContinuousNavMask);
+}
 function scpSnapNpcToNavMesh(object){
  if(!object)return false;
  object.position.y=0;
@@ -90,6 +105,7 @@ function updateFacilityChunks(position){
   const removed=new Set(chunk.objects);for(let i=colliders.length-1;i>=0;i--)if(removed.has(colliders[i]))colliders.splice(i,1);
   facilityChunks.delete(key);
  }
+ scpRebuildChunkNavMesh();
 }
 updateFacilityChunks(camera.position);
 camera.position.y=1.7;
@@ -383,7 +399,7 @@ function ensureSCPSteeringSphere(actor,radius){
 
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
-const npcFloorMaskObjectsNow=()=>{return [...scpNavChunkMeshes.values()].filter(m=>m&&m.geometry);};
+const npcFloorMaskObjectsNow=()=>{return scpContinuousNavMask?.geometry?[scpContinuousNavMask]:[];};
 const npcFloorMaskPointAllowed=(x,z)=>true;
 function npcUpdateFloorMaskSensor(root){
  const ud=root.userData||(root.userData={});
