@@ -491,7 +491,7 @@ function scpBranchRaySteer(actor,targetX,targetZ,radius){
  if(dist<.001)return {x:0,z:0,branch:false};
  const gx=dx/dist,gz=dz/dist;
  // Nearby obstacle bounds guide tangent steering; the visual camera chooses the clearer side.
- const hits=npcVisionObstacleHits(root,colliders.map(c=>{const b=getColliderBounds(c,radius);return {minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z}}));
+ const hits=npcVisionObstacleHits(root,colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z}}),radius);
  let best=null;
  for(const hit of hits){
   const minX=hit.x-hit.halfX,maxX=hit.x+hit.halfX;
