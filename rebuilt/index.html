@@ -399,49 +399,24 @@ function scpSphereEdgeDirection(position,dx,dz,radius,actor){
   if(!best||clearance<best.clearance)best={collider,b,ox,oz,d,clearance};
  }
  if(!best){if(ud)ud._sphereEdgeLock=null;return {x:gx,z:gz}}
- const key=best.collider.uuid||best.collider.id||best.collider,old=ud?ud._sphereEdgeLock:null;
- if(!old||old.key!==key){
-  let nx,nz;if(best.d>.001){nx=-best.ox/best.d;nz=-best.oz/best.d}else{const sides=[{d:position.x-best.b.min.x,x:-1,z:0},{d:best.b.max.x-position.x,x:1,z:0},{d:position.z-best.b.min.z,x:0,z:-1},{d:best.b.max.z-position.z,x:0,z:1}].sort((a,b)=>a.d-b.d);nx=sides[0].x;nz=sides[0].z}
-  let tx=-nz,tz=nx;if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}const ex=tx*.88+gx*.12,ez=tz*.88+gz*.12,en=Math.hypot(ex,ez)||1;
-  if(ud)ud._sphereEdgeLock={key,x:ex/en,z:ez/en,edgeX:position.x+ex/en*.8,edgeZ:position.z+ez/en*.8};
- }
- const lock=ud?ud._sphereEdgeLock:null;return lock?{x:lock.x,z:lock.z}:{x:gx,z:gz};
-}
-function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
+ const key=best.collider.uuid||best.collider.id||best.collider;
+ let nx,nz;
+ if(best.d>.001){nx=-best.ox/best.d;nz=-best.oz/best.d}
+ else{const sides=[{d:position.x-best.b.min.x,x:-1,z:0},{d:best.b.max.x-position.x,x:1,z:0},{d:position.z-best.b.min.z,x:0,z:-1},{d:best.b.max.z-position.z,x:0,z:1}].sort((a,b)=>a.d-b.d);nx=sides[0].x;nz=sides[0].z}
+ let lock=ud?ud._sphereEdgeLock:null;
+ if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock={key,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1};if(ud)ud._sphereEdgeLock=lock}
+ return lock.side===1?{x:-nz,z:nx}:{x:nz,z:-nx};
+}function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
- const sphereDirection=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),sphereDX=sphereDirection.x*dist,sphereDZ=sphereDirection.z*dist,steerTarget={x:position.x+sphereDirection.x*Math.min(.8,dist),z:position.z+sphereDirection.z*Math.min(.8,dist)};
- const step=Math.min(Math.max(0,dist-.35),speed*Math.max(0,Math.min(dt,.05)));if(step<=.0001)return false;
- const ud=actorObject?(actorObject.userData||(actorObject.userData={})):null,now=performance.now();
- let memory=ud?.scpPositionMemory;
- const reached=memory&&Math.hypot(memory.x-position.x,memory.z-position.z)<.32;
- // Candidate coordinates are snapshotted on selection and stay fixed
- // until the actor reaches them; obstruction checks affect movement only.
- if(!memory||reached){
-  const next=actorObject?scpBuildCandidateWaypoint(actorObject,steerTarget,radius):null;
-  if(!next){if(ud)ud.scpPositionMemory=null;const headings=[0,18,-18,36,-36,58,-58,82,-82,110,-110,145,-145,180],base=Math.atan2(sphereDX,sphereDZ);let chosen=null,best=-Infinity;for(const degrees of headings){const a=base+degrees*Math.PI/180,vx=Math.sin(a),vz=Math.cos(a),nx=position.x+vx*step,nz=position.z+vz*step;if(opticalFlowSegmentBlocked(position.x,position.z,nx,nz,radius+.08))continue;const progress=vx*sphereDX/(Math.hypot(sphereDX,sphereDZ)||1)+vz*sphereDZ/(Math.hypot(sphereDX,sphereDZ)||1),score=progress;if(score>best){best=score;chosen={vx,vz}}}if(!chosen){
-   const slide=scpMoveWithSurfaceSlide(position,sphereDX/(Math.hypot(sphereDX,sphereDZ)||1)*step,sphereDZ/(Math.hypot(sphereDX,sphereDZ)||1)*step,radius+.08);
-   if(!slide.moved){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='TARGET_FALLBACK_BLOCKED';return false}
-   const sl=Math.hypot(slide.dx,slide.dz)||1,sx=slide.dx/sl,sz=slide.dz/sl;
-   if(velocity)velocity.set(sx,0,sz);position.x+=slide.dx;position.z+=slide.dz;
-   if(actorObject){actorObject.rotation.y=Math.atan2(sx,sz);updateScpCandidateGizmo(actorObject)}
-   if(ud){ud._objectFieldHeading=Math.atan2(sx,sz);ud.navigationMode='TARGET_FALLBACK_SURFACE_SLIDE'}
-   return true
-  }if(velocity)velocity.set(chosen.vx,0,chosen.vz);position.x+=chosen.vx*step;position.z+=chosen.vz*step;if(actorObject){actorObject.rotation.y=Math.atan2(chosen.vx,chosen.vz);updateScpCandidateGizmo(actorObject)}if(ud){ud._objectFieldHeading=Math.atan2(chosen.vx,chosen.vz);ud.navigationMode='TARGET_FALLBACK_NO_CANDIDATE'}return true;}
-  memory=ud.scpPositionMemory={x:next.x,z:next.z,tx:steerTarget.x,tz:steerTarget.z,time:now};
- }
- const wx=memory.x-position.x,wz=memory.z-position.z,wl=Math.hypot(wx,wz);if(wl<.001)return false;
- const vx=wx/wl,vz=wz/wl,move=Math.min(step,wl);
- const slide=scpMoveWithSurfaceSlide(position,vx*move,vz*move,radius+.08);
- if(!slide.moved){if(velocity)velocity.set(0,0,0);if(ud)ud.navigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false}
- const moveX=slide.dx,moveZ=slide.dz;
- const actualLength=Math.hypot(moveX,moveZ);if(actualLength<.0001)return false;
- const actualVx=moveX/actualLength,actualVz=moveZ/actualLength;
- if(velocity)velocity.set(actualVx,0,actualVz);position.x+=moveX;position.z+=moveZ;
- if(actorObject){actorObject.rotation.y=Math.atan2(actualVx,actualVz);updateScpCandidateGizmo(actorObject)}
- if(ud){ud._objectFieldHeading=Math.atan2(actualVx,actualVz);ud.navigationMode=actualLength<move-.0001?'OBJECT_CANDIDATE_AXIS_SLIDE':'OBJECT_CANDIDATE_MEMORY'}
+ const direction=scpSphereEdgeDirection(position,dx,dz,radius,actorObject),step=Math.min(Math.max(0,Math.min(dt,.05))*speed,Math.max(0,dist-.35));
+ if(step<=.0001)return false;
+ const slide=scpMoveWithSurfaceSlide(position,direction.x*step,direction.z*step,radius+.08);
+ if(!slide.moved){if(velocity)velocity.set(0,0,0);if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.navigationMode='SPHERE_BOUNDARY_BLOCKED'}return false}
+ const length=Math.hypot(slide.dx,slide.dz)||1,vx=slide.dx/length,vz=slide.dz/length;
+ if(velocity)velocity.set(vx,0,vz);position.x+=slide.dx;position.z+=slide.dz;
+ if(actorObject){const ud=actorObject.userData||(actorObject.userData={});ud.scpPositionMemory=null;ud.selectedCandidate=null;actorObject.rotation.y=Math.atan2(vx,vz)}
  return true;
 }
-// Compatibility alias for any remaining legacy survivor-movement callers.
 function curlNoiseMove(position,target,dt,speed,radius,velocity,actorObject=null){return scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject);}
 
 function faceActorAlongMotion(actor,velocity,target,dt){
