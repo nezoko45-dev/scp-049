@@ -261,26 +261,34 @@ function getColliderBounds(collider){
  return bounds;
 }
 function scpMoveWithSurfaceSlide(position,dx,dz,radius){
- const startX=position.x,startZ=position.z;let x=startX,z=startZ,rx=dx,rz=dz,moved=false;
- for(let pass=0;pass<3;pass++){
-  const length=Math.hypot(rx,rz);if(length<.0001)break;
-  if(!opticalFlowSegmentBlocked(x,z,x+rx,z+rz,radius)){x+=rx;z+=rz;moved=true;break}
-  let lo=0,hi=1;
-  for(let i=0;i<14;i++){const mid=(lo+hi)*.5;if(opticalFlowSegmentBlocked(x,z,x+rx*mid,z+rz*mid,radius))hi=mid;else lo=mid}
-  const advance=Math.max(0,lo-Math.min(.02/length,.08));
-  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
-  const cx=x+rx*(1-advance),cz=z+rz*(1-advance);let nx=0,nz=0,best=Infinity;
+ const startX=position.x,startZ=position.z,skin=.012;
+ let x=startX,z=startZ,rx=dx,rz=dz,moved=false;
+ // Kinematic body sweep against facility Box3 colliders; impacts remove only
+ // the inward normal velocity, so the actor keeps sliding along the wall.
+ for(let pass=0;pass<5;pass++){
+  const len=Math.hypot(rx,rz);if(len<.0001)break;
+  let hit=1,hnx=0,hnz=0;
   for(const collider of colliders){
-   const b=getColliderBounds(collider),minX=b.min.x-radius-.10,maxX=b.max.x+radius+.10,minZ=b.min.z-radius-.10,maxZ=b.max.z+radius+.10;
-   if(cx<minX-.08||cx>maxX+.08||cz<minZ-.08||cz>maxZ+.08)continue;
-   const qx=THREE.MathUtils.clamp(cx,minX,maxX),qz=THREE.MathUtils.clamp(cz,minZ,maxZ);
-   let ax=cx-qx,az=cz-qz,n=Math.hypot(ax,az);
-   if(n<1e-5){const sides=[{d:cx-minX,x:-1,z:0},{d:maxX-cx,x:1,z:0},{d:cz-minZ,x:0,z:-1},{d:maxZ-cz,x:0,z:1}].sort((a,b)=>a.d-b.d);ax=sides[0].x;az=sides[0].z;n=1}
-   const score=Math.hypot(cx-qx,cz-qz);if(score<best){best=score;nx=ax/n;nz=az/n}
+   const box=getColliderBounds(collider),minX=box.min.x-radius-.10,maxX=box.max.x+radius+.10,minZ=box.min.z-radius-.10,maxZ=box.max.z+radius+.10;
+   if(x>minX&&x<maxX&&z>minZ&&z<maxZ){
+    const sides=[{d:x-minX,nx:-1,nz:0},{d:maxX-x,nx:1,nz:0},{d:z-minZ,nx:0,nz:-1},{d:maxZ-z,nx:0,nz:1}].sort((u,v)=>u.d-v.d);
+    x+=sides[0].nx*(sides[0].d+skin);z+=sides[0].nz*(sides[0].d+skin);moved=true;
+   }
+   let tx0=-Infinity,tx1=Infinity,tz0=-Infinity,tz1=Infinity,nx=0,nz=0;
+   if(Math.abs(rx)<1e-9){if(x<=minX||x>=maxX)continue}
+   else{const u=(minX-x)/rx,v=(maxX-x)/rx;tx0=Math.min(u,v);tx1=Math.max(u,v);nx=rx>0?-1:1}
+   if(Math.abs(rz)<1e-9){if(z<=minZ||z>=maxZ)continue}
+   else{const u=(minZ-z)/rz,v=(maxZ-z)/rz;tz0=Math.min(u,v);tz1=Math.max(u,v)}
+   const enter=Math.max(tx0,tz0),leave=Math.min(tx1,tz1);
+   if(enter<0||enter>leave||enter>hit||enter>1||leave<0)continue;
+   if(tx0>tz0){hnx=nx;hnz=0}else{hnx=0;hnz=rz>0?-1:1}
+   hit=enter;
   }
-  if(best===Infinity)break;
-  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*nx+leftZ*nz;
-  if(into<0){rx=leftX-into*nx;rz=leftZ-into*nz}else break;
+  if(hit>=1){x+=rx;z+=rz;moved=true;break}
+  const advance=Math.max(0,hit-Math.min(skin/len,.08));
+  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
+  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*hnx+leftZ*hnz;
+  if(into<0){rx=leftX-into*hnx;rz=leftZ-into*hnz}else break;
  }
  return {moved,dx:x-startX,dz:z-startZ,x,z};
 }
