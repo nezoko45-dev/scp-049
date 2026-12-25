@@ -28,6 +28,37 @@ const flashlight=new THREE.SpotLight(0xe4f0ff,0,32,Math.PI/7,.35,1.4);camera.add
 const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wallMat=new THREE.MeshStandardMaterial({color:0x596168,roughness:.9}),darkMat=new THREE.MeshStandardMaterial({color:0x171d22,roughness:1});
 const colliders=[];
 const facilityChunkSize=28,facilityChunkRadius=2,facilityChunks=new Map();
+const scpNavChunkMeshes=new Map(),scpNavRaycaster=new THREE.Raycaster();let scpNavVisible=true;
+function scpRebuildChunkNavMesh(chunk){
+ const {cx,cz}=chunk,size=facilityChunkSize,half=size/2,ox=cx*size,oz=cz*size,x0=ox-half,z0=oz-half,x1=ox+half,z1=oz+half,cuts=[];
+ for(const collider of colliders){
+  const b=new THREE.Box3().setFromObject(collider);
+  if(b.max.y<-.02||b.min.y>2.8||b.max.x<x0||b.min.x>x1||b.max.z<z0||b.min.z>z1)continue;
+  const minX=Math.max(x0,b.min.x-.42),maxX=Math.min(x1,b.max.x+.42),minZ=Math.max(z0,b.min.z-.42),maxZ=Math.min(z1,b.max.z+.42);
+  if(minX<maxX&&minZ<maxZ)cuts.push({minX,maxX,minZ,maxZ});
+ }
+ const xs=[...new Set([x0,x1,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b),holes=[],active=new Map();
+ for(let i=0;i<xs.length-1;i++){
+  const ax=xs[i],bx=xs[i+1];if(bx-ax<1e-5)continue;
+  const spans=cuts.filter(b=>b.minX<bx-1e-5&&b.maxX>ax+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];
+  for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}
+  const next=new Map();for(const [az,bz] of merged){const k=az.toFixed(5)+','+bz.toFixed(5),prior=active.get(k);if(prior){prior.maxX=bx;next.set(k,prior)}else{const rect={minX:ax,maxX:bx,minZ:az,maxZ:bz};holes.push(rect);next.set(k,rect)}}
+  active.clear();for(const [k,v] of next)active.set(k,v);
+ }
+ const shape=new THREE.Shape();shape.moveTo(0,0);shape.lineTo(size,0);shape.lineTo(size,-size);shape.lineTo(0,-size);shape.closePath();
+ for(const b of holes){const h=new THREE.Path();h.moveTo(b.minX-x0,-(b.minZ-z0));h.lineTo(b.minX-x0,-(b.maxZ-z0));h.lineTo(b.maxX-x0,-(b.maxZ-z0));h.lineTo(b.maxX-x0,-(b.minZ-z0));h.closePath();shape.holes.push(h)}
+ const geo=new THREE.ShapeGeometry(shape),old=scpNavChunkMeshes.get(chunk.cx+','+chunk.cz);
+ if(old){scene.remove(old);old.geometry.dispose()}
+ const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:scpNavVisible?.14:0,depthWrite:false}));
+ mesh.name='SCP049_Rebuilt_Blue_Clipped_NavMesh_'+chunk.cx+'_'+chunk.cz;mesh.rotation.x=-Math.PI/2;mesh.position.set(x0,0,z0);mesh.userData.navigationFloorMask=true;mesh.frustumCulled=false;scene.add(mesh);scpNavChunkMeshes.set(chunk.cx+','+chunk.cz,mesh);
+}
+function scpSnapNpcToNavMesh(object){
+ if(!object)return false;
+ scpNavRaycaster.set(new THREE.Vector3(object.position.x,24,object.position.z),new THREE.Vector3(0,-1,0));
+ const hit=scpNavRaycaster.intersectObjects([...scpNavChunkMeshes.values()],false)[0];if(!hit)return false;
+ object.position.y=hit.point.y;object.userData=object.userData||{};object.userData.lastNavFloorHit={x:hit.point.x,y:hit.point.y,z:hit.point.z};return true;
+}
+
 
 function scpPerlinNoise(x,z,seed){const hash=(ix,iz)=>{let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295},fade=t=>t*t*t*(t*(t*6-15)+10),grad=(ix,iz,dx,dz)=>{const a=hash(ix,iz)*Math.PI*2;return Math.cos(a)*dx+Math.sin(a)*dz},ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),c=grad(ix,iz+1,fx,fz-1),d=grad(ix+1,iz+1,fx-1,fz-1),ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142}
 function facilityFloorHeight(){return 0}
@@ -69,6 +100,7 @@ function buildFacilityChunk(cx,cz){
  const light=new THREE.PointLight(0x9bbbd4,9,17);light.position.set(ox,3.35,oz);scene.add(light);chunk.objects.push(light);
  const fixture=new THREE.Mesh(new THREE.BoxGeometry(2.2,.12,.4),new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.1}));
  fixture.position.set(ox,3.85,oz);scene.add(fixture);chunk.objects.push(fixture);
+ scpRebuildChunkNavMesh(chunk);
 }
 function updateFacilityChunks(position){
  const cx=Math.floor(position.x/facilityChunkSize),cz=Math.floor(position.z/facilityChunkSize);
@@ -76,6 +108,7 @@ function updateFacilityChunks(position){
  for(const [key,chunk] of facilityChunks){
   if(Math.abs(chunk.cx-cx)<=facilityChunkRadius+1&&Math.abs(chunk.cz-cz)<=facilityChunkRadius+1)continue;
   for(const object of chunk.objects)scene.remove(object);
+  const navMesh=scpNavChunkMeshes.get(key);if(navMesh){scene.remove(navMesh);navMesh.geometry.dispose();scpNavChunkMeshes.delete(key)}
   const removed=new Set(chunk.objects);for(let i=colliders.length-1;i>=0;i--)if(removed.has(colliders[i]))colliders.splice(i,1);
   facilityChunks.delete(key);
  }
@@ -284,7 +317,7 @@ function togglePerlinGizmos(){
  for(const arrow of perlinGizmoArrows.values())arrow.visible=perlinGizmosEnabled;
 }
 
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
+document.addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat){scpNavVisible=!scpNavVisible;for(const mesh of scpNavChunkMeshes.values())mesh.material.opacity=scpNavVisible?.14:0}if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function scpPerlinMove(position,target,dt,speed,radius,velocity,actorObject=null){
  const dx=target.x-position.x,dz=target.z-position.z,distance=Math.hypot(dx,dz);if(distance<.001)return false;
  const step=Math.min(Math.max(0,distance-.35),speed*Math.max(0,Math.min(dt,.05)));if(step<=.0001)return false;
@@ -400,7 +433,7 @@ function finish(victory){dead=!victory;won=victory;controls.unlock();document.qu
 addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<3000)return;lastShot=now;const targets=[...(boss.mesh?[{kind:'boss',obj:boss.mesh,root:boss.ai}]:[]),...zombies.map(z=>({kind:'zombie',obj:z.mesh,root:z.mesh}))];let hit=null,nearest=8;for(const target of targets){const p=target.root.position,d=Math.hypot(p.x-camera.position.x,p.z-camera.position.z);if(d<nearest){nearest=d;hit=target}}if(!hit){msg.textContent='OUT OF REACH';return}if(hit.kind==='boss'){boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='MELEE HIT — SCP-049';if(boss.hp<=0)finish(true)}else{const z=zombies.find(v=>v.mesh===hit.obj);if(z){z.hp-=50;msg.textContent='MELEE HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}}}); 
 
 function tick(now){
-requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){updatePlayerRespawn(now);updateSurvivorRespawns(now);movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
+requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){updatePlayerRespawn(now);updateSurvivorRespawns(now);movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);scpSnapNpcToNavMesh(boss.ai);for(const a of survivors)if(a.userData.hp>0)scpSnapNpcToNavMesh(a);for(const z of zombies)scpSnapNpcToNavMesh(z.mesh);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
 requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
