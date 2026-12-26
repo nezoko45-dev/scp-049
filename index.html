@@ -477,7 +477,7 @@ function alignActorMeshesToGround(root,visual=root){
  const correction=groundY-box.min.y;
  if(Math.abs(correction)>.0001)root.position.y+=correction;
 }
-function finish(victory){dead=!victory;won=victory;controls.unlock();document.querySelector('#menu').style.display='grid';document.querySelector('#card').innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE CAUGHT')+'</h1><p>'+(victory?'The containment wing is secure.':'SCP-049 has reached you.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
+function finish(victory){if(victory){won=true;msg.textContent='SCP-049 DEFEATED';return}dead=false;player.hp=100;player.stamina=100;camera.position.set(0,1.7,12);msg.textContent='YOU RESPAWNED — KEEP GOING';}
 addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<650)return;lastShot=now;const p=boss.ai.position,dx=p.x-camera.position.x,dz=p.z-camera.position.z,d=Math.hypot(dx,dz),forward=new THREE.Vector3();controls.getDirection(forward);forward.y=0;forward.normalize();const toward=new THREE.Vector3(dx,0,dz).normalize();if(d>2.4||forward.dot(toward)<.35){msg.textContent='SCP-049 OUT OF MELEE RANGE';return}boss.hp=Math.max(0,boss.hp-50);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='MELEE HIT — SCP-049';if(boss.hp<=0)finish(true)}); 
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){const on=objectRayGizmos.toggle();msg.textContent=on?'OBJECT-TO-NPC RAYS · ON':'OBJECT-TO-NPC RAYS · OFF'}});
 function tick(now){
