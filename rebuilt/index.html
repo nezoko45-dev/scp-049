@@ -140,6 +140,8 @@ function moveActor(actor,target,speed,dt,radius=.42){
  else{delete actor.userData.route;actor.userData.moving=false;return false}
  actor.rotation.y=Math.atan2(dx,dz);actor.userData.moving=true;return true;
 }
+// Survivors deliberately use the exact same three-Vector3 route planner and collision movement as infected NPCs.
+function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
 function fallbackHuman(kind){
  const g=new THREE.Group(),skin=makeMaterial(kind==="scp"?0xb8a58f:0x849080),cloth=makeMaterial(kind==="scp"?0x17191d:kind==="zombie"?0x29312c:0x435766),dark=makeMaterial(0x171b1d);
  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(kind==="scp"?.35:.29,kind==="scp"?1.05:.72,4,9),cloth);torso.position.y=1.15;g.add(torso);
@@ -224,8 +226,8 @@ function updateNPCs(dt,now){
   if(s.userData.hp<35){s.userData.flee=true;s.userData.hp=Math.min(s.userData.maxHp,s.userData.hp+dt);if(now-s.userData.regenAt>1000)s.userData.regenAt=now}
   else s.userData.flee=false;
   s.userData.attacking=false;const dx=s.position.x-boss.position.x,dz=s.position.z-boss.position.z,d=Math.hypot(dx,dz);
-  if(s.userData.flee){const len=d||1;moveActor(s,{x:s.position.x+dx/len*5,z:s.position.z+dz/len*5},2.6,dt,.4)}
-  else if(d>2.3)moveActor(s,boss.position,1.8,dt,.4);
+  if(s.userData.flee){const len=d||1;moveSurvivor(s,{x:s.position.x+dx/len*5,z:s.position.z+dz/len*5},2.6,dt)}
+  else if(d>2.3)moveSurvivor(s,boss.position,1.8,dt);
   else{s.userData.moving=false;s.userData.attacking=true;if(now-s.userData.lastAttack>950){s.userData.lastAttack=now;hitActor(boss,8)}}
  }
  for(const z of zombies){if(z.userData.hp<=0)continue;
