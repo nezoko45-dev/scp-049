@@ -13,25 +13,8 @@
 <body>
 <div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT BUILD</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. This is a separate rebuilt page; the original game page is unchanged.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · G ray gizmos · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
 <div id="hud"><div id="top"><div>LAST SHIFT / SCP-049</div><div id="stats">HP 100 · STAMINA 100</div></div><div id="bossbar"><div id="bossfill"></div></div><div id="cross"></div><div id="message"></div></div>
-<script>
-// Never hide the start screen until the game module confirms it started.
-// Surface startup failures on-screen instead of leaving a blank page.
-(function(){
- const menu=document.getElementById("menu"),error=document.getElementById("error");
- function showStartupError(message){
-  menu.style.display="grid";
-  error.textContent="GAME STARTUP ERROR: "+String(message||"Unknown error").slice(0,1200);
- }
- window.addEventListener("error",e=>showStartupError(e.message||e.error?.message||"A script failed to load."));
- window.addEventListener("unhandledrejection",e=>showStartupError(e.reason?.stack||e.reason?.message||e.reason));
- document.getElementById("start").addEventListener("click",function(){
-  window.__scpStartRequested=true;
-  error.textContent="Starting game…";
-  window.dispatchEvent(new Event("scp-start-request"));
- });
- window.__scpShowStartupError=showStartupError;
-})();
-</script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
@@ -54,29 +37,6 @@ const scene=new THREE.Scene();scene.background=new THREE.Color(0x080d12);scene.f
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,120);camera.position.set(0,1.7,13);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
 const controls=new PointerLockControls(camera,renderer.domElement);
-let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;
-const startMenu=document.querySelector('#menu'),startButton=document.querySelector('#start');
-function beginRequestedGame(){
- if(started)return;
- if(!renderer?.domElement?.isConnected){
-  window.__scpShowStartupError?.('The WebGL renderer was not created. Check browser graphics/WebGL support.');
-  return;
- }
- started=true;
- startMenu.style.display='none';
- try{controls.lock()}
- catch(error){
-  started=false;
-  startMenu.style.display='grid';
-  document.querySelector('#error').textContent='Mouse lock was blocked: '+(error?.message||error)+'. Click START SHIFT again.';
- }
-}
-addEventListener('scp-start-request',beginRequestedGame);
-// The click may happen before this module finishes loading. Replay the latched request.
-if(window.__scpStartRequested)beginRequestedGame();
-controls.addEventListener('lock',()=>{startMenu.style.display='none'});
-controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)startMenu.style.display='grid'});
-renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&!won&&!controls.isLocked){try{controls.lock()}catch(error){}}});
 scene.add(new THREE.HemisphereLight(0xa9c5dc,0x24201c,1.2));const lamp=new THREE.DirectionalLight(0xffe4c2,.75);lamp.position.set(8,15,4);scene.add(lamp);
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,32,Math.PI/7,.35,1.4);camera.add(flashlight);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);
 const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wallMat=new THREE.MeshStandardMaterial({color:0x596168,roughness:.9}),darkMat=new THREE.MeshStandardMaterial({color:0x171d22,roughness:1});
@@ -156,9 +116,6 @@ function updateFacilityChunks(position){
 }
 updateFacilityChunks(camera.position);
 camera.position.y=1.7;
-// Render the initialized scene immediately; do not wait for remote GLB model downloads.
-function renderSceneFrame(){renderer.render(scene,camera);requestAnimationFrame(renderSceneFrame)}
-requestAnimationFrame(renderSceneFrame);
 const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:15000,max:15000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
 const loader=new GLTFLoader();
 const assetUrl=name=>new URL('../'+name,import.meta.url).href;
@@ -300,7 +257,8 @@ if(boss.mesh){
 if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
 spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}});addEventListener('keyup',e=>keys[e.code]=false);
-const msg=document.querySelector('#message');
+let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;const msg=document.querySelector('#message');
+document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
 const colliderBoundsCache=new WeakMap();
 function getColliderBounds(collider){
  let bounds=colliderBoundsCache.get(collider);
@@ -676,7 +634,7 @@ function finish(victory){dead=!victory;won=victory;controls.unlock();document.qu
 addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<3000)return;lastShot=now;const targets=[...(boss.mesh?[{kind:'boss',obj:boss.mesh,root:boss.ai}]:[]),...zombies.map(z=>({kind:'zombie',obj:z.mesh,root:z.mesh}))];let hit=null,nearest=8;for(const target of targets){const p=target.root.position,d=Math.hypot(p.x-camera.position.x,p.z-camera.position.z);if(d<nearest){nearest=d;hit=target}}if(!hit){msg.textContent='OUT OF REACH';return}if(hit.kind==='boss'){boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='MELEE HIT — SCP-049';if(boss.hp<=0)finish(true)}else{const z=zombies.find(v=>v.mesh===hit.obj);if(z){z.hp-=50;msg.textContent='MELEE HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}}}); 
 
 function tick(now){
-requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){updatePlayerRespawn(now);updateSurvivorRespawns(now);movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);scpSnapNpcToNavMesh(boss.ai);for(const a of survivors)if(a.userData.hp>0)scpSnapNpcToNavMesh(a);for(const z of zombies)scpSnapNpcToNavMesh(z.mesh);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}}
+requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){updatePlayerRespawn(now);updateSurvivorRespawns(now);movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);scpSnapNpcToNavMesh(boss.ai);for(const a of survivors)if(a.userData.hp>0)scpSnapNpcToNavMesh(a);for(const z of zombies)scpSnapNpcToNavMesh(z.mesh);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
 requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
 function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
