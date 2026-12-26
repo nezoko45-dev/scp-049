@@ -14,8 +14,23 @@
 <div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT BUILD</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. This is a separate rebuilt page; the original game page is unchanged.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · G ray gizmos · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
 <div id="hud"><div id="top"><div>LAST SHIFT / SCP-049</div><div id="stats">HP 100 · STAMINA 100</div></div><div id="bossbar"><div id="bossfill"></div></div><div id="cross"></div><div id="message"></div></div>
 <script>
-// Keep the Start Shift click responsive even if the ES module is delayed.
-document.getElementById("start").addEventListener("click",function(){window.__scpStartRequested=true;document.getElementById("menu").style.display="none";window.dispatchEvent(new Event("scp-start-request"));});
+// Never hide the start screen until the game module confirms it started.
+// Surface startup failures on-screen instead of leaving a blank page.
+(function(){
+ const menu=document.getElementById("menu"),error=document.getElementById("error");
+ function showStartupError(message){
+  menu.style.display="grid";
+  error.textContent="GAME STARTUP ERROR: "+String(message||"Unknown error").slice(0,1200);
+ }
+ window.addEventListener("error",e=>showStartupError(e.message||e.error?.message||"A script failed to load."));
+ window.addEventListener("unhandledrejection",e=>showStartupError(e.reason?.stack||e.reason?.message||e.reason));
+ document.getElementById("start").addEventListener("click",function(){
+  window.__scpStartRequested=true;
+  error.textContent="Starting game…";
+  window.dispatchEvent(new Event("scp-start-request"));
+ });
+ window.__scpShowStartupError=showStartupError;
+})();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
@@ -43,7 +58,7 @@ const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'low-pow
 const controls=new PointerLockControls(camera,renderer.domElement);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;
 const startMenu=document.querySelector('#menu'),startButton=document.querySelector('#start');
-addEventListener('scp-start-request',()=>{started=true;startMenu.style.display='none';try{controls.lock()}catch(error){document.querySelector('#error').textContent='Mouse lock was blocked. Click the game view to enable mouse look.'}});
+addEventListener('scp-start-request',()=>{if(!renderer?.domElement?.isConnected){window.__scpShowStartupError?.('The WebGL renderer was not created. Check browser graphics/WebGL support.');return;}started=true;startMenu.style.display='none';try{controls.lock()}catch(error){startMenu.style.display='grid';document.querySelector('#error').textContent='Mouse lock was blocked: '+(error?.message||error)+'. Click START SHIFT again.'}});
 controls.addEventListener('lock',()=>{startMenu.style.display='none'});
 controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)startMenu.style.display='grid'});
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&!won&&!controls.isLocked){try{controls.lock()}catch(error){}}});
