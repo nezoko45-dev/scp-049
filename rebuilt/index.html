@@ -102,8 +102,8 @@ function routeTarget(actor,target,radius=.42){
    if(segmentClear(p.x,p.z,target.x,target.z,[o]))continue;
    const cx=(o.minX+o.maxX)/2,cz=(o.minZ+o.maxZ)/2,hx=(o.maxX-o.minX)/2,hz=(o.maxZ-o.minZ)/2;
    const forward=Math.abs(fx)*hx+Math.abs(fz)*hz,side=Math.abs(px)*hx+Math.abs(pz)*hz;
-   for(const scale of [1,1.25,1.55,1.9])for(const sign of [-1,1]){
-    const clearance=1.35*scale,offset=side+clearance;
+   for(const scale of [1,1.6,2.4,3.4,5.0])for(const sign of [-1,1]){
+    const clearance=(radius+.22)*scale,offset=side+clearance;
     const nodes=[new THREE.Vector3(cx-fx*(forward+clearance)+px*sign*offset,p.y,cz-fz*(forward+clearance)+pz*sign*offset),new THREE.Vector3(cx+px*sign*offset,p.y,cz+pz*sign*offset),new THREE.Vector3(cx+fx*(forward+clearance)+px*sign*offset,p.y,cz+fz*(forward+clearance)+pz*sign*offset)];
     if(!nodes.every(n=>pointClear(n.x,n.z,obstacles)))continue;
     if(!segmentClear(p.x,p.z,nodes[0].x,nodes[0].z,obstacles)||!segmentClear(nodes[0].x,nodes[0].z,nodes[1].x,nodes[1].z,obstacles)||!segmentClear(nodes[1].x,nodes[1].z,nodes[2].x,nodes[2].z,obstacles))continue;
