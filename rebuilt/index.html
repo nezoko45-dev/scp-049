@@ -32,8 +32,6 @@
  window.__scpShowStartupError=showStartupError;
 })();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
@@ -58,7 +56,24 @@ const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'low-pow
 const controls=new PointerLockControls(camera,renderer.domElement);
 let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;
 const startMenu=document.querySelector('#menu'),startButton=document.querySelector('#start');
-addEventListener('scp-start-request',()=>{if(!renderer?.domElement?.isConnected){window.__scpShowStartupError?.('The WebGL renderer was not created. Check browser graphics/WebGL support.');return;}started=true;startMenu.style.display='none';try{controls.lock()}catch(error){startMenu.style.display='grid';document.querySelector('#error').textContent='Mouse lock was blocked: '+(error?.message||error)+'. Click START SHIFT again.'}});
+function beginRequestedGame(){
+ if(started)return;
+ if(!renderer?.domElement?.isConnected){
+  window.__scpShowStartupError?.('The WebGL renderer was not created. Check browser graphics/WebGL support.');
+  return;
+ }
+ started=true;
+ startMenu.style.display='none';
+ try{controls.lock()}
+ catch(error){
+  started=false;
+  startMenu.style.display='grid';
+  document.querySelector('#error').textContent='Mouse lock was blocked: '+(error?.message||error)+'. Click START SHIFT again.';
+ }
+}
+addEventListener('scp-start-request',beginRequestedGame);
+// The click may happen before this module finishes loading. Replay the latched request.
+if(window.__scpStartRequested)beginRequestedGame();
 controls.addEventListener('lock',()=>{startMenu.style.display='none'});
 controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)startMenu.style.display='grid'});
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&!won&&!controls.isLocked){try{controls.lock()}catch(error){}}});
