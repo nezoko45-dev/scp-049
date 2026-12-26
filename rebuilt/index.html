@@ -224,8 +224,8 @@ function updateNPCs(dt,now){
   if(s.userData.hp<35){s.userData.flee=true;s.userData.hp=Math.min(s.userData.maxHp,s.userData.hp+dt);if(now-s.userData.regenAt>1000)s.userData.regenAt=now}
   else s.userData.flee=false;
   s.userData.attacking=false;const dx=s.position.x-boss.position.x,dz=s.position.z-boss.position.z,d=Math.hypot(dx,dz);
-  if(s.userData.flee){const len=d||1;moveActor(s,{x:s.position.x+dx/len*5,z:s.position.z+dz/len*5},2.6,dt,.38)}
-  else if(d>2.3)moveActor(s,boss.position,1.8,dt,.38);
+  if(s.userData.flee){const len=d||1;moveActor(s,{x:s.position.x+dx/len*5,z:s.position.z+dz/len*5},2.6,dt,.4)}
+  else if(d>2.3)moveActor(s,boss.position,1.8,dt,.4);
   else{s.userData.moving=false;s.userData.attacking=true;if(now-s.userData.lastAttack>950){s.userData.lastAttack=now;hitActor(boss,8)}}
  }
  for(const z of zombies){if(z.userData.hp<=0)continue;
