@@ -179,6 +179,7 @@ function playerMove(dt){
   if(collisionFree(nx,camera.position.z,.4))camera.position.x=nx;
   if(collisionFree(camera.position.x,nz,.4))camera.position.z=nz;
  }
+ player.root.position.set(camera.position.x,0,camera.position.z);
 }
 function updateNPCs(dt,now){
  const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0).map(s=>({obj:s,kind:"survivor"}))];
