@@ -189,7 +189,7 @@ function alignVisualFeetToGround(a){
 }
 function updateActorAnimation(a,dt){a.mixer?.update(dt);alignVisualFeetToGround(a);if(!a.actions)return;const wanted=a.userData.attacking?"attack":a.userData.moving?"walk":"idle",next=a.actions[wanted]||a.actions.idle||a.actions.walk;if(next&&next!==a.currentAction){next.reset().fadeIn(.16).play();a.currentAction?.fadeOut(.16);a.currentAction=next}}
 function hitActor(a,damage){a.userData.hp=Math.max(0,a.userData.hp-damage);if(a===boss){bossFill.style.width=(a.userData.hp/a.userData.maxHp*100)+"%";if(a.userData.hp<=0)finish(true)}}
-function finish(victory){if(dead||won)return;dead=!victory;won=victory;controls.unlock();menu.style.display="grid";document.getElementById("card").innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE OVERRUN')+'</h1><p>'+(victory?'The containment wing is secure.':'The facility has fallen.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
+function finish(victory){if(dead||won)return;if(victory){won=true;say('SCP-049 DEFEATED');return}dead=false;player.hp=100;player.stamina=100;player.infectionStartedAt=0;camera.position.set(0,1.7,12);player.root.position.set(0,0,12);say('YOU RESPAWNED — KEEP GOING');}
 function playerMove(dt){
  if(!controls?.isLocked||!started||dead||won)return;
  const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0),sprinting=(keys.ShiftLeft||keys.ShiftRight)&&player.stamina>0&&forward>0;
