@@ -171,7 +171,7 @@ function updateActorAnimation(a,dt){a.mixer?.update(dt);if(!a.actions)return;con
 function hitActor(a,damage){a.userData.hp=Math.max(0,a.userData.hp-damage);if(a===boss){bossFill.style.width=(a.userData.hp/a.userData.maxHp*100)+"%";if(a.userData.hp<=0)finish(true)}}
 function finish(victory){if(dead||won)return;dead=!victory;won=victory;controls.unlock();menu.style.display="grid";document.getElementById("card").innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE OVERRUN')+'</h1><p>'+(victory?'The containment wing is secure.':'The facility has fallen.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
 function playerMove(dt){
- if(!controls.isLocked||!started||dead||won)return;
+ if(!controls?.isLocked||!started||dead||won)return;
  const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0),sprinting=(keys.ShiftLeft||keys.ShiftRight)&&player.stamina>0&&forward>0;
  player.stamina=Math.max(0,Math.min(100,player.stamina+(sprinting?-31:20)*dt));
  const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3(dir.z,0,-dir.x),v=new THREE.Vector3(dir.x*forward+right.x*side,0,dir.z*forward+right.z*side);
@@ -206,7 +206,7 @@ function updateNPCs(dt,now){
  zombies=zombies.filter(z=>{if(z.userData.hp<=0){scene.remove(z);return false}return true});
 }
 function shoot(){
- if(!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<320)return;lastShot=now;
+ if(!controls?.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<320)return;lastShot=now;
  shotRay.setFromCamera({x:0,y:0},camera);
  const targets=[boss,...survivors.filter(s=>s.userData.hp>0),...zombies.filter(z=>z.userData.hp>0)],meshes=[];
  for(const a of targets)if(a.visual)a.visual.traverse(o=>{if(o.isMesh)meshes.push(o)});
