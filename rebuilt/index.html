@@ -91,25 +91,20 @@ function routeTarget(actor,target,radius=.42){
  const obstacles=getObstacles(actor,radius);
  if(segmentClear(p.x,p.z,target.x,target.z,obstacles)){delete ud.route;updateNodeGizmo(actor,[]);return target}
  let route=ud.route;
- if(route&&route.index<3&&route.nodes.every(n=>n&&n.isVector3)&&!segmentClear(p.x,p.z,target.x,target.z,obstacles)){
-  const node=route.nodes[route.index];if(Math.hypot(node.x-p.x,node.z-p.z)<.3)route.index++;
+ if(route&&route.index<3&&route.nodes?.every(n=>n&&n.isVector3)){
+  while(route.index<3&&Math.hypot(route.nodes[route.index].x-p.x,route.nodes[route.index].z-p.z)<.3)route.index++;
   if(route.index<3&&segmentClear(p.x,p.z,route.nodes[route.index].x,route.nodes[route.index].z,obstacles)){updateNodeGizmo(actor,route.nodes);return route.nodes[route.index]}
   delete ud.route;route=null;
  }
  if(!route){
-  const fx=dx/dist,fz=dz/dist,px=-fz,pz=fx,pad=radius+.42;let best=null,bestScore=Infinity;
+  const fx=dx/dist,fz=dz/dist,px=-fz,pz=fx;let best=null,bestScore=Infinity;
   for(const o of obstacles){
-   // Only obstacles that intersect the direct target segment can start a detour.
    if(segmentClear(p.x,p.z,target.x,target.z,[o]))continue;
    const cx=(o.minX+o.maxX)/2,cz=(o.minZ+o.maxZ)/2,hx=(o.maxX-o.minX)/2,hz=(o.maxZ-o.minZ)/2;
    const forward=Math.abs(fx)*hx+Math.abs(fz)*hz,side=Math.abs(px)*hx+Math.abs(pz)*hz;
-   for(const sign of [-1,1]){
-    const offset=side+pad;
-    const nodes=[
-     new THREE.Vector3(cx-fx*(forward+pad)+px*sign*offset,p.y,cz-fz*(forward+pad)+pz*sign*offset),
-     new THREE.Vector3(cx+px*sign*offset,p.y,cz+pz*sign*offset),
-     new THREE.Vector3(cx+fx*(forward+pad)+px*sign*offset,p.y,cz+fz*(forward+pad)+pz*sign*offset)
-    ];
+   for(const scale of [1,1.25,1.55,1.9])for(const sign of [-1,1]){
+    const clearance=1.35*scale,offset=side+clearance;
+    const nodes=[new THREE.Vector3(cx-fx*(forward+clearance)+px*sign*offset,p.y,cz-fz*(forward+clearance)+pz*sign*offset),new THREE.Vector3(cx+px*sign*offset,p.y,cz+pz*sign*offset),new THREE.Vector3(cx+fx*(forward+clearance)+px*sign*offset,p.y,cz+fz*(forward+clearance)+pz*sign*offset)];
     if(!nodes.every(n=>pointClear(n.x,n.z,obstacles)))continue;
     if(!segmentClear(p.x,p.z,nodes[0].x,nodes[0].z,obstacles)||!segmentClear(nodes[0].x,nodes[0].z,nodes[1].x,nodes[1].z,obstacles)||!segmentClear(nodes[1].x,nodes[1].z,nodes[2].x,nodes[2].z,obstacles))continue;
     const score=Math.hypot(nodes[0].x-p.x,nodes[0].z-p.z)+Math.hypot(nodes[2].x-target.x,nodes[2].z-target.z);
