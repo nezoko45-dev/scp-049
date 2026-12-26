@@ -250,9 +250,10 @@ function meleeAttack(){
  hitActor(boss,50);say("MELEE HIT — SCP-049");
 }
 function resize(){if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
-function frame(){
+let lastFrame=performance.now();function frame(){
  requestAnimationFrame(frame);if(!renderer)return;
- const dt=Math.min(.04,clock.getDelta()),now=performance.now();
+ const now=performance.now();if(now-lastFrame<1000/30)return;lastFrame=now;
+ const dt=Math.min(.05,clock.getDelta());
  if(started&&!dead&&!won&&controls.isLocked){streamChunks();playerMove(dt);updateNPCs(dt,now);
   if(now-lastZombieWave>23000&&zombies.filter(z=>z.userData.hp>0).length<MAX_INFECTED_SPAWNS){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=11+Math.random()*6;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
   stats.textContent="HP "+Math.ceil(player.hp)+" · STAMINA "+Math.floor(player.stamina)+" · SURVIVORS "+survivors.filter(s=>s.userData.hp>0).length+" · INFECTED "+zombies.length;
