@@ -161,7 +161,7 @@ function setVisual(actor,model,clips,kind,height){
  const idle=actor.actions.idle||actor.actions.walk||actor.actions.other;if(idle){idle.play();actor.currentAction=idle}}
 }
 function actorRoot(name,x,z){const a=new THREE.Group();a.name=name;a.position.set(x,0,z);a.userData={route:null,moving:false};scene.add(a);return a}
-function makeSurvivor(i){const a=actorRoot("Survivor_"+(i+1),[-5,5,-8,8][i],[-4,-4,5,5][i]);a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
+function makeSurvivor(i){const a=actorRoot("Survivor_"+(i+1),[-5,5,-8,8][i],[-4,-4,5,5][i]);a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
 function spawnZombie(x,z){const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
 function selectTarget(actor,pool,now){
  const ud=actor.userData;if(ud.target&&now<ud.targetUntil&&pool.some(t=>t.obj===ud.target))return ud.target;
@@ -188,7 +188,14 @@ function updateNPCs(dt,now){
  if(bossTarget){const d=Math.hypot(bossTarget.position.x-boss.position.x,bossTarget.position.z-boss.position.z);
   if(d>1.65)moveActor(boss,bossTarget.position,3.0,dt,.48);else{boss.userData.moving=false;boss.userData.attacking=true;if(now-boss.userData.lastAttack>2800){boss.userData.lastAttack=now;if(bossTarget===player.root){player.hp=Math.max(0,player.hp-22);say("SCP-049 STRUCK YOU");if(player.hp<=0)finish(false)}else{bossTarget.userData.hp=Math.max(0,bossTarget.userData.hp-24);say("A SURVIVOR WAS ATTACKED")}}}
  }
- for(const s of survivors){if(s.userData.hp<=0)continue;
+ for(const s of survivors){
+  if(s.userData.infectionStartedAt&&!s.userData.infected&&now-s.userData.infectionStartedAt>=5000){
+   s.userData.infected=true;s.userData.hp=0;const ix=s.position.x,iz=s.position.z;
+   if(s.userData.nodeGizmo)scene.remove(s.userData.nodeGizmo);scene.remove(s);
+   const infected=spawnZombie(ix,iz);infected.name="Infected_Survivor_"+(survivors.indexOf(s)+1);
+   say("A SURVIVOR HAS TURNED — THEIR INFECTED SELF IS LOOSE!",3000);continue;
+  }
+  if(s.userData.hp<=0)continue;
   if(s.userData.hp<35){s.userData.flee=true;s.userData.hp=Math.min(s.userData.maxHp,s.userData.hp+dt);if(now-s.userData.regenAt>1000)s.userData.regenAt=now}
   else s.userData.flee=false;
   s.userData.attacking=false;const dx=s.position.x-boss.position.x,dz=s.position.z-boss.position.z,d=Math.hypot(dx,dz);
@@ -200,7 +207,7 @@ function updateNPCs(dt,now){
   const zPool=pool.filter(t=>t.obj===player.root||t.obj.userData.hp>0),target=selectTarget(z,zPool,now);z.userData.attacking=false;
   if(target){const d=Math.hypot(target.position.x-z.position.x,target.position.z-z.position.z);
    if(d>1.25)moveActor(z,target.position,2.15,dt,.4);
-   else{z.userData.moving=false;z.userData.attacking=true;if(now-z.userData.lastAttack>1050){z.userData.lastAttack=now;if(target===player.root){player.hp=Math.max(0,player.hp-9);say("AN INFECTED ATTACKED YOU");if(player.hp<=0)finish(false)}else target.userData.hp=Math.max(0,target.userData.hp-12)}}
+   else{z.userData.moving=false;z.userData.attacking=true;if(now-z.userData.lastAttack>1050){z.userData.lastAttack=now;if(target===player.root){player.hp=Math.max(0,player.hp-9);say("AN INFECTED ATTACKED YOU");if(player.hp<=0)finish(false)}else{if(!target.userData.infectionStartedAt){target.userData.infectionStartedAt=now;say("SURVIVOR INFECTED — TURNING IN 5 SECONDS",2200)}target.userData.hp=Math.max(0,target.userData.hp-12)}}}
   }
  }
  for(const a of [boss,...survivors,...zombies])updateActorAnimation(a,dt);
