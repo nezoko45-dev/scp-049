@@ -162,13 +162,15 @@ function setVisual(actor,model,clips,kind,height){
 }
 function actorRoot(name,x,z){const a=new THREE.Group();a.name=name;a.position.set(x,0,z);a.userData={route:null,moving:false};scene.add(a);return a}
 function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){const a=actorRoot("Survivor_"+(i+1),x,z);a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
-function spawnZombie(x,z){const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
+const MAX_INFECTED=8;
+function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?1:0),0);if(living>=MAX_INFECTED){say("INFECTED SPAWN CAP REACHED ("+MAX_INFECTED+")",1800);return null}const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
 function selectTarget(actor,pool,now){
  const ud=actor.userData;if(ud.target&&now<ud.targetUntil&&pool.some(t=>t.obj===ud.target))return ud.target;
  const choices=pool.filter(t=>t.obj!==ud.target).sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
  const pick=choices[0]||pool[0];ud.target=pick?.obj||null;ud.targetUntil=pick?now+11000:0;return ud.target;
 }
-function updateActorAnimation(a,dt){a.mixer?.update(dt);if(a.visual){bounds.setFromObject(a.visual);const feetOffset=bounds.min.y-a.position.y;if(Number.isFinite(feetOffset)&&Math.abs(feetOffset)>.0001)a.visual.position.y-=feetOffset}if(!a.actions)return;const wanted=a.userData.attacking?"attack":a.userData.moving?"walk":"idle",next=a.actions[wanted]||a.actions.idle||a.actions.walk;if(next&&next!==a.currentAction){next.reset().fadeIn(.16).play();a.currentAction?.fadeOut(.16);a.currentAction=next}}
+function alignVisualFeetToGround(a){if(!a.visual)return;a.visual.updateMatrixWorld(true);bounds.setFromObject(a.visual);const correction=a.position.y-bounds.min.y;if(Number.isFinite(correction)&&Math.abs(correction)>.00001){a.visual.position.y+=correction;a.visual.updateMatrixWorld(true)}}
+function updateActorAnimation(a,dt){a.mixer?.update(dt);alignVisualFeetToGround(a);if(!a.actions)return;const wanted=a.userData.attacking?"attack":a.userData.moving?"walk":"idle",next=a.actions[wanted]||a.actions.idle||a.actions.walk;if(next&&next!==a.currentAction){next.reset().fadeIn(.16).play();a.currentAction?.fadeOut(.16);a.currentAction=next}}
 function hitActor(a,damage){a.userData.hp=Math.max(0,a.userData.hp-damage);if(a===boss){bossFill.style.width=(a.userData.hp/a.userData.maxHp*100)+"%";if(a.userData.hp<=0)finish(true)}}
 function finish(victory){if(dead||won)return;dead=!victory;won=victory;controls.unlock();menu.style.display="grid";document.getElementById("card").innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE OVERRUN')+'</h1><p>'+(victory?'The containment wing is secure.':'The facility has fallen.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
 function playerMove(dt){
@@ -190,7 +192,7 @@ function updateNPCs(dt,now){
  }
  if(player.infectionStartedAt&&now-player.infectionStartedAt>=5000){
   const px=camera.position.x,pz=camera.position.z;
-  spawnZombie(px,pz).name="Infected_Player";
+  const infectedPlayer=spawnZombie(px,pz);if(infectedPlayer)infectedPlayer.name="Infected_Player";
   camera.position.set(0,1.7,12);player.root.position.set(0,0,12);
   player.hp=100;player.stamina=100;player.infectionStartedAt=0;
   say("YOU TURNED — YOUR INFECTED SELF IS LOOSE. YOU HAVE RESPAWNED!",3500);
@@ -199,7 +201,7 @@ function updateNPCs(dt,now){
   if(s.userData.infectionStartedAt&&!s.userData.infected&&now-s.userData.infectionStartedAt>=5000){
    s.userData.infected=true;s.userData.hp=0;const ix=s.position.x,iz=s.position.z,index=survivors.indexOf(s);
    if(s.userData.nodeGizmo)scene.remove(s.userData.nodeGizmo);scene.remove(s);
-   const infected=spawnZombie(ix,iz);infected.name="Infected_Survivor_"+(index+1);
+   const infected=spawnZombie(ix,iz);if(infected)infected.name="Infected_Survivor_"+(index+1);
    const replacement=makeSurvivor(index);survivors[index]=replacement;
    say("SURVIVOR TURNED — INFECTED REMAINS, REPLACEMENT DEPLOYED!",3000);continue;
   }
@@ -239,7 +241,7 @@ function frame(){
  requestAnimationFrame(frame);if(!renderer)return;
  const dt=Math.min(.04,clock.getDelta()),now=performance.now();
  if(started&&!dead&&!won&&controls.isLocked){streamChunks();playerMove(dt);updateNPCs(dt,now);
-  if(now-lastZombieWave>23000&&zombies.length<8){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=11+Math.random()*6;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
+  if(now-lastZombieWave>23000&&zombies.filter(z=>z.userData.hp>0).length<MAX_INFECTED){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=11+Math.random()*6;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
   stats.textContent="HP "+Math.ceil(player.hp)+" · STAMINA "+Math.floor(player.stamina)+" · SURVIVORS "+survivors.filter(s=>s.userData.hp>0).length+" · INFECTED "+zombies.length;
   if(now>lastMessage)message.textContent="";
  }
