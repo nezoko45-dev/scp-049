@@ -197,9 +197,9 @@ function moveSurvivors(dt,now){
   }
   const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
   if(walking){
-   const candidateGoal=npcObjectVectorNodeTarget(a,goal.x,goal.z,.38,colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z}}),'box');
+   const obstacleSource=colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z,_collider:c}});const candidateGoal=npcObjectVectorNodeTarget(a,goal.x,goal.z,.38,obstacleSource,'box');
    const gx=candidateGoal.x-p.x,gz=candidateGoal.z-p.z,gd=Math.hypot(gx,gz),step=Math.min(ud.speed*Math.min(Math.max(dt,0),.05),gd);
-   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,gx/gd*step,gz/gd*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz);a.userData.navigationMode=candidateGoal.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE'}}
+   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,gx/gd*step,gz/gd*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz);a.userData.navigationMode=candidateGoal.blocked?'THREE_VECTOR3_OBSTACLE_ROUTE':'DIRECT_CHASE'}}
   }
   p.y=facilityFloorHeight(p.x,p.z,p.y);
   
@@ -763,13 +763,14 @@ addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcObjectVectorGiz
 // flank in three stages, then return to live target tracking as soon as clear.
 function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box'){
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
- if(!p||!ud)return {x:targetX,z:targetZ,blocked:false};
+ if(!p||!ud||!Number.isFinite(targetX)||!Number.isFinite(targetZ)||!Number.isFinite(p.x)||!Number.isFinite(p.z))return {x:Number.isFinite(targetX)?targetX:(p?.x||0),z:Number.isFinite(targetZ)?targetZ:(p?.z||0),blocked:false};
  const pad=Math.max(.12,radius||.4)+.22;
  const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
  const collides=(x,z,o)=>shape==='box'?x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius:Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
  const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
  const clearSegment=(x1,z1,x2,z2)=>{const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(length/.18));for(let i=1;i<=steps;i++){const t=i/steps;if(!clearPoint(x1+(x2-x1)*t,z1+(z2-z1)*t))return false}return true};
  const nearby=items.filter(o=>{const cx=shape==='box'?(o.minX+o.maxX)*.5:o.x,cz=shape==='box'?(o.minZ+o.maxZ)*.5:o.z;const qx=shape==='box'?THREE.MathUtils.clamp(p.x,o.minX,o.maxX):cx,qz=shape==='box'?THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ):cz;return Math.hypot(p.x-qx,p.z-qz)<=8});
+ const obstacleKey=o=>o?._collider||[o.minX,o.maxX,o.minZ,o.maxZ].join(':');
  const directClear=clearSegment(p.x,p.z,targetX,targetZ);
  if(directClear){delete ud._npcObjectVectorRoute;ud._npcObjectVectorDiagnostics={blocked:false,nearby:nearby.length,nodes:[]};npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);return {x:targetX,z:targetZ,blocked:false}}
  const dx=targetX-p.x,dz=targetZ-p.z,length=Math.hypot(dx,dz)||1,fx=dx/length,fz=dz/length,px=-fz,pz=fx;
@@ -787,7 +788,7 @@ function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box
   ];
  };
  let route=ud._npcObjectVectorRoute;
- if(!route||!nearby.includes(route.obstacleRef)||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){
+ if(!route||!nearby.some(o=>obstacleKey(o)===route.obstacleKey)||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){
   route=null;
   let chosen=null,chosenScore=Infinity;
   for(const obstacle of nearby){
@@ -800,7 +801,7 @@ function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box
     if(score<chosenScore){chosenScore=score;chosen={obstacle,nodes:trial}}
    }
   }
-  if(chosen)route=ud._npcObjectVectorRoute={obstacleRef:chosen.obstacle,nodes:chosen.nodes,index:0};
+  if(chosen)route=ud._npcObjectVectorRoute={obstacleKey:obstacleKey(chosen.obstacle),nodes:chosen.nodes,index:0};
  }
  if(route){
   while(route.index<3){const node=route.nodes[route.index];if(Math.hypot(node.x-p.x,node.z-p.z)>.24)break;route.index++}
