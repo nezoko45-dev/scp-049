@@ -1,894 +1,276 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SCP-049: LAST SHIFT — REBUILT</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05080b;color:#eee;font:14px system-ui}canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 5px #000}#top{display:flex;justify-content:space-between;padding:18px;font-weight:700;letter-spacing:.08em}#cross{position:absolute;left:50%;top:50%;width:9px;height:9px;border:1px solid #fff;border-radius:50%;transform:translate(-50%,-50%)}#message{position:absolute;bottom:12%;width:100%;text-align:center;color:#ffd29d;font-size:18px}#bossbar{position:absolute;top:68px;left:50%;transform:translateX(-50%);width:min(420px,70vw);height:10px;border:1px solid #aaa;background:#171717}#bossfill{height:100%;width:100%;background:#a43a35}#menu{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#030609eF;text-align:center}#card{width:min(560px,92vw);padding:30px;background:#111820;border:1px solid #47515b;border-radius:10px}h1{margin:8px 0 12px;letter-spacing:.06em}button{padding:13px 26px;font-weight:800;background:#c69b6b;border:0;border-radius:3px;cursor:pointer}#hint{opacity:.75;line-height:1.7}#error{color:#ff8989;white-space:pre-wrap}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05080b;color:#e8edf0;font:14px system-ui}canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 5px #000}#top{display:flex;justify-content:space-between;gap:16px;padding:16px 20px;font-weight:800;letter-spacing:.07em}#stats{max-width:55vw;text-align:right;line-height:1.55}#cross{position:absolute;left:50%;top:50%;width:10px;height:10px;border:1px solid #fff;border-radius:50%;transform:translate(-50%,-50%);opacity:.9}#message{position:absolute;bottom:12%;width:100%;padding:0 16px;text-align:center;color:#ffd29d;font-size:18px;font-weight:700}#bossbar{position:absolute;top:62px;left:50%;transform:translateX(-50%);width:min(440px,68vw);height:11px;border:1px solid #9aa4aa;background:#171b1e}#bossfill{height:100%;width:100%;background:#a43a35;transition:width .12s}#menu{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:radial-gradient(ellipse at center,#18232c 0%,#030609 75%);text-align:center}#card{width:min(600px,92vw);padding:32px 28px;background:#101820;border:1px solid #47545e;border-radius:10px;box-shadow:0 20px 80px #000a}h1{margin:8px 0 12px;letter-spacing:.07em;font-size:clamp(25px,5vw,38px)}#sub{color:#c1cbd1;line-height:1.65}#hint{opacity:.78;line-height:1.9;font-size:13px}button{padding:14px 30px;font-weight:900;letter-spacing:.08em;background:#c69b6b;color:#16120e;border:0;border-radius:3px;cursor:pointer}button:disabled{opacity:.5;cursor:wait}#status{min-height:24px;color:#a9c3d4;margin-top:14px;white-space:pre-wrap;overflow-wrap:anywhere}#error{color:#ff8989}#vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse,transparent 48%,#0007 100%);opacity:.45}
 </style>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three/addons/utils/SkeletonUtils.js":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/SkeletonUtils.js"}}
-</script>
 </head>
 <body>
-<div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT BUILD</small><h1>SCP-049: LAST SHIFT</h1><p>Escape the facility and take down SCP-049. This is a separate rebuilt page; the original game page is unchanged.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · G ray gizmos · Left click fire</p><button id="start">START SHIFT</button><p id="error"></p></div></div>
-<div id="hud"><div id="top"><div>LAST SHIFT / SCP-049</div><div id="stats">HP 100 · STAMINA 100</div></div><div id="bossbar"><div id="bossfill"></div></div><div id="cross"></div><div id="message"></div></div>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
-<script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
-import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
-import {PointerLockControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/PointerLockControls.js';
-import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
-
-function gameYukaMergeRects(rects){
- const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
- for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}
- return out;
-}
-
-const gameYukaNav={mesh:null,mask:null,version:0};
-function buildGameYukaNav(mask){if(!mask?.geometry?.attributes?.position)return null;mask.updateMatrixWorld(true);const g=mask.geometry,a=g.attributes.position,idx=g.index?.array,polys=[],count=idx?idx.length/3:a.count/3;for(let i=0;i<count;i++){const ids=idx?[idx[i*3],idx[i*3+1],idx[i*3+2]]:[i*3,i*3+1,i*3+2];const pts=ids.map(k=>{const v=new THREE.Vector3().fromBufferAttribute(a,k);mask.localToWorld(v);return v});const area=(pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x);if(Math.abs(area)<1e-7)continue;if(area>0)[pts[1],pts[2]]=[pts[2],pts[1]];const poly=new YUKA.Polygon();poly.fromContour(pts.map(v=>new YUKA.Vector3(v.x,v.y,v.z)));polys.push(poly)}if(!polys.length)return null;const nav=new YUKA.NavMesh();nav.fromPolygons(polys);gameYukaNav.mesh=nav;gameYukaNav.mask=mask;gameYukaNav.version++;return nav}
-function gameYukaWaypoint(root,targetX,targetZ){const nav=gameYukaNav.mesh,p=root?.position;if(!nav||!p||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return null;const ud=root.userData||(root.userData={}),now=performance.now();let c=ud._yukaMaskPath;if(!c||now-c.at>420||Math.hypot(c.tx-targetX,c.tz-targetZ)>1.15||c.version!==gameYukaNav.version){let path=[];try{path=nav.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}c=ud._yukaMaskPath={at:now,tx:targetX,tz:targetZ,version:gameYukaNav.version,path,index:1}}if(!c.path||c.path.length<2)return null;while(c.index<c.path.length-1&&Math.hypot(c.path[c.index].x-p.x,c.path[c.index].z-p.z)<.85)c.index++;const q=c.path[Math.min(c.index,c.path.length-1)];return {x:q.x,z:q.z}}
-
-
-const scene=new THREE.Scene();scene.background=new THREE.Color(0x080d12);scene.fog=new THREE.Fog(0x080d12,18,78);
-const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,120);camera.position.set(0,1.7,13);
-const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
-const controls=new PointerLockControls(camera,renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xa9c5dc,0x24201c,1.2));const lamp=new THREE.DirectionalLight(0xffe4c2,.75);lamp.position.set(8,15,4);scene.add(lamp);
-const flashlight=new THREE.SpotLight(0xe4f0ff,0,32,Math.PI/7,.35,1.4);camera.add(flashlight);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);
-const floorMat=new THREE.MeshStandardMaterial({color:0x343b40,roughness:.92}),wallMat=new THREE.MeshStandardMaterial({color:0x596168,roughness:.9}),darkMat=new THREE.MeshStandardMaterial({color:0x171d22,roughness:1});
-const colliders=[];
-const facilityChunkSize=28,facilityChunkRadius=2,facilityChunks=new Map();
-const scpNavChunkMeshes=new Map();
-let scpContinuousNavMask=null;
-function scpRebuildChunkNavMesh(chunk){
- const chunks=[...facilityChunks.values()];if(!chunks.length)return null;
- const x0=Math.min(...chunks.map(c=>c.cx))*facilityChunkSize-facilityChunkSize/2,x1=(Math.max(...chunks.map(c=>c.cx))+1)*facilityChunkSize-facilityChunkSize/2;
- const z0=Math.min(...chunks.map(c=>c.cz))*facilityChunkSize-facilityChunkSize/2,z1=(Math.max(...chunks.map(c=>c.cz))+1)*facilityChunkSize-facilityChunkSize/2;
- const shape=new THREE.Shape();shape.moveTo(x0,-z0);shape.lineTo(x1,-z0);shape.lineTo(x1,-z1);shape.lineTo(x0,-z1);shape.closePath();
- const rects=colliders.map(collider=>{const b=getColliderBounds(collider);return {minX:Math.max(x0,b.min.x-.48),maxX:Math.min(x1,b.max.x+.48),minZ:Math.max(z0,b.min.z-.48),maxZ:Math.min(z1,b.max.z+.48)}}).filter(b=>b.maxX-b.minX>.06&&b.maxZ-b.minZ>.06);for(const b of gameYukaMergeRects(rects)){const h=new THREE.Path();h.moveTo(b.minX,-b.minZ);h.lineTo(b.minX,-b.maxZ);h.lineTo(b.maxX,-b.maxZ);h.lineTo(b.maxX,-b.minZ);h.closePath();shape.holes.push(h)}
- const geo=new THREE.ShapeGeometry(shape);
- if(!scpContinuousNavMask){scpContinuousNavMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false}));scpContinuousNavMask.visible=false;scpContinuousNavMask.name='SCP single continuous blue walkable mask';scpContinuousNavMask.rotation.x=-Math.PI/2;scpContinuousNavMask.position.y=.025;Object.assign(scpContinuousNavMask.userData,{navigationOnly:true,noCollision:true,walkableFloor:true});scene.add(scpContinuousNavMask)}else{scpContinuousNavMask.geometry.dispose();scpContinuousNavMask.geometry=geo}
- scpNavChunkMeshes.clear();scpNavChunkMeshes.set('continuous',scpContinuousNavMask);return buildGameYukaNav(scpContinuousNavMask);
-}
-function scpSnapNpcToNavMesh(object){
- if(!object)return false;
- object.position.y=0;
- object.userData=object.userData||{};
- object.userData.lastNavFloorHit={x:object.position.x,y:0,z:object.position.z};
- return true;
-}
-
-
-function facilityFloorHeight(){return 0}
-function facilityHash(x,z,salt=0){let n=Math.imul(x+374761393,668265263)^Math.imul(z+1442695041,2246822519)^salt;n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
-function facilityWall(chunk,x,z,w,d,h=4){
- const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),wallMat);m.position.set(x,h/2,z);scene.add(m);colliders.push(m);chunk.objects.push(m);return m;
-}
-function buildFacilityChunk(cx,cz){
- const key=cx+','+cz;if(facilityChunks.has(key))return;
- const chunk={objects:[],cx,cz};facilityChunks.set(key,chunk);
- const size=facilityChunkSize,half=size/2,ox=cx*size,oz=cz*size;
- const slab=new THREE.Mesh(new THREE.BoxGeometry(size,.22,size),floorMat);slab.position.set(ox,-.12,oz);scene.add(slab);chunk.objects.push(slab);
- // Wide centered doorways keep every generated wing connected to its neighbors.
- const gap=5.2,segment=(size-gap)/2;
- // Build the four chunk edges as paired wall sections, leaving a centered doorway.
- const along=(size-gap)/2;
+<div id="menu"><div id="card"><small>CONTAINMENT BREACH // REBUILT</small><h1>SCP-049: LAST SHIFT</h1><p id="sub">The containment wing has fallen. Search the facility, survive the infected, protect the survivors, and stop SCP-049.</p><p id="hint">WASD move · Mouse look · SHIFT sprint · F flashlight · G obstacle-node gizmos · Left click fire · ESC pause</p><button id="start" disabled>LOADING GAME ENGINE…</button><div id="status">Preparing the 3D renderer…</div><div id="error"></div></div></div>
+<div id="hud"><div id="top"><div>LAST SHIFT / SCP-049</div><div id="stats">HP 100 · STAMINA 100</div></div><div id="bossbar"><div id="bossfill"></div></div><div id="cross"></div><div id="message"></div></div><div id="vignette"></div>
+<script>
+(function(){
+"use strict";
+const menu=document.getElementById("menu"),button=document.getElementById("start"),status=document.getElementById("status"),errorBox=document.getElementById("error");
+const stats=document.getElementById("stats"),message=document.getElementById("message"),bossFill=document.getElementById("bossfill");
+let ready=false,started=false,dead=false,won=false,paused=false,THREE,PointerLockControls,GLTFLoader,cloneSkeleton,scene,camera,renderer,controls,clock;
+let player,boss,zombies=[],survivors=[],colliders=[],chunks=new Map(),showNodes=false,keys=Object.create(null),flashlight,lastShot=0,lastMessage=0,shotRay;
+const assetRoot=new URL("../",location.href);
+function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
+window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
+window.addEventListener("unhandledrejection",e=>{if(!started)showError(e.reason)});
+function say(s,ms=1800){message.textContent=s;lastMessage=performance.now()+ms}
+function makeMaterial(color,roughness=0.9,extra={}){return new THREE.MeshStandardMaterial(Object.assign({color,roughness},extra))}
+function boxMesh(w,h,d,mat,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);scene.add(m);return m}
+function addCollider(mesh){mesh.updateMatrixWorld(true);colliders.push(mesh);return mesh}
+const floorMatHolder={};
+function chunkHash(x,z,s=0){let n=Math.imul(x+374761393,668265263)^Math.imul(z+1442695041,2246822519)^s;n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
+function addWall(chunk,x,z,w,d,h=4){const m=boxMesh(w,h,d,wallMat,x,h/2,z);m.userData.chunkKey=chunk.key;chunk.objects.push(m);addCollider(m);return m}
+let floorMat,wallMat,trimMat,propMats;
+const CHUNK=32,RADIUS=2;
+function buildChunk(cx,cz){
+ const key=cx+","+cz;if(chunks.has(key))return;
+ const chunk={key,cx,cz,objects:[]};chunks.set(key,chunk);
+ const ox=cx*CHUNK,oz=cz*CHUNK,half=CHUNK/2,gap=6,part=(CHUNK-gap)/2;
+ const floor=boxMesh(CHUNK,.28,CHUNK,floorMat,ox,-.16,oz);floor.userData.chunkKey=key;chunk.objects.push(floor);
+ // Wide aligned doorways connect all streamed sectors.
  for(const side of [-1,1]){
-  const edgeX=ox+side*half;
-  facilityWall(chunk,edgeX,oz-(gap/2+along/2),.65,along);
-  facilityWall(chunk,edgeX,oz+(gap/2+along/2),.65,along);
-  const edgeZ=oz+side*half;
-  facilityWall(chunk,ox-(gap/2+along/2),edgeZ,along,.65);
-  facilityWall(chunk,ox+(gap/2+along/2),edgeZ,along,.65);
+  addWall(chunk,ox+side*half,oz-(gap/2+part/2),.5,part,4.2);
+  addWall(chunk,ox+side*half,oz+(gap/2+part/2),.5,part,4.2);
+  addWall(chunk,ox-(gap/2+part/2),oz+side*half,part,.5,4.2);
+  addWall(chunk,ox+(gap/2+part/2),oz+side*half,part,.5,4.2);
  }
- // One optional interior divider per chunk, always with a broad opening.
- const seed=facilityHash(cx,cz,91);
- if(seed>.28){
-  const offset=(facilityHash(cx,cz,17)-.5)*5;
-  const opening=5.4,part=(size-opening)/2;
-  if(seed>.64){
-   facilityWall(chunk,ox+offset,oz-half+part/2,.55,part);
-   facilityWall(chunk,ox+offset,oz+half-part/2,.55,part);
-  }else{
-   facilityWall(chunk,ox-half+part/2,oz+offset,part,.55);
-   facilityWall(chunk,ox+half-part/2,oz+offset,part,.55);
+ const seed=chunkHash(cx,cz,71);
+ if(seed>.34){
+  const offset=(chunkHash(cx,cz,13)-.5)*7,opening=6.2,segment=(CHUNK-opening)/2;
+  if(seed>.66){addWall(chunk,ox+offset,oz-half+segment/2,.55,segment,3.8);addWall(chunk,ox+offset,oz+half-segment/2,.55,segment,3.8)}
+  else{addWall(chunk,ox-half+segment/2,oz+offset,segment,.55,3.8);addWall(chunk,ox+half-segment/2,oz+offset,segment,.55,3.8)}
+ }
+ // Occasional crates and cabinets are the obstacles the NPCs route around.
+ for(let i=0;i<3;i++){
+  if(chunkHash(cx*7+i,cz*11-i,109)>.52)continue;
+  const px=ox+(chunkHash(cx+i,cz,211)-.5)*19,pz=oz+(chunkHash(cx,cz+i,307)-.5)*19;
+  if(Math.hypot(px-camera.position.x,pz-camera.position.z)<8)continue;
+  const w=1.2+chunkHash(cx,cz+i,401)*1.2,d=1.2+chunkHash(cx+i,cz,503)*1.1,h=1.1+chunkHash(cx+i,cz+i,601)*1.3;
+  const m=boxMesh(w,h,d,propMats[i%propMats.length],px,h/2,pz);m.userData.chunkKey=key;chunk.objects.push(m);addCollider(m);
+ }
+ const lamp=new THREE.PointLight(0x9bbbd4,7,18);lamp.position.set(ox,3.25,oz);lamp.userData.chunkKey=key;scene.add(lamp);chunk.objects.push(lamp);
+ const fixture=boxMesh(2.4,.12,.55,makeMaterial(0x9cbad0,.45,{emissive:0x45687c,emissiveIntensity:1}),ox,3.85,oz);fixture.userData.chunkKey=key;chunk.objects.push(fixture);
+}
+function streamChunks(){
+ const cx=Math.floor(camera.position.x/CHUNK),cz=Math.floor(camera.position.z/CHUNK);
+ for(let x=cx-RADIUS;x<=cx+RADIUS;x++)for(let z=cz-RADIUS;z<=cz+RADIUS;z++)buildChunk(x,z);
+ for(const [key,c] of chunks){if(Math.abs(c.cx-cx)<=RADIUS+1&&Math.abs(c.cz-cz)<=RADIUS+1)continue;
+  const gone=new Set(c.objects);for(const o of c.objects){scene.remove(o);if(o.geometry)o.geometry.dispose()}
+  colliders=colliders.filter(o=>!gone.has(o));chunks.delete(key);
+ }
+}
+const bounds=new THREE.Box3();
+function getObstacles(root,radius=0.45){
+ const out=[];for(const mesh of colliders){if(!mesh.visible)continue;mesh.updateMatrixWorld();bounds.setFromObject(mesh);
+  if(bounds.max.y<-.05||bounds.min.y>2.8)continue;
+  if(bounds.max.x<root.position.x-10||bounds.min.x>root.position.x+10||bounds.max.z<root.position.z-10||bounds.min.z>root.position.z+10)continue;
+  out.push({minX:bounds.min.x-radius,maxX:bounds.max.x+radius,minZ:bounds.min.z-radius,maxZ:bounds.max.z+radius,key:mesh.uuid});
+ }return out;
+}
+function segmentClear(ax,az,bx,bz,obstacles){
+ const dx=bx-ax,dz=bz-az,steps=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.22));
+ for(let i=1;i<=steps;i++){const t=i/steps,x=ax+dx*t,z=az+dz*t;if(obstacles.some(o=>x>o.minX&&x<o.maxX&&z>o.minZ&&z<o.maxZ))return false}
+ return true;
+}
+function pointClear(x,z,obstacles){return !obstacles.some(o=>x>o.minX&&x<o.maxX&&z>o.minZ&&z<o.maxZ)}
+// Three Vector3 obstacle routing: exactly three waypoints are generated around
+// a blocking object's flank; direct target tracking resumes when the corridor clears.
+function routeTarget(actor,target,radius=.42){
+ const p=actor.position,ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.05)return target;
+ const obstacles=getObstacles(actor,radius);
+ if(segmentClear(p.x,p.z,target.x,target.z,obstacles)){delete ud.route;updateNodeGizmo(actor,[]);return target}
+ let route=ud.route;
+ if(route&&route.index<3&&route.nodes.every(n=>n&&n.isVector3)&&!segmentClear(p.x,p.z,target.x,target.z,obstacles)){
+  const node=route.nodes[route.index];if(Math.hypot(node.x-p.x,node.z-p.z)<.3)route.index++;
+  if(route.index<3&&segmentClear(p.x,p.z,route.nodes[route.index].x,route.nodes[route.index].z,obstacles)){updateNodeGizmo(actor,route.nodes);return route.nodes[route.index]}
+  delete ud.route;route=null;
+ }
+ if(!route){
+  const fx=dx/dist,fz=dz/dist,px=-fz,pz=fx,pad=radius+.42;let best=null,bestScore=Infinity;
+  for(const o of obstacles){
+   // Only obstacles that intersect the direct target segment can start a detour.
+   if(segmentClear(p.x,p.z,target.x,target.z,[o]))continue;
+   const cx=(o.minX+o.maxX)/2,cz=(o.minZ+o.maxZ)/2,hx=(o.maxX-o.minX)/2,hz=(o.maxZ-o.minZ)/2;
+   const forward=Math.abs(fx)*hx+Math.abs(fz)*hz,side=Math.abs(px)*hx+Math.abs(pz)*hz;
+   for(const sign of [-1,1]){
+    const offset=side+pad;
+    const nodes=[
+     new THREE.Vector3(cx-fx*(forward+pad)+px*sign*offset,p.y,cz-fz*(forward+pad)+pz*sign*offset),
+     new THREE.Vector3(cx+px*sign*offset,p.y,cz+pz*sign*offset),
+     new THREE.Vector3(cx+fx*(forward+pad)+px*sign*offset,p.y,cz+fz*(forward+pad)+pz*sign*offset)
+    ];
+    if(!nodes.every(n=>pointClear(n.x,n.z,obstacles)))continue;
+    if(!segmentClear(p.x,p.z,nodes[0].x,nodes[0].z,obstacles)||!segmentClear(nodes[0].x,nodes[0].z,nodes[1].x,nodes[1].z,obstacles)||!segmentClear(nodes[1].x,nodes[1].z,nodes[2].x,nodes[2].z,obstacles))continue;
+    const score=Math.hypot(nodes[0].x-p.x,nodes[0].z-p.z)+Math.hypot(nodes[2].x-target.x,nodes[2].z-target.z);
+    if(score<bestScore){bestScore=score;best=nodes}
+   }
   }
+  if(best){route=ud.route={nodes:best,index:0};updateNodeGizmo(actor,best);return best[0]}
  }
- // Sparse lights and wall fixtures add scale without filling the walkable space.
- const light=new THREE.PointLight(0x9bbbd4,9,17);light.position.set(ox,3.35,oz);scene.add(light);chunk.objects.push(light);
- const fixture=new THREE.Mesh(new THREE.BoxGeometry(2.2,.12,.4),new THREE.MeshStandardMaterial({color:0x9cbad0,emissive:0x5b829b,emissiveIntensity:1.1}));
- fixture.position.set(ox,3.85,oz);scene.add(fixture);chunk.objects.push(fixture);
+ updateNodeGizmo(actor,route?.nodes||[]);return route?.nodes?.[route.index]||target;
 }
-function updateFacilityChunks(position){
- const cx=Math.floor(position.x/facilityChunkSize),cz=Math.floor(position.z/facilityChunkSize);
- for(let x=cx-facilityChunkRadius;x<=cx+facilityChunkRadius;x++)for(let z=cz-facilityChunkRadius;z<=cz+facilityChunkRadius;z++)buildFacilityChunk(x,z);
- for(const [key,chunk] of facilityChunks){
-  if(Math.abs(chunk.cx-cx)<=facilityChunkRadius+1&&Math.abs(chunk.cz-cz)<=facilityChunkRadius+1)continue;
-  for(const object of chunk.objects)scene.remove(object);
-  const removed=new Set(chunk.objects);for(let i=colliders.length-1;i>=0;i--)if(removed.has(colliders[i]))colliders.splice(i,1);
-  facilityChunks.delete(key);
- }
- scpRebuildChunkNavMesh();
+function updateNodeGizmo(actor,nodes){
+ const ud=actor.userData||(actor.userData={});let group=ud.nodeGizmo;
+ if(!group){group=new THREE.Group();group.name="Three Vector3 obstacle route gizmos";scene.add(group);ud.nodeGizmo=group;ud.nodeMarkers=[]}
+ while(ud.nodeMarkers.length<nodes.length){const m=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffb52e,depthTest:false}));m.renderOrder=999;group.add(m);ud.nodeMarkers.push(m)}
+ for(let i=0;i<ud.nodeMarkers.length;i++){const m=ud.nodeMarkers[i],n=nodes[i];m.visible=!!n;if(n){m.position.copy(n);m.material.color.setHex(actor.userData.route?.index===i?0x39ff86:0xffb52e)}}
+ group.visible=showNodes;
 }
-updateFacilityChunks(camera.position);
-camera.position.y=1.7;
-const player={hp:100,stamina:100,speed:5.2};const bossAI=new THREE.Group();bossAI.name='SCP049_AI_ROOT';bossAI.position.set(0,0,-16);scene.add(bossAI);const boss={hp:15000,max:15000,ai:bossAI,mesh:null,mixer:null,actions:[],lastHit:0,velocity:new THREE.Vector3(),fallback:false};
-const loader=new GLTFLoader();
-const assetUrl=name=>new URL('../'+name,import.meta.url).href;
-const zombies=[];let zombieTemplate=null,zombieClips=[],zombieBaseScale=.78,lastZombieWave=performance.now(),zombieModelError='';
-function makeFallbackZombie(){
- const g=new THREE.Group();
- const skin=new THREE.MeshStandardMaterial({color:0x777d68,roughness:1});
- const clothes=new THREE.MeshStandardMaterial({color:0x292f31,roughness:1});
- const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.38,.8,4,8),clothes);torso.position.y=1.05;g.add(torso);
- const head=new THREE.Mesh(new THREE.SphereGeometry(.3,12,10),skin);head.position.set(0,1.85,0);g.add(head);
- const armGeo=new THREE.CapsuleGeometry(.12,.62,3,6);
- for(const side of [-1,1]){const arm=new THREE.Mesh(armGeo,skin);arm.position.set(side*.48,1.18,.12);arm.rotation.z=side*-.35;g.add(arm)}
+function collisionFree(x,z,r=.42){
+ for(const m of colliders){bounds.setFromObject(m);if(bounds.max.y<.05||bounds.min.y>2.2)continue;
+  if(x>bounds.min.x-r&&x<bounds.max.x+r&&z>bounds.min.z-r&&z<bounds.max.z+r)return false;
+ }return true;
+}
+function moveActor(actor,target,speed,dt,radius=.42){
+ const p=actor.position,goal=routeTarget(actor,target,radius),dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.12){actor.userData.moving=false;return false}
+ const step=Math.min(d,speed*dt),nx=p.x+dx/d*step,nz=p.z+dz/d*step;
+ if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz}
+ else{delete actor.userData.route;actor.userData.moving=false;return false}
+ actor.rotation.y=Math.atan2(dx,dz);actor.userData.moving=true;return true;
+}
+function fallbackHuman(kind){
+ const g=new THREE.Group(),skin=makeMaterial(kind==="scp"?0xb8a58f:0x849080),cloth=makeMaterial(kind==="scp"?0x17191d:kind==="zombie"?0x29312c:0x435766),dark=makeMaterial(0x171b1d);
+ const torso=new THREE.Mesh(new THREE.CapsuleGeometry(kind==="scp"?.35:.29,kind==="scp"?1.05:.72,4,9),cloth);torso.position.y=1.15;g.add(torso);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.25,12,10),skin);head.position.y=2.0;g.add(head);
+ for(const s of [-1,1]){const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.105,.72,3,7),kind==="scp"?cloth:skin);arm.position.set(s*.4,1.25,0);arm.rotation.z=-s*.22;g.add(arm);const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.62,3,7),dark);leg.position.set(s*.15,.42,0);g.add(leg)}
+ if(kind==="scp"){const hood=new THREE.Mesh(new THREE.SphereGeometry(.31,12,9),makeMaterial(0x25292d));hood.scale.set(1,1.2,.9);hood.position.set(0,2.05,-.05);g.add(hood)}
  return g;
 }
-function spawnZombie(x,z){
- const model=zombieTemplate?cloneSkeleton(zombieTemplate):makeFallbackZombie();
- // Keep movement/heading on the actor root. The imported Headcrab model
- // faces the opposite local axis, so correct only the visual child.
- model.position.set(0,0,0);model.scale.setScalar(zombieBaseScale);
- model.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
- const mesh=new THREE.Group();mesh.name='Zombie_Actor_Root';mesh.position.set(x,0,z);mesh.add(model);scene.add(mesh);
- const mixer=zombieClips.length?new THREE.AnimationMixer(model):null;
- const actions=zombieClips.map(c=>mixer.clipAction(c));
- const findClip=pattern=>zombieClips.findIndex(c=>pattern.test((c.name||'').toLowerCase()));
- const walkIndex=findClip(/walk|run|locomotion|move/),idleIndex=findClip(/idle|stand|breath/),attackIndex=findClip(/attack|bite|claw|hit|melee|strike|grab/);
- const walkAction=walkIndex>=0?actions[walkIndex]:null,idleAction=idleIndex>=0?actions[idleIndex]:(walkAction||null),attackAction=attackIndex>=0?actions[attackIndex]:null;
- if(idleAction)idleAction.play();else if(actions.length)actions[0].play();
- zombies.push({mesh,model,hp:100,mixer,actions,walkAction,idleAction,attackAction,currentAction:idleAction||actions[0]||null,attackUntil:0,lastAttack:0,velocity:new THREE.Vector3()});
+function setVisual(actor,model,clips,kind,height){
+ if(actor.visual)actor.remove(actor.visual);
+ let visual=model?cloneSkeleton(model):fallbackHuman(kind);
+ visual.position.set(0,0,0);
+ if(model){const b=new THREE.Box3().setFromObject(visual),size=b.getSize(new THREE.Vector3()),h=Math.max(.01,size.y);visual.scale.setScalar(height/h);const scaled=new THREE.Box3().setFromObject(visual);visual.position.y=-scaled.min.y}
+ else visual.position.y=0;
+ visual.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
+ actor.add(visual);actor.visual=visual;
+ actor.mixer=null;actor.actions={};
+ if(clips?.length){actor.mixer=new THREE.AnimationMixer(visual);for(const c of clips){const action=actor.mixer.clipAction(c),name=(c.name||"").toLowerCase();actor.actions[/walk|run|move/.test(name)?"walk":/attack|bite|hit|melee/.test(name)?"attack":/idle|stand/.test(name)?"idle":"other"]=action}
+ const idle=actor.actions.idle||actor.actions.walk||actor.actions.other;if(idle){idle.play();actor.currentAction=idle}}
 }
-
-// Survivor allies and the original 11-second target-acquisition behavior.
-const survivors=[];
-const survivorColors=[0x526b79,0x75634e,0x596b55,0x78616a];
-function makeSurvivor(index){
- const g=new THREE.Group();g.userData={arms:[],legs:[]};const uniform=new THREE.MeshStandardMaterial({color:survivorColors[index%survivorColors.length],roughness:.9}),skin=new THREE.MeshStandardMaterial({color:0xb98f73,roughness:1}),dark=new THREE.MeshStandardMaterial({color:0x24282c});
- const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.62,3,7),uniform);torso.position.y=1.08;g.add(torso);
- const head=new THREE.Mesh(new THREE.SphereGeometry(.2,10,8),skin);head.position.y=1.68;g.add(head);
- const legs=new THREE.CapsuleGeometry(.105,.48,3,6);
- for(const side of [-1,1]){const leg=new THREE.Mesh(legs,dark);leg.position.set(side*.13,.43,0);g.add(leg);g.userData.legs.push(leg);const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.075,.42,3,6),skin);arm.position.set(side*.34,1.12,0);arm.rotation.z=side*-.18;g.add(arm);g.userData.arms.push(arm)}
- Object.assign(g.userData,{hp:100,maxHp:100,lastShot:performance.now()+index*1000,lastHit:0,lastRegen:performance.now(),velocity:new THREE.Vector3(),phase:index*1.7,speed:1.65,attackUntil:0,walkPhase:index*.9,respawnAt:0});
- return g;
+function actorRoot(name,x,z){const a=new THREE.Group();a.name=name;a.position.set(x,0,z);a.userData={route:null,moving:false};scene.add(a);return a}
+function makeSurvivor(i){const a=actorRoot("Survivor_"+(i+1),[-5,5,-8,8][i],[-4,-4,5,5][i]);a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
+function spawnZombie(x,z){const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
+function selectTarget(actor,pool,now){
+ const ud=actor.userData;if(ud.target&&now<ud.targetUntil&&pool.some(t=>t.obj===ud.target))return ud.target;
+ const choices=pool.filter(t=>t.obj!==ud.target).sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
+ const pick=choices[0]||pool[0];ud.target=pick?.obj||null;ud.targetUntil=pick?now+11000:0;return ud.target;
 }
-for(let i=0;i<4;i++){const a=makeSurvivor(i),angle=i*Math.PI*.5;a.position.set(Math.cos(angle)*7,0,Math.sin(angle)*7-5);scene.add(a);survivors.push(a)}
-const scpTargetState={target:null,kind:null,until:0};
-function chooseOriginalStyleTarget(){
- const pool=[...(player.hp>0&&!dead?[{kind:'player',obj:camera}]:[]),...survivors.filter(obj=>obj.userData.hp>0&&!obj.userData.dead).map(obj=>({kind:'survivor',obj}))];
- if(!pool.length){scpTargetState.target=null;scpTargetState.kind=null;return camera}
- const distanceTo=t=>Math.hypot(t.obj.position.x-boss.ai.position.x,t.obj.position.z-boss.ai.position.z);
- const current=pool.find(t=>t.obj===scpTargetState.target);
- // Keep the first acquired target. Only acquire another when it becomes invalid.
- if(!current){
-  const pick=pool[0];
-  scpTargetState.target=pick.obj;
-  scpTargetState.kind=pick.kind;
-  scpTargetState.until=Infinity;
+function updateActorAnimation(a,dt){a.mixer?.update(dt);if(!a.actions)return;const wanted=a.userData.attacking?"attack":a.userData.moving?"walk":"idle",next=a.actions[wanted]||a.actions.idle||a.actions.walk;if(next&&next!==a.currentAction){next.reset().fadeIn(.16).play();a.currentAction?.fadeOut(.16);a.currentAction=next}}
+function hitActor(a,damage){a.userData.hp=Math.max(0,a.userData.hp-damage);if(a===boss){bossFill.style.width=(a.userData.hp/a.userData.maxHp*100)+"%";if(a.userData.hp<=0)finish(true)}}
+function finish(victory){if(dead||won)return;dead=!victory;won=victory;controls.unlock();menu.style.display="grid";document.getElementById("card").innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE OVERRUN')+'</h1><p>'+(victory?'The containment wing is secure.':'The facility has fallen.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
+function playerMove(dt){
+ if(!controls.isLocked||!started||dead||won)return;
+ const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0),sprinting=(keys.ShiftLeft||keys.ShiftRight)&&player.stamina>0&&forward>0;
+ player.stamina=Math.max(0,Math.min(100,player.stamina+(sprinting?-31:20)*dt));
+ const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3(dir.z,0,-dir.x),v=new THREE.Vector3(dir.x*forward+right.x*side,0,dir.z*forward+right.z*side);
+ if(v.lengthSq()>0){v.normalize().multiplyScalar(player.speed*(sprinting?1.62:1)*dt);const nx=camera.position.x+v.x,nz=camera.position.z+v.z;
+  if(collisionFree(nx,camera.position.z,.4))camera.position.x=nx;
+  if(collisionFree(camera.position.x,nz,.4))camera.position.z=nz;
  }
- return scpTargetState.target;
 }
-function survivorPosition(a){return a.position}
-function moveSurvivors(dt,now){
- for(const a of survivors){
-  const ud=a.userData,p=a.position;
-  if(ud.dead||ud.hp<=0)continue;
-  // Survivors regenerate 1 HP every second, up to maxHp.
-  const regenTicks=Math.floor((now-ud.lastRegen)/1000);
-  if(regenTicks>0){ud.hp=Math.min(ud.maxHp,ud.hp+regenTicks);ud.lastRegen+=regenTicks*1000}
-  const fleeing=ud.hp<=30;
-  let goal;
-  if(fleeing){
-   // Run away from whichever is closer: SCP-049 or a zombie.
-   let threat=boss.ai.position,nearest=Math.hypot(threat.x-p.x,threat.z-p.z);
-   for(const z of zombies){const zp=z.mesh.position,zd=Math.hypot(zp.x-p.x,zp.z-p.z);if(zd<nearest){nearest=zd;threat=zp}}
-   let ax=p.x-threat.x,az=p.z-threat.z,len=Math.hypot(ax,az);
-   if(len<.001){ax=Math.cos(ud.phase);az=Math.sin(ud.phase);len=1}
-   goal=new THREE.Vector3(p.x+ax/len*12,0,p.z+az/len*12);
-  }else{
-   const angle=ud.phase+now*.00022,radius=4.1;
-   goal=new THREE.Vector3(boss.mesh.position.x+Math.cos(angle)*radius,0,boss.mesh.position.z+Math.sin(angle)*radius);
+function updateNPCs(dt,now){
+ const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0).map(s=>({obj:s,kind:"survivor"}))];
+ const bossTarget=selectTarget(boss,pool,now);boss.userData.attacking=false;
+ if(bossTarget){const d=Math.hypot(bossTarget.position.x-boss.position.x,bossTarget.position.z-boss.position.z);
+  if(d>1.65)moveActor(boss,bossTarget.position,3.0,dt,.48);else{boss.userData.moving=false;boss.userData.attacking=true;if(now-boss.userData.lastAttack>2800){boss.userData.lastAttack=now;if(bossTarget===player.root){player.hp=Math.max(0,player.hp-22);say("SCP-049 STRUCK YOU");if(player.hp<=0)finish(false)}else{bossTarget.userData.hp=Math.max(0,bossTarget.userData.hp-24);say("A SURVIVOR WAS ATTACKED")}}}
+ }
+ for(const s of survivors){if(s.userData.hp<=0)continue;
+  if(s.userData.hp<35){s.userData.flee=true;s.userData.hp=Math.min(s.userData.maxHp,s.userData.hp+dt);if(now-s.userData.regenAt>1000)s.userData.regenAt=now}
+  else s.userData.flee=false;
+  s.userData.attacking=false;const dx=s.position.x-boss.position.x,dz=s.position.z-boss.position.z,d=Math.hypot(dx,dz);
+  if(s.userData.flee){const len=d||1;moveActor(s,{x:s.position.x+dx/len*5,z:s.position.z+dz/len*5},2.6,dt,.38)}
+  else if(d>2.3)moveActor(s,boss.position,1.8,dt,.38);
+  else{s.userData.moving=false;s.userData.attacking=true;if(now-s.userData.lastAttack>950){s.userData.lastAttack=now;hitActor(boss,8)}}
+ }
+ for(const z of zombies){if(z.userData.hp<=0)continue;
+  const zPool=pool.filter(t=>t.obj===player.root||t.obj.userData.hp>0),target=selectTarget(z,zPool,now);z.userData.attacking=false;
+  if(target){const d=Math.hypot(target.position.x-z.position.x,target.position.z-z.position.z);
+   if(d>1.25)moveActor(z,target.position,2.15,dt,.4);
+   else{z.userData.moving=false;z.userData.attacking=true;if(now-z.userData.lastAttack>1050){z.userData.lastAttack=now;if(target===player.root){player.hp=Math.max(0,player.hp-9);say("AN INFECTED ATTACKED YOU");if(player.hp<=0)finish(false)}else target.userData.hp=Math.max(0,target.userData.hp-12)}}
   }
-  const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz),walking=d>.65;
-  if(walking){
-   const obstacleSource=colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z,_collider:c}});const candidateGoal=npcObjectVectorNodeTarget(a,goal.x,goal.z,.38,obstacleSource,'box');
-   const gx=candidateGoal.x-p.x,gz=candidateGoal.z-p.z,gd=Math.hypot(gx,gz),step=Math.min(ud.speed*Math.min(Math.max(dt,0),.05),gd);
-   if(step>.0001){const result=scpMoveWithSurfaceSlide(p,gx/gd*step,gz/gd*step,.38);if(result.moved){p.x=result.x;p.z=result.z;a.rotation.y=Math.atan2(result.dx,result.dz);a.userData.navigationMode=candidateGoal.blocked?'THREE_VECTOR3_OBSTACLE_ROUTE':'DIRECT_CHASE'}}
-  }
-  p.y=facilityFloorHeight(p.x,p.z,p.y);
-  
-  const distance=Math.hypot(boss.mesh.position.x-p.x,boss.mesh.position.z-p.z);
-  if(!fleeing&&distance<8&&now-ud.lastShot>3000&&boss.mesh){ud.lastShot=now;ud.attackUntil=now+620;boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='SURVIVOR HIT SCP-049';if(boss.hp<=0)finish(true)}
-  ud.walkPhase+=dt*(walking?8:2.2);const stride=walking?Math.sin(ud.walkPhase)*.48:0;const attacking=now<ud.attackUntil&&!fleeing;
-  for(let i=0;i<2;i++){const side=i===0?-1:1,arm=ud.arms[i],leg=ud.legs[i];if(leg)leg.rotation.x=side*stride;if(arm){const swing=attacking?-.95:(-side*stride*.72);arm.rotation.x=THREE.MathUtils.damp(arm.rotation.x,swing,attacking?18:10,dt);arm.rotation.z=side*-.18+(attacking?side*.08:0)}}
  }
+ for(const a of [boss,...survivors,...zombies])updateActorAnimation(a,dt);
+ zombies=zombies.filter(z=>{if(z.userData.hp<=0){scene.remove(z);return false}return true});
 }
-
-let scpModelError='',scpWalkAction=null,scpIdleAction=null,scpActiveAction=null;
-const scpPromise=loader.loadAsync(assetUrl('enhanced_scp-049_v1.glb')).then(gltf=>{
- boss.mesh=gltf.scene;boss.mesh.scale.setScalar(1.15);boss.mesh.position.set(0,0,0);
- boss.mesh.traverse(o=>{
-  const nodeName=(o.name||'').toLowerCase();
-  const isPill=/pill|pills|medicine|capsule_prop/.test(nodeName);
-  if(isPill){o.visible=false;o.userData.hiddenPillProp=true}
-  if(o.isMesh){o.castShadow=false;o.frustumCulled=true}
- });
- boss.ai.add(boss.mesh);
- if(gltf.animations.length){
-  boss.mixer=new THREE.AnimationMixer(boss.mesh);
-  boss.actions=gltf.animations.map(c=>boss.mixer.clipAction(c));
-  const norm=n=>(n||'').toLowerCase().replace(/[ _-]/g,'');
-  const walkIndex=gltf.animations.findIndex(c=>/(walk|walking|locomotion|move)/i.test(norm(c.name)));
-  const idleIndex=gltf.animations.findIndex(c=>/(idle|stand|breath)/i.test(norm(c.name)));
-  scpWalkAction=walkIndex>=0?boss.actions[walkIndex]:null;
-  scpIdleAction=idleIndex>=0?boss.actions[idleIndex]:null;
-  if(!scpIdleAction)scpIdleAction=boss.actions.find((a,i)=>i!==walkIndex)||boss.actions[0];
-  if(scpIdleAction){scpIdleAction.reset().setLoop(THREE.LoopRepeat).play();scpActiveAction=scpIdleAction}
+function shoot(){
+ if(!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<320)return;lastShot=now;
+ shotRay.setFromCamera({x:0,y:0},camera);
+ const targets=[boss,...survivors.filter(s=>s.userData.hp>0),...zombies.filter(z=>z.userData.hp>0)],meshes=[];
+ for(const a of targets)if(a.visual)a.visual.traverse(o=>{if(o.isMesh)meshes.push(o)});
+ const hits=shotRay.intersectObjects(meshes,false);
+ if(!hits.length){say("SHOT MISSED",650);return}
+ let actor=null;for(const a of targets){let found=false;a.visual?.traverse(o=>{if(o===hits[0].object)found=true});if(found){actor=a;break}}
+ if(!actor)return;
+ if(actor===boss){hitActor(boss,420);say("HIT — SCP-049")}
+ else if(zombies.includes(actor)){hitActor(actor,65);say("HIT — INFECTED")}
+ else{hitActor(actor,45);say("SURVIVOR HIT")}
+}
+function resize(){if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
+function frame(){
+ requestAnimationFrame(frame);if(!renderer)return;
+ const dt=Math.min(.04,clock.getDelta()),now=performance.now();
+ if(started&&!dead&&!won&&controls.isLocked){streamChunks();playerMove(dt);updateNPCs(dt,now);
+  if(now-lastZombieWave>23000&&zombies.length<8){lastZombieWave=now;const a=Math.random()*Math.PI*2,r=11+Math.random()*6;spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r)}
+  stats.textContent="HP "+Math.ceil(player.hp)+" · STAMINA "+Math.floor(player.stamina)+" · SURVIVORS "+survivors.filter(s=>s.userData.hp>0).length+" · INFECTED "+zombies.length;
+  if(now>lastMessage)message.textContent="";
  }
-}).catch(e=>{
- scpModelError='SCP model load failed: '+(e?.message||e);
- const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,1.05,4,8),new THREE.MeshStandardMaterial({color:0x211d1b}));body.position.y=1.1;g.add(body);
- const head=new THREE.Mesh(new THREE.SphereGeometry(.34,12,10),new THREE.MeshStandardMaterial({color:0x4d4540}));head.position.y=2;g.add(head);
- g.position.set(0,0,0);boss.ai.add(g);boss.mesh=g;boss.fallback=true;
+ renderer.render(scene,camera);
+}
+let lastZombieWave=performance.now(),scpTemplate=null,zombieTemplate=null,scpClips=[],zombieClips=[];
+async function loadModels(){
+ const loader=new GLTFLoader();
+ loader.load(new URL("enhanced_scp-049_v1.glb",assetRoot).href,g=>{scpTemplate=g.scene;scpClips=g.animations||[];setVisual(boss,scpTemplate,scpClips,"scp",2.45)},undefined,()=>say("SCP MODEL UNAVAILABLE — USING FALLBACK",3500));
+ loader.load(new URL("headcrab_zombie.glb",assetRoot).href,g=>{zombieTemplate=g.scene;zombieClips=g.animations||[];for(const z of zombies)setVisual(z,zombieTemplate,zombieClips,"zombie",1.55)},undefined,()=>say("ZOMBIE MODEL UNAVAILABLE — USING FALLBACK",3500));
+}
+async function initialize(){
+ status.textContent="Loading Three.js…";
+ const [three,controlsModule,loaderModule,skeletonModule]=await Promise.all([
+  import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"),
+  import("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/PointerLockControls.js"),
+  import("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js"),
+  import("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/SkeletonUtils.js")
+ ]);
+ THREE=three;PointerLockControls=controlsModule.PointerLockControls;GLTFLoader=loaderModule.GLTFLoader;cloneSkeleton=skeletonModule.clone;
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x080d12);scene.fog=new THREE.Fog(0x080d12,22,95);
+ camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,150);camera.position.set(0,1.7,12);
+ renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:"low-power",stencil:false,depth:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.35));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.setClearColor(0x080d12);document.body.insertBefore(renderer.domElement,document.getElementById("hud"));
+ controls=new PointerLockControls(camera,renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xb6c8d8,0x24201c,1.15));const keyLight=new THREE.DirectionalLight(0xffe2bd,.7);keyLight.position.set(8,16,5);scene.add(keyLight);
+ flashlight=new THREE.SpotLight(0xe4f0ff,0,38,Math.PI/7,.35,1.4);camera.add(flashlight);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);
+ floorMat=makeMaterial(0x343b40,.94);wallMat=makeMaterial(0x596168,.92);trimMat=makeMaterial(0x252d32,.9);propMats=[makeMaterial(0x303b42),makeMaterial(0x465158),makeMaterial(0x62594b)];
+ streamChunks();
+ player={hp:100,stamina:100,speed:5.2,root:actorRoot("Player",0,12)};
+ boss=actorRoot("SCP049_AI_ROOT",0,-16);boss.userData.hp=15000;boss.userData.maxHp=15000;boss.userData.lastAttack=0;boss.userData.target=null;boss.userData.targetUntil=0;boss.userData.lastAttack=0;setVisual(boss,null,[],"scp",2.45);
+ for(let i=0;i<4;i++)makeSurvivor(i);
+ spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
+ shotRay=new THREE.Raycaster();shotRay.far=22;clock=new THREE.Clock();
+ controls.addEventListener("lock",()=>{menu.style.display="none";paused=false});
+ controls.addEventListener("unlock",()=>{if(started&&!dead&&!won){menu.style.display="grid";status.textContent="Paused — click RESUME SHIFT to continue";button.textContent="RESUME SHIFT";button.disabled=false}});
+ button.disabled=false;button.textContent="START SHIFT";status.textContent="Renderer ready. Click START SHIFT to enter the facility.";ready=true;
+ loadModels();frame();window.addEventListener("resize",resize);
+}
+button.addEventListener("click",()=>{
+ if(!ready){if(errorBox.textContent){location.reload()}return}
+ if(!started){started=true;menu.style.display="none";controls.lock();say("CONTAINMENT BREACH — FIND SCP-049",2500)}
+ else{menu.style.display="none";controls.lock()}
 });
-const zombiePromise=loader.loadAsync(assetUrl('headcrab_zombie.glb')).then(gltf=>{
- zombieTemplate=gltf.scene;zombieClips=gltf.animations||[];
- const box=new THREE.Box3().setFromObject(zombieTemplate),size=box.getSize(new THREE.Vector3());
- const height=Math.max(.01,size.y);zombieTemplate.userData.sourceHeight=height;zombieTemplate.userData.baseScale=1.65/height;
- zombieTemplate.scale.setScalar(zombieTemplate.userData.baseScale);
-}).catch(e=>{zombieModelError='Zombie GLB unavailable; procedural zombies enabled. '+(e?.message||e)});
-await Promise.allSettled([scpPromise,zombiePromise]);
-if(boss.mesh){
- const scpBounds=new THREE.Box3().setFromObject(boss.mesh);
- const scpHeight=Math.max(.1,scpBounds.getSize(new THREE.Vector3()).y);
- let zombieSourceHeight=zombieTemplate?.userData.sourceHeight||0;
- if(!zombieSourceHeight){const fallbackSize=new THREE.Box3().setFromObject(makeFallbackZombie()).getSize(new THREE.Vector3());zombieSourceHeight=Math.max(.1,fallbackSize.y)}
- // Reduce zombie height by 55% relative to SCP-049: zombies stand at 45% of his measured height.
- const targetZombieHeight=scpHeight*.45;
- zombieBaseScale=targetZombieHeight/zombieSourceHeight;
- if(zombieTemplate)zombieTemplate.userData.baseScale=zombieBaseScale;
-}
-if(scpModelError||zombieModelError)document.querySelector('#error').textContent=[scpModelError,zombieModelError].filter(Boolean).join(' | ');
-spawnZombie(-7,-11);spawnZombie(7,-12);spawnZombie(0,2);
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){flashlight.intensity=flashlight.intensity?0:24}});addEventListener('keyup',e=>keys[e.code]=false);
-let started=false,dead=false,won=false,last=performance.now(),lastAttack=0,lastShot=0,respawnAt=0;const msg=document.querySelector('#message');
-document.querySelector('#start').addEventListener('click',()=>{started=true;controls.lock()});controls.addEventListener('lock',()=>document.querySelector('#menu').style.display='none');controls.addEventListener('unlock',()=>{if(started&&!dead&&!won)document.querySelector('#menu').style.display='grid'});
-const colliderBoundsCache=new WeakMap();
-function getColliderBounds(collider){
- let bounds=colliderBoundsCache.get(collider);
- if(!bounds){bounds=new THREE.Box3().setFromObject(collider);colliderBoundsCache.set(collider,bounds)}
- return bounds;
-}
-function scpMoveWithSurfaceSlide(position,dx,dz,radius){
- const startX=position.x,startZ=position.z,skin=.012;
- let x=startX,z=startZ,rx=dx,rz=dz,moved=false;
- // Kinematic body sweep against facility Box3 colliders; impacts remove only
- // the inward normal velocity, so the actor keeps sliding along the wall.
- for(let pass=0;pass<5;pass++){
-  const len=Math.hypot(rx,rz);if(len<.0001)break;
-  let hit=1,hnx=0,hnz=0;
-  for(const collider of colliders){
-   const box=getColliderBounds(collider),minX=box.min.x-radius-.012,maxX=box.max.x+radius+.012,minZ=box.min.z-radius-.012,maxZ=box.max.z+radius+.012;
-   if(x>minX&&x<maxX&&z>minZ&&z<maxZ){
-    const sides=[{d:x-minX,nx:-1,nz:0},{d:maxX-x,nx:1,nz:0},{d:z-minZ,nx:0,nz:-1},{d:maxZ-z,nx:0,nz:1}].sort((u,v)=>u.d-v.d);
-    x+=sides[0].nx*(sides[0].d+skin);z+=sides[0].nz*(sides[0].d+skin);moved=true;
-   }
-   let tx0=-Infinity,tx1=Infinity,tz0=-Infinity,tz1=Infinity,nx=0,nz=0;
-   if(Math.abs(rx)<1e-9){if(x<=minX||x>=maxX)continue}
-   else{const u=(minX-x)/rx,v=(maxX-x)/rx;tx0=Math.min(u,v);tx1=Math.max(u,v);nx=rx>0?-1:1}
-   if(Math.abs(rz)<1e-9){if(z<=minZ||z>=maxZ)continue}
-   else{const u=(minZ-z)/rz,v=(maxZ-z)/rz;tz0=Math.min(u,v);tz1=Math.max(u,v)}
-   const enter=Math.max(tx0,tz0),leave=Math.min(tx1,tz1);
-   if(enter<0||enter>leave||enter>hit||enter>1||leave<0)continue;
-   if(tx0>tz0){hnx=nx;hnz=0}else{hnx=0;hnz=rz>0?-1:1}
-   hit=enter;
-  }
-  if(hit>=1){x+=rx;z+=rz;moved=true;break}
-  const advance=Math.max(0,hit-Math.min(skin/len,.08));
-  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
-  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*hnx+leftZ*hnz;
-  if(into<0){rx=leftX-into*hnx;rz=leftZ-into*hnz}else break;
- }
- return {moved,dx:x-startX,dz:z-startZ,x,z};
-}
-function scpVectorToVectorMove(position,target,dt,speed,radius,actor,velocity){
- return scpTangentVelocityMove(position,target,dt,speed,radius,actor,velocity);
-}
-function opticalFlowSegmentBlocked(x0,z0,x1,z1,radius){
- const dx=x1-x0,dz=z1-z0,length=Math.hypot(dx,dz);
- // Sweep the actor's full navigation radius through the move. Sampling is
- // deliberately denser than the thinnest generated wall, preventing a step
- // from slipping through a corner or grazing an expanded AABB.
- const samples=Math.max(2,Math.ceil(length/.07));
- for(const collider of colliders){
-  const b=getColliderBounds(collider);
-  const minX=b.min.x-radius-.012,maxX=b.max.x+radius+.012;
-  const minZ=b.min.z-radius-.012,maxZ=b.max.z+radius+.012;
-  const inside=(x,z)=>x>minX&&x<maxX&&z>minZ&&z<maxZ;
-  const penetration=(x,z)=>Math.min(x-minX,maxX-x,z-minZ,maxZ-z);
-  const startInside=inside(x0,z0);
-  let previousDepth=startInside?penetration(x0,z0):0;
-  for(let i=1;i<=samples;i++){
-   const t=i/samples,x=x0+dx*t,z=z0+dz*t;
-   if(!inside(x,z)){if(!startInside)return false;continue}
-   if(!startInside)return true;
-   // Permit a trapped actor to move outward through the nearest face,
-   // even if it remains inside the expanded bounds for several frames.
-   const depth=penetration(x,z);
-   if(depth>=previousDepth-1e-4)return true;
-   previousDepth=depth;
-  }
- }
- return false;
-}
-function scpThreeBehaviorGuidance(position,radius,range=5.4,target=null,guide=null){
- const repulsion=new THREE.Vector3(),tangent=new THREE.Vector3(),gx=target?target.x-position.x:0,gz=target?target.z-position.z:0,gl=Math.hypot(gx,gz)||1,goalX=gx/gl,goalZ=gz/gl,direction=guide||{x:goalX,z:goalZ};
- for(const collider of colliders){const b=getColliderBounds(collider),minX=b.min.x-radius-.18,maxX=b.max.x+radius+.18,minZ=b.min.z-radius-.18,maxZ=b.max.z+radius+.18;if(position.x<minX-range||position.x>maxX+range||position.z<minZ-range||position.z>maxZ+range)continue;const qx=THREE.MathUtils.clamp(position.x,minX,maxX),qz=THREE.MathUtils.clamp(position.z,minZ,maxZ);let nx=position.x-qx,nz=position.z-qz,d=Math.hypot(nx,nz);if(d>.0001){nx/=d;nz/=d}else{const sides=[{d:position.x-minX,x:-1,z:0},{d:maxX-position.x,x:1,z:0},{d:position.z-minZ,x:0,z:-1},{d:maxZ-position.z,x:0,z:1}].sort((u,v)=>u.d-v.d);nx=sides[0].x;nz=sides[0].z;d=0}if(d>=range)continue;const influence=(range-d)/range,normal=1.25*influence*influence;repulsion.x+=nx*normal;repulsion.z+=nz*normal;let tx=-nz,tz=nx;if(tx*direction.x+tz*direction.z<0){tx=-tx;tz=-tz}const side=.72*influence*influence;tangent.x+=tx*side;tangent.z+=tz*side}
- const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};cap(repulsion,1.35);cap(tangent,.9);return {repulsion,tangent};
-}
-let tangentGizmosEnabled=false;
-const tangentGizmoArrows=new Map();
-function updateTangentGizmo(actor,vx,vz){
- if(!actor?.position||!Number.isFinite(vx)||!Number.isFinite(vz))return;
- let arrow=tangentGizmoArrows.get(actor);
- if(!arrow){
-  arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),4,0x55f5ff,.8,.38);
-  arrow.renderOrder=30;arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;scene.add(arrow);tangentGizmoArrows.set(actor,arrow);
- }
- arrow.position.set(actor.position.x,actor.position.y+.48,actor.position.z);
- arrow.setDirection(new THREE.Vector3(vx,0,vz).normalize());arrow.setLength(4,.8,.38);arrow.visible=tangentGizmosEnabled;
-}
-function toggleTangentGizmos(){
- scpCandidateGizmosEnabled=!scpCandidateGizmosEnabled;
- for(const g of scpCandidateGizmoMap.values())g.visible=scpCandidateGizmosEnabled;
-}
-
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();toggleTangentGizmos()}});
-const SCP_CANDIDATE_RANGE=8;
-let scpCandidateGizmosEnabled=false;
-const scpCandidateGizmoMap=new Map();
-function scpBuildCandidateWaypoint(actor,target,radius){
- const p=actor.position,reach=SCP_CANDIDATE_RANGE,pad=radius+.2;
- let best=null,bestScore=Infinity;const points=[];
- const candidates=[];
- for(const collider of colliders){
-  const b=getColliderBounds(collider),cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5;
-  const near=Math.hypot(Math.max(0,Math.abs(cx-p.x)-(b.max.x-b.min.x)*.5),Math.max(0,Math.abs(cz-p.z)-(b.max.z-b.min.z)*.5));
-  if(near>reach)continue;
-  const hx=(b.max.x-b.min.x)*.5+pad,hz=(b.max.z-b.min.z)*.5+pad;
-  const around=[{x:cx-hx,z:cz-hz},{x:cx,z:cz-hz},{x:cx+hx,z:cz-hz},{x:cx+hx,z:cz},{x:cx+hx,z:cz+hz},{x:cx,z:cz+hz},{x:cx-hx,z:cz+hz},{x:cx-hx,z:cz}];
-  for(const q of around){
-   const clear=!opticalFlowSegmentBlocked(p.x,p.z,q.x,q.z,radius+.08);
-   const exit=!opticalFlowSegmentBlocked(q.x,q.z,target.x,target.z,radius+.08);
-   const d=Math.hypot(q.x-p.x,q.z-p.z),to=Math.hypot(target.x-q.x,target.z-q.z);
-   const item={x:q.x,z:q.z,clear,exit,score:d+to+(exit?0:Math.min(8,to*.18))+near*.015};
-   points.push(item);if(clear&&item.score<bestScore){bestScore=item.score;best=item}
-  }
- }
- if(!opticalFlowSegmentBlocked(p.x,p.z,target.x,target.z,radius+.08)){
-  const d=Math.hypot(target.x-p.x,target.z-p.z),step=Math.min(1.05,d);
-  best={x:p.x+(target.x-p.x)/d*step,z:p.z+(target.z-p.z)/d*step};
- }
- if(actor.userData){actor.userData.scpCandidatePositions=points;actor.userData.scpSelectedCandidate=best}
- return best?new THREE.Vector3(best.x,p.y,best.z):null;
-}
-function updateScpCandidateGizmo(actor){
- const ud=actor?.userData;if(!ud)return;
- let g=scpCandidateGizmoMap.get(actor);
- if(!g){g=new THREE.Group();scene.add(g);scpCandidateGizmoMap.set(actor,g);const dots=new THREE.Group();g.add(dots);g.userData.dots=dots;const selected=new THREE.Mesh(new THREE.SphereGeometry(.25,10,8),new THREE.MeshBasicMaterial({color:0x39ff91,depthTest:false}));selected.renderOrder=1002;g.add(selected);g.userData.selected=selected}
- const dots=g.userData.dots;while(dots.children.length){const m=dots.children[0];dots.remove(m);m.geometry?.dispose();m.material?.dispose()}
- for(const q of ud.scpCandidatePositions||[]){const m=new THREE.Mesh(new THREE.SphereGeometry(.11,6,5),new THREE.MeshBasicMaterial({color:q.clear?(q.exit?0x39e879:0xffc04a):0xff4545,depthTest:false}));m.position.set(q.x,actor.position.y+.22,q.z);m.renderOrder=1001;dots.add(m)}
- const pick=ud.scpSelectedCandidate;g.userData.selected.visible=!!pick;if(pick)g.userData.selected.position.set(pick.x,actor.position.y+.3,pick.z);
- g.visible=scpCandidateGizmosEnabled;
-}
-let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){steeringSphereGizmosVisible=!steeringSphereGizmosVisible;for(const mesh of steeringSphereGizmoMeshes)mesh.visible=steeringSphereGizmosVisible}});
-function steeringOvalContains(actor,ox,oz,margin=0){const yaw=actor?.rotation?.y||0,c=Math.cos(yaw),sn=Math.sin(yaw),localX=ox*c-oz*sn,localZ=ox*sn+oz*c,side=3.5+Math.max(0,margin),forward=5+Math.max(0,margin);return (localX*localX)/(side*side)+(localZ*localZ)/(forward*forward)<=1;}
-
-function steeringSphereRayBoxBlocked(p,gx,gz,minX,maxX,minZ,maxZ){let lo=0,hi=Infinity;for(const [o,d,mn,mx] of [[p.x,gx,minX,maxX],[p.z,gz,minZ,maxZ]]){if(Math.abs(d)<1e-8){if(o<mn||o>mx)return false;continue}let a=(mn-o)/d,b=(mx-o)/d;if(a>b){const t=a;a=b;b=t}lo=Math.max(lo,a);hi=Math.min(hi,b);if(hi<lo)return false}return hi>0;}
-function steeringSphereRayCircleBlocked(p,gx,gz,o,r){const ox=o.x-p.x,oz=o.z-p.z,t=ox*gx+oz*gz;if(t<=0)return false;const side=Math.abs(ox*gz-oz*gx);return side<=r;}
-function steeringSphereTangentFromLock(lock){const nx=lock.nx||0,nz=lock.nz||0;return lock.side===1?{x:-nz,z:nx,normalX:nx,normalZ:nz,bounce:0}:{x:nz,z:-nx,normalX:nx,normalZ:nz,bounce:0};}
-
-function steeringSphereBounceStep(actor,direction,dt,baseX,baseZ){
- const ud=actor&&(actor.userData||(actor.userData={}));if(!ud)return {x:baseX,z:baseZ};
- const fd=Math.max(0,Math.min(dt||0,.05));let v=ud._sphereBounceVelocity||(ud._sphereBounceVelocity={x:0,z:0});
- const influence=Math.max(0,Math.min(1,direction.bounce||0)),nx=direction.normalX||0,nz=direction.normalZ||0;
- if(influence>0&&fd>0){v.x+=nx*26*influence*fd;v.z+=nz*26*influence*fd;}
- const damping=Math.exp(-7*fd);v.x*=damping;v.z*=damping;const vl=Math.hypot(v.x,v.z);if(vl>4.5){v.x*=4.5/vl;v.z*=4.5/vl;}
- return {x:baseX+v.x*fd,z:baseZ+v.z*fd};
-}
-function ensureSCPSteeringSphere(actor,radius){
- if(!actor)return;const ud=actor.userData||(actor.userData={});
- if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}
- const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-actor.position.x:0,0,anchor?anchor.z-actor.position.z:0);ud._steeringSphere.scale.set(.7,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
-}
-
-const npcFloorMaskRaycaster=new THREE.Raycaster();
-const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
-const npcFloorMaskObjectsNow=()=>{return scpContinuousNavMask?.geometry?[scpContinuousNavMask]:[];};
-function npcThermalVisionSteer(root,targetX,targetZ,radius,desired,redHits){
- const p=root?.position,ud=root?.userData||(root&&(root.userData={})),masks=npcFloorMaskObjectsNow();
- if(!p||!desired)return {x:desired?.x||0,z:desired?.z||0,branch:false,waypointDistance:1};
- const now=performance.now(),cached=ud._thermalSteer;
- if(cached&&now-cached.at<90&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.55&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.3)return cached.result;
- const ray=npcFloorMaskRaycaster,origin=npcFloorMaskOrigin,down=npcFloorMaskDown;
- const blueAt=(x,z)=>{if(!masks?.length)return true;origin.set(x,Math.max(6,(p.y||0)+5),z);ray.set(origin,down);ray.near=0;ray.far=30;return ray.intersectObjects(masks,false).length>0};
- const redAt=(x,z)=>{for(const h of redHits||[]){const pad=radius+.12;if(x>=h.x-h.halfX-pad&&x<=h.x+h.halfX+pad&&z>=h.z-h.halfZ-pad&&z<=h.z+h.halfZ+pad)return true}return false};
- const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz)||1,dl=Math.hypot(desired.x,desired.z)||1,bx=desired.x/dl,bz=desired.z/dl;
- let best=null,bestScore=Infinity,valid=0;
- for(let i=0;i<32;i++){
-  const a=i*Math.PI*2/32,x=Math.cos(a),z=Math.sin(a),probe=Math.min(3.1,Math.max(1.35,dist));
-  const mx=p.x+x*probe*.52,mz=p.z+z*probe*.52,ex=p.x+x*probe,ez=p.z+z*probe;
-  if(!blueAt(mx,mz)||!blueAt(ex,ez)||redAt(mx,mz)||redAt(ex,ez))continue;
-  valid++;
-  const goal=(dx*x+dz*z)/dist,heading=bx*x+bz*z,progress=Math.hypot(targetX-ex,targetZ-ez);
-  const score=progress*.52+(1-heading)*.85+(1-goal)*.72;
-  if(score<bestScore){bestScore=score;best={x,z}}
- }
- if(!best)return {x:desired.x/dl,z:desired.z/dl,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,1.15)};
- const length=Math.hypot(best.x,best.z)||1;
- const result={x:best.x/length,z:best.z/length,branch:valid<20,obstacleContact:false,waypointDistance:Math.min(dist,3.1)};
- ud._thermalVision={redCount:(redHits||[]).length,blueSamples:valid,mode:'red-obstacles-blue-clear'};
- ud._thermalSteer={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result};return result;
-}
-
-
-const npcFloorMaskPointAllowed=(x,z)=>true;
-function npcUpdateFloorMaskSensor(root){const ud=root?.userData||(root&&(root.userData={}));if(ud){ud._npcFloorMaskMissing=false;ud._npcFloorMaskRecovery=null;}}
-
-function ensureNPCVisionCamera(root){
- const ud=root.userData||(root.userData={});
- // Keep only the downward-facing floor-mask camera.
- npcUpdateFloorMaskSensor(root);
- return ud._npcFloorMaskCamera||null;
-}
-function npcVisionInspectionHold(){return false;}
-function npcVisualTangentSide(){return 0;}
-
-function npcVisionObstacleHits(root,records,radius=.5){
- ensureNPCVisionCamera(root);
- const hits=[];
- for(const b of records){
-  const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
-  const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
-  const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
-  // Use the actor's actual movement clearance; no dome volume or contact audio.
-  // Infrared thermal detection ignores visual occlusion and senses obstacles through walls.
-  if(clearance<=18){
-   hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
-  }
- }
- return hits;
-}
-let objectAudioContext=null,objectLastAudibleEvent=0;
-function unlockObjectAudio(){
- const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
- if(!objectAudioContext)objectAudioContext=new AC();
- if(objectAudioContext.state==="suspended")objectAudioContext.resume().catch(()=>{});
-}
-document.addEventListener("pointerdown",unlockObjectAudio,{passive:true});
-document.addEventListener("keydown",unlockObjectAudio,{passive:true});
-function playDetectedObjectSound(root,hit,distance){
- const ctx=objectAudioContext;if(!ctx||ctx.state!=="running")return;
- const now=performance.now();if(now-objectLastAudibleEvent<190)return;
- objectLastAudibleEvent=now;
- const p=root.position,cam=typeof camera!=="undefined"?camera:null;
- let pan=0;
- if(cam){
-  cam.updateMatrixWorld(true);
-  const right=new THREE.Vector3(1,0,0).applyQuaternion(cam.quaternion);
-  const dx=hit.x-cam.position.x,dz=hit.z-cam.position.z;
-  pan=THREE.MathUtils.clamp((dx*right.x+dz*right.z)/Math.max(1,distance),-1,1);
- }
- const t=ctx.currentTime,volume=Math.max(.012,.095/(1+distance*.10));
- const osc=ctx.createOscillator(),harm=ctx.createOscillator(),gain=ctx.createGain(),filter=ctx.createBiquadFilter(),stereo=ctx.createStereoPanner();
- osc.type="triangle";osc.frequency.setValueAtTime(620,t);osc.frequency.exponentialRampToValueAtTime(310,t+.105);
- harm.type="sine";harm.frequency.setValueAtTime(930,t);harm.frequency.exponentialRampToValueAtTime(465,t+.085);
- filter.type="lowpass";filter.frequency.setValueAtTime(2200,t);
- stereo.pan.setValueAtTime(pan,t);
- gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(volume,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.14);
- osc.connect(filter);harm.connect(filter);filter.connect(gain);gain.connect(stereo);stereo.connect(ctx.destination);
- osc.start(t);harm.start(t);osc.stop(t+.15);harm.stop(t+.15);
-}
-function objectSoundDirection(root,hits,targetX,targetZ){
- const p=root.position,tx=targetX-p.x,tz=targetZ-p.z,tl=Math.hypot(tx,tz)||1;
- const now=performance.now()/1000,period=1.25,pulseWidth=.24;
- let sx=0,sz=0,total=0;
- for(const hit of hits){
-  const ox=hit.x-p.x,oz=hit.z-p.z,d2=ox*ox+oz*oz;
-  if(d2<.16||d2>18*18)continue;
-  const d=Math.sqrt(d2),alignment=(ox*tx+oz*tz)/(d*tl);
-  // Each detected obstacle produces a recurring audible event at its own position.
-  const seed=Math.abs(Math.sin(hit.x*12.9898+hit.z*78.233)*43758.5453);
-  const phase=(seed-Math.floor(seed))*period;
-  const pulse=(now+phase)%period;
-  if(pulse<=pulseWidth)playDetectedObjectSound(root,hit,d);
-  if(alignment<-.28||pulse>pulseWidth)continue;
-  const envelope=1-pulse/pulseWidth;
-  const weight=(.3+Math.max(0,alignment))*envelope/(1+d2*.12);
-  sx+=ox/d*weight;sz+=oz/d*weight;total+=weight;
- }
- const len=Math.hypot(sx,sz);
- return total>.018&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
-}
-function scpBranchRaySteer(actor,targetX,targetZ,radius){const root=actor,p=root.position;const hits=npcVisionObstacleHits(root,colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z}}),radius);return directTargetSteer(root,targetX,targetZ,radius,hits);}
-function scpSphereEdgeDirection(position,dx,dz,radius,actor){
- if(actor)ensureSCPSteeringSphere(actor,radius);
- const goalLen=Math.hypot(dx,dz)||1,gx=dx/goalLen,gz=dz/goalLen,ud=actor?(actor.userData||(actor.userData={})):null;
- let best=null;const boundaryStates=ud?(ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map())):new Map();let boundaryCrossed=false;
- const scanNow=performance.now();if(ud&&(!Number.isFinite(ud._sphereCollisionScanAt)||scanNow-ud._sphereCollisionScanAt>=100)){ud._sphereCollisionScanAt=scanNow;const contacts=[];for(const collider of colliders){const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),intersects=steeringOvalContains(actor,qx-position.x,qz-position.z,radius),key=collider.uuid||collider.id||collider,was=boundaryStates.get(key);if(was!==undefined&&was!==intersects)boundaryCrossed=true;boundaryStates.set(key,intersects);if(intersects)contacts.push(collider)}ud._sphereCollisionContacts=contacts;ud._sphereBoundaryCrossed=boundaryCrossed;if(boundaryCrossed)ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1}
- const scanContacts=ud?(ud._sphereCollisionContacts||[]):colliders;
- for(const collider of scanContacts){
-  const b=getColliderBounds(collider),qx=THREE.MathUtils.clamp(position.x,b.min.x,b.max.x),qz=THREE.MathUtils.clamp(position.z,b.min.z,b.max.z),ox=qx-position.x,oz=qz-position.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(!steeringOvalContains(actor,ox,oz,radius)||(d>.001&&ox*gx+oz*gz<=0))continue;
-  if(!best||clearance<best.clearance)best={collider,b,ox,oz,d,clearance};
- }
- if(!best){const lock=ud?ud._sphereEdgeLock:null;if(lock&&lock.collider){const b=getColliderBounds(lock.collider);if(steeringSphereRayBoxBlocked(position,gx,gz,b.min.x,b.max.x,b.min.z,b.max.z))return steeringSphereTangentFromLock(lock)}if(ud)ud._sphereEdgeLock=null;return {x:gx,z:gz}}
- const key=best.collider.uuid||best.collider.id||best.collider;
- let nx,nz;
- if(best.d>.001){nx=-best.ox/best.d;nz=-best.oz/best.d}
- else{const sides=[{d:position.x-best.b.min.x,x:-1,z:0},{d:best.b.max.x-position.x,x:1,z:0},{d:position.z-best.b.min.z,x:0,z:-1},{d:best.b.max.z-position.z,x:0,z:1}].sort((a,b)=>a.d-b.d);nx=sides[0].x;nz=sides[0].z}
- let lock=ud?ud._sphereEdgeLock:null;
- if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock={key,collider:best.collider,anchor:{x:position.x,z:position.z},nx, nz,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1};if(ud)ud._sphereEdgeLock=lock}
- const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:nx,normalZ:nz,bounce}:{x:nz,z:-nx,normalX:nx,normalZ:nz,bounce};
-}function scpVelocityDisplacement(actor,externalVelocity,dirX,dirZ,speed,dt,maxDistance){
- const ud=actor?.userData||(actor?(actor.userData={}):{}),v=externalVelocity||ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0}),len=Math.hypot(dirX,dirZ)||1;
- const tx=dirX/len*speed,tz=dirZ/len*speed,dot=(v.x||0)*tx+(v.z||0)*tz,blend=Math.min(1,(dot<0?32:18)*dt);
- v.x=(v.x||0)+(tx-(v.x||0))*blend;v.z=(v.z||0)+(tz-(v.z||0))*blend;
- let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}
- return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
-}
-function scpCrowdSeparation(actor,minGap=1.2){const p=actor?.position;if(!p)return {x:0,z:0};let x=0,z=0;const peers=[...survivors,...zombies.map(q=>q.mesh),...(bossAI?[bossAI]:[])];for(const q of peers){if(!q||q===actor)continue;const dx=p.x-q.position.x,dz=p.z-q.position.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;x+=dx*k;z+=dz*k}}const n=Math.hypot(x,z);return n>1?{x:x/n,z:z/n}:{x,z}}
-function scpTangentVelocityMove(position,target,dt,speed,radius,actorObject=null,externalVelocity=null){
- const fd=Math.max(0,Math.min(dt,.05)),root=actorObject||{position,userData:{}},ud=root.userData||(root.userData={});
- if(fd<=0||speed<=0)return false;
- const boxes=colliders.map(c=>{const b=getColliderBounds(c);return {minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z}});
- const goal=npcObjectVectorNodeTarget(root,target.x,target.z,radius,boxes,'box');
- const dx=goal.x-position.x,dz=goal.z-position.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
- const travel=Math.min(speed*fd,dist),resolved=scpMoveWithSurfaceSlide(position,dx/dist*travel,dz/dist*travel,radius);
- if(!resolved.moved||Math.hypot(resolved.dx,resolved.dz)<.001)return false;
- position.x=resolved.x;position.z=resolved.z;
- if(actorObject?.isObject3D){actorObject.rotation.y=Math.atan2(resolved.dx,resolved.dz);ud.navigationMode=goal.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE';ud.collisionResolved=true}
- const v=externalVelocity||(ud._npcMoveVelocity);if(v){v.x=resolved.dx/(Math.hypot(resolved.dx,resolved.dz)||1)*speed;v.z=resolved.dz/(Math.hypot(resolved.dx,resolved.dz)||1)*speed}
- return true;
-}
-
-
-function movePlayer(dt){if(!controls.isLocked||dead||won)return;const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const sprint=keys.ShiftLeft&&player.stamina>0;const speed=player.speed*(sprint?1.65:1);player.stamina=Math.max(0,Math.min(100,player.stamina+(sprint?-28:18)*dt));const dir=new THREE.Vector3();controls.getDirection(dir);dir.y=0;dir.normalize();const right=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0)).negate();const v=dir.multiplyScalar(forward).add(right.multiplyScalar(side));if(v.lengthSq())v.normalize().multiplyScalar(speed*dt);const p=camera.position;const next=p.clone().add(v);for(const c of colliders){const b=new THREE.Box3().setFromObject(c).expandByScalar(.42);if(b.containsPoint(new THREE.Vector3(next.x,next.y-.8,next.z)))return}p.x=next.x;p.z=next.z;p.y=facilityFloorHeight(p.x,p.z,p.y-1.7)+1.7}
-function killSurvivor(a,now){if(a.userData.dead)return;a.userData.hp=0;a.userData.dead=true;a.userData.respawnAt=now+5000;a.visible=false;if(scpTargetState.target===a){scpTargetState.target=null;scpTargetState.until=0}}
-function updateSurvivorRespawns(now){for(const a of survivors){if(!a.userData.dead||!a.userData.respawnAt||now<a.userData.respawnAt)continue;const angle=Math.random()*Math.PI*2,radius=11+Math.random()*4,x=camera.position.x+Math.cos(angle)*radius,z=camera.position.z+Math.sin(angle)*radius;updateFacilityChunks(new THREE.Vector3(x,0,z));a.position.set(x,facilityFloorHeight(x,z),z);a.userData.hp=a.userData.maxHp;a.userData.dead=false;a.userData.respawnAt=0;a.userData.lastHit=now;a.userData.lastShot=now;a.userData.lastRegen=now;a.userData.velocity.set(0,0,0);a.visible=true;msg.textContent='SURVIVOR RESPAWNED'}}
-function moveBoss(dt,now){
- if(!boss.mesh||dead||won)return;
- const p=boss.ai.position,target=chooseOriginalStyleTarget().position;
- const to=new THREE.Vector3(target.x-p.x,0,target.z-p.z),dist=to.length();
- let isWalking=false;
- if(dist>1.65){
-  isWalking=scpVectorToVectorMove(p,target,dt,2.7,.55,boss.ai,boss.velocity);
- }else{
-  // Stop cleanly inside attack range; never face using an old steering vector.
-  boss.velocity.set(0,0,0);
- }
- p.y=facilityFloorHeight(p.x,p.z);
- // Steering owns SCP-049's facing while moving. Only use direct target-facing
- // when stationary; this prevents the old post-steering facing pass from
- // overwriting a valid tangent/avoidance heading.
- if(!isWalking&&dist>.001)boss.ai.rotation.y=Math.atan2(target.x-p.x,target.z-p.z);
- if(boss.mixer){const desired=isWalking?(scpWalkAction||scpIdleAction):scpIdleAction;if(desired&&desired!==scpActiveAction){desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.18).play();if(scpActiveAction)scpActiveAction.fadeOut(.18);scpActiveAction=desired}boss.mixer.update(dt)}if(scpTargetState.kind==='player'&&dist<2&&now-lastAttack>1250){lastAttack=now;player.hp=Math.max(0,player.hp-18);msg.textContent='SCP-049 struck you!';if(player.hp<=0)beginPlayerRespawn(now)}for(const a of survivors){if(a.userData.hp>0&&Math.hypot(a.position.x-p.x,a.position.z-p.z)<1.8&&now-a.userData.lastHit>3000){a.userData.lastHit=now;a.userData.hp=Math.max(0,a.userData.hp-25);if(a.userData.hp<=0)killSurvivor(a,now)}}}
-function updateZombies(dt,now){
-  for(let i=zombies.length-1;i>=0;i--){
-   const z=zombies[i],p=z.mesh.position;
-   const targets=[...(player.hp>0&&!dead?[{kind:'player',obj:camera}]:[]),...survivors.filter(a=>a.userData.hp>0&&!a.userData.dead).map(obj=>({kind:'survivor',obj}))];
-   // Acquire the first available target once; keep it until it dies or becomes invalid.
-   let target=targets.find(q=>q.obj===z.target?.obj)||null;
-   if(!target){target=targets[0]||{kind:'player',obj:camera};z.target=target}
-   const targetPos=target.obj.position,dist=Math.hypot(targetPos.x-p.x,targetPos.z-p.z),attacking=dist<1.45;
-   if(!attacking&&dist>1.05)scpTangentVelocityMove(p,targetPos,dt,1.75,.42,z.mesh);
-   p.y=facilityFloorHeight(p.x,p.z);
-   
-   if(attacking&&now-z.lastAttack>1050){
-    z.lastAttack=now;
-    if(target.kind==='player'){
-     player.hp=Math.max(0,player.hp-7);
-     msg.textContent='A zombie attacked you!';
-     if(player.hp<=0)beginPlayerRespawn(now);
-    }else{
-     const a=target.obj;
-     a.userData.hp=Math.max(0,a.userData.hp-7);
-     msg.textContent='A zombie attacked a survivor!';
-     if(a.userData.hp<=0)killSurvivor(a,now)
-    }
-    if(z.attackAction){
-     if(z.currentAction&&z.currentAction!==z.attackAction)z.currentAction.fadeOut(.1);
-     z.attackUntil=now+Math.max(350,(zombieClips[z.actions.indexOf(z.attackAction)]?.duration||.9)*1000);
-     z.attackAction.reset();z.attackAction.enabled=true;
-     z.attackAction.setLoop(THREE.LoopOnce,1);z.attackAction.clampWhenFinished=true;
-     z.attackAction.fadeIn(.08).play();z.currentAction=z.attackAction;
-    }
-   }
-   if(z.mixer){
-    if(now>=z.attackUntil){
-     const desired=dist>1.05?z.walkAction:z.idleAction;
-     if(desired&&desired!==z.currentAction){
-      if(z.currentAction)z.currentAction.fadeOut(.12);
-      desired.reset().setLoop(THREE.LoopRepeat).fadeIn(.12).play();
-      z.currentAction=desired;
-     }
-    }
-    z.mixer.update(dt);
-   }
-  }
-  if(now-lastZombieWave>22000&&zombies.length<8){
-   lastZombieWave=now;
-   const a=Math.random()*Math.PI*2,r=9+Math.random()*5;
-   spawnZombie(camera.position.x+Math.cos(a)*r,camera.position.z+Math.sin(a)*r);
-  }
- }
-function beginPlayerRespawn(now){if(respawnAt||dead||won)return;player.hp=0;respawnAt=now+2500;msg.textContent='YOU WERE DOWNED — RESPAWNING...'}
-function updatePlayerRespawn(now){if(!respawnAt||now<respawnAt)return;updateFacilityChunks(new THREE.Vector3(0,0,13));camera.position.set(0,1.7,13);player.hp=100;player.stamina=100;respawnAt=0;msg.textContent='RESPAWNED — GET BACK IN THERE'}
-function finish(victory){dead=!victory;won=victory;controls.unlock();document.querySelector('#menu').style.display='grid';document.querySelector('#card').innerHTML='<small>CONTAINMENT BREACH // SHIFT REPORT</small><h1>'+(victory?'SCP-049 DEFEATED':'YOU WERE CAUGHT')+'</h1><p>'+(victory?'The containment wing is secure.':'SCP-049 has reached you.')+'</p><button onclick="location.reload()">RESTART SHIFT</button>'}
-addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<3000)return;lastShot=now;const targets=[...(boss.mesh?[{kind:'boss',obj:boss.mesh,root:boss.ai}]:[]),...zombies.map(z=>({kind:'zombie',obj:z.mesh,root:z.mesh}))];let hit=null,nearest=8;for(const target of targets){const p=target.root.position,d=Math.hypot(p.x-camera.position.x,p.z-camera.position.z);if(d<nearest){nearest=d;hit=target}}if(!hit){msg.textContent='OUT OF REACH';return}if(hit.kind==='boss'){boss.hp=Math.max(0,boss.hp-45);document.querySelector('#bossfill').style.width=(boss.hp/boss.max*100)+'%';msg.textContent='MELEE HIT — SCP-049';if(boss.hp<=0)finish(true)}else{const z=zombies.find(v=>v.mesh===hit.obj);if(z){z.hp-=50;msg.textContent='MELEE HIT — ZOMBIE';if(z.hp<=0){scene.remove(z.mesh);zombies.splice(zombies.indexOf(z),1)}}}}); 
-
-function tick(now){
-requestAnimationFrame(tick);const dt=Math.min(.04,(now-last)/1000);last=now;if(started&&!dead&&!won){updatePlayerRespawn(now);updateSurvivorRespawns(now);movePlayer(dt);updateFacilityChunks(camera.position);moveSurvivors(dt,now);moveBoss(dt,now);updateZombies(dt,now);scpSnapNpcToNavMesh(boss.ai);for(const a of survivors)if(a.userData.hp>0)scpSnapNpcToNavMesh(a);for(const z of zombies)scpSnapNpcToNavMesh(z.mesh);document.querySelector('#stats').textContent='HP '+player.hp+' · STAMINA '+Math.floor(player.stamina)+' · SURVIVORS '+survivors.filter(a=>a.userData.hp>0).length+' · ZOMBIES '+zombies.length;if(msg.textContent==='HIT — SCP-049'||msg.textContent==='MISSED'||msg.textContent==='SCP-049 struck you!'){if(now-lastShot>850&&now-lastAttack>850)msg.textContent=''}}renderer.render(scene,camera)}
-requestAnimationFrame(tick);addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-
-function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
- const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
- if(!p||!ud)return {x:0,z:0,branch:false,obstacleContact:false,waypointDistance:0};
- const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return {x:0,z:0,branch:false,obstacleContact:false,waypointDistance:dist};
- const now=performance.now(),yaw=root.rotation?.y||0,cached=ud._bodyFrustumSteer;
- if(cached&&now-cached.at<85&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.28&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.4&&Math.abs(Math.atan2(Math.sin(yaw-cached.yaw),Math.cos(yaw-cached.yaw)))<.14)return cached.result;
- let rig=ud._distributedBodySensors;
- if(!rig){
-  const geometry=new THREE.SphereGeometry(.1,6,4),material=new THREE.MeshBasicMaterial({color:0x000000,transparent:false,opacity:1,depthWrite:true});
-  const sensorPoints=[],sensorGroups=[],skinnedBones=new Set(),meshParts=[];
-  root.updateMatrixWorld(true);
-  root.traverse(object=>{if(object.isSkinnedMesh&&object.skeleton)for(const bone of object.skeleton.bones)if(bone&&!skinnedBones.has(bone)){skinnedBones.add(bone);meshParts.push({type:'bone',object:bone})}});
-  if(skinnedBones.size){
-   for(const item of meshParts){
-    const group=new THREE.Group();group.name='Invisible 0.2m bone sensor';item.object.add(group);sensorGroups.push(group);
-    const sphere=new THREE.Mesh(geometry,material);sphere.name='Invisible 0.2m bone sensor point';sphere.position.set(0,0,0);sphere.frustumCulled=false;sphere.userData.sensorRadius=.1;group.add(sphere);sensorPoints.push(sphere);
-   }
-  }else{
-   const meshes=[];root.traverse(object=>{if(object.isMesh&&!object.isSkinnedMesh&&object.geometry)meshes.push(object)});
-   for(const mesh of meshes){
-    const g=mesh.geometry;if(!g.boundingBox)g.computeBoundingBox();const b=g.boundingBox;if(!b||!Number.isFinite(b.min.x)||!Number.isFinite(b.max.x))continue;
-    const group=new THREE.Group();group.name='Invisible 0.2m survivor body-part sensors';mesh.add(group);sensorGroups.push(group);
-    const cx=(b.min.x+b.max.x)*.5,cy=(b.min.y+b.max.y)*.5,cz=(b.min.z+b.max.z)*.5;
-    const points=[[cx,cy,cz],[cx,b.min.y,cz],[cx,b.max.y,cz],[b.min.x,cy,cz],[b.max.x,cy,cz],[cx,cy,b.min.z],[cx,cy,b.max.z]];
-    for(const point of points){const sphere=new THREE.Mesh(geometry,material);sphere.name='Invisible 0.2m body-part sensor';sphere.position.set(point[0],point[1],point[2]);sphere.frustumCulled=false;sphere.userData.sensorRadius=.1;group.add(sphere);sensorPoints.push(sphere)}
-   }
-  }
-  if(!sensorPoints.length){
-   const fallback=new THREE.Group();fallback.name='Invisible distributed body sensor fallback';root.add(fallback);sensorGroups.push(fallback);
-   for(let row=0;row<5;row++)for(const [x,z] of [[0,-.16],[.16,0],[0,.16],[-.16,0]]){const sphere=new THREE.Mesh(geometry,material);sphere.position.set(x,2.05*(.08+row*.21),z);sphere.frustumCulled=false;sphere.userData.sensorRadius=.1;fallback.add(sphere);sensorPoints.push(sphere)}
-  }
-  const cameras=[],frustums=[];
-  for(let i=0;i<sensorPoints.length;i++)for(let d=0;d<4;d++){const camera=new THREE.PerspectiveCamera(105,1.15,.05,5.8);camera.name='Invisible body sensor frustum';camera.updateProjectionMatrix();cameras.push(camera);frustums.push(new THREE.Frustum())}
-  rig=ud._distributedBodySensors={sensorPoints,sensorGroups,cameras,frustums,projectionView:new THREE.Matrix4(),worldSensor:new THREE.Vector3(),sensorMode:skinnedBones.size?'SKELETON_BONE': 'MESH_BODY_PART',boneCount:skinnedBones.size,meshPartCount:meshParts.length||sensorGroups.length};
- }
-
- root.updateMatrixWorld(true);
- const detected=[],source=Array.isArray(hits)?hits:[];
- const boxes=[];
- for(const h of source){
-  if(!h)continue;
-  const cx=Number.isFinite(h.x)?h.x:(h.minX+h.maxX)*.5,cz=Number.isFinite(h.z)?h.z:(h.minZ+h.maxZ)*.5;
-  const hx=Number.isFinite(h.halfX)?h.halfX:Math.max(.05,((h.maxX??cx)-(h.minX??cx))*.5);
-  const hz=Number.isFinite(h.halfZ)?h.halfZ:Math.max(.05,((h.maxZ??cz)-(h.minZ??cz))*.5);
-  if(!Number.isFinite(cx)||!Number.isFinite(cz))continue;
-  const box=new THREE.Box3(new THREE.Vector3(Number.isFinite(h.minX)?h.minX:cx-hx,Number.isFinite(h.minY)?h.minY:0,Number.isFinite(h.minZ)?h.minZ:cz-hz),new THREE.Vector3(Number.isFinite(h.maxX)?h.maxX:cx+hx,Number.isFinite(h.maxY)?h.maxY:4.5,Number.isFinite(h.maxZ)?h.maxZ:cz+hz));
-  boxes.push({box,x:cx,z:cz,halfX:hx,halfZ:hz});
- }
- const dirs=[0,Math.PI*.5,Math.PI,Math.PI*1.5],rigCount=rig.sensorPoints.length;
- for(let i=0;i<rigCount;i++){
-  const world=rig.sensorPoints[i].getWorldPosition(rig.worldSensor);
-  for(let d=0;d<4;d++){
-   const index=i*4+d,cam=rig.cameras[index];cam.position.copy(world);cam.rotation.set(0,yaw+dirs[d],0,'YXZ');cam.updateMatrixWorld(true);
-   rig.projectionView.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);rig.frustums[index].setFromProjectionMatrix(rig.projectionView);
-  }
- }
- for(const item of boxes){
-  for(const frustum of rig.frustums)if(frustum.intersectsBox(item.box)){detected.push(item);break;}
- }
- let result;
- if(!detected.length){
-  const inv=1/dist;result={x:dx*inv,z:dz*inv,branch:false,obstacleContact:false,waypointDistance:dist,detectedObstacles:0,sensorCount:rig.sensorPoints.length,frustumCount:rig.frustums.length};
- }else{
-  const gx=dx/dist,gz=dz/dist,prior=ud._distributedHeading||{x:gx,z:gz},probe=Math.min(2.4,Math.max(1.2,dist)),pad=Math.max(.1,radius||.4)+.12;
-  let best=null,bestScore=-Infinity;
-  for(let i=0;i<32;i++){
-   const a=i*Math.PI*2/32,cx=Math.cos(a),cz=Math.sin(a);let clear=true,minGap=2;
-   for(let step=1;step<=6&&clear;step++){
-    const t=probe*step/6,x=p.x+cx*t,z=p.z+cz*t;
-    for(const item of detected){
-     const minX=item.x-item.halfX-pad,maxX=item.x+item.halfX+pad,minZ=item.z-item.halfZ-pad,maxZ=item.z+item.halfZ+pad;
-     if(x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ){clear=false;break;}
-     const qx=THREE.MathUtils.clamp(x,item.x-item.halfX,item.x+item.halfX),qz=THREE.MathUtils.clamp(z,item.z-item.halfZ,item.z+item.halfZ);
-     minGap=Math.min(minGap,Math.hypot(x-qx,z-qz)-pad);
-    }
-   }
-   if(!clear)continue;
-   const goalAlign=cx*gx+cz*gz,continuity=cx*prior.x+cz*prior.z,progress=(dist-Math.hypot(targetX-(p.x+cx*probe),targetZ-(p.z+cz*probe)))/probe;
-   const score=goalAlign*1.55+progress*.95+continuity*.18+THREE.MathUtils.clamp(minGap,0,1.5)*.22;
-   if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
-  }
-  if(best){const len=Math.hypot(best.x,best.z)||1;result={x:best.x/len,z:best.z/len,branch:true,obstacleContact:false,waypointDistance:dist,detectedObstacles:detected.length,sensorCount:rig.sensorPoints.length,frustumCount:rig.frustums.length};ud._distributedHeading={x:result.x,z:result.z};}
-  else result={x:gx,z:gz,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,.7),detectedObstacles:detected.length,sensorCount:rig.sensorPoints.length,frustumCount:rig.frustums.length};
- }
- ud._bodySensorDiagnostics={sensorCount:rig.sensorPoints.length,frustumCount:rig.frustums.length,detectedObstacles:detected.length,mode:detected.length?'FRUSTUM_ALTERNATE_DIRECTION':'DIRECT'};
- ud._bodyFrustumSteer={at:now,px:p.x,pz:p.z,tx:targetX,tz:targetZ,yaw,result};
- return result;
-}
-function npcPerlinNoise2D(x,y){
- const fade=t=>t*t*t*(t*(t*6-15)+10),hash=(ix,iy)=>{let h=(Math.imul(ix,374761393)+Math.imul(iy,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);return (h^(h>>>16))>>>0;};
- const grad=(ix,iy,dx,dy)=>{const a=(hash(ix,iy)&7)*Math.PI/4;return Math.cos(a)*dx+Math.sin(a)*dy;};
- const x0=Math.floor(x),y0=Math.floor(y),xf=x-x0,yf=y-y0,u=fade(xf),v=fade(yf);
- const a=grad(x0,y0,xf,yf),b=grad(x0+1,y0,xf-1,yf),c=grad(x0,y0+1,xf,yf-1),d=grad(x0+1,y0+1,xf-1,yf-1);
- const ab=a+(b-a)*u,cd=c+(d-c)*u;return THREE.MathUtils.clamp((ab+(cd-ab)*v)*1.65,-1,1);
-}
-function perlinSteer(root,targetX,targetZ,radius,hits){
- const base=npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits),p=root?.position;
- if(!p||!Number.isFinite(base.x)||!Number.isFinite(base.z))return base;
- const goalX=targetX-p.x,goalZ=targetZ-p.z,goalLen=Math.hypot(goalX,goalZ)||1;
- const noise=npcPerlinNoise2D(p.x*.19+(root.id%97)*.137,p.z*.19+(root.id%53)*.173);
- const bend=base.branch?.055:.16,tx=-base.z,tz=base.x;
- let x=base.x+tx*noise*bend,z=base.z+tz*noise*bend,len=Math.hypot(x,z)||1;
- x/=len;z/=len;
- root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
- return {...base,x,z};
-}
-
-function npcObjectVectorGizmoUpdate(root,diag){
- const sceneRef=typeof scene!=='undefined'?scene:null;if(!root||!sceneRef)return;
- const ud=root.userData||(root.userData={});let group=ud._npcObjectVectorGizmo;
- if(!group){group=new THREE.Group();group.name='Three Vector3 obstacle nodes';group.renderOrder=999;group.frustumCulled=false;group.userData.markers=[];sceneRef.add(group);ud._npcObjectVectorGizmo=group}
- const items=diag?.nodes||[],markers=group.userData.markers;
- while(markers.length<items.length){const marker=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffb52e,depthTest:false,transparent:true,opacity:.98}));marker.renderOrder=999;marker.frustumCulled=false;group.add(marker);markers.push(marker)}
- for(let i=0;i<markers.length;i++){const marker=markers[i],node=items[i];marker.visible=!!node;if(node){marker.position.copy(node.position);marker.material.color.setHex(node.active?0x39ff86:node.clear?0x39e879:0xff4545);marker.scale.setScalar(node.active?1.55:1)}}
- group.visible=!!npcObjectVectorGizmosEnabled;
-}
-let npcObjectVectorGizmosEnabled=false;
-const npcObjectVectorGizmoRoots=new Set();
-addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcObjectVectorGizmosEnabled=!npcObjectVectorGizmosEnabled;for(const root of npcObjectVectorGizmoRoots){const g=root.userData?._npcObjectVectorGizmo;if(g)g.visible=npcObjectVectorGizmosEnabled}}},true);
-
-// Every nearby obstacle owns exactly three THREE.Vector3 route nodes.
-// When the target corridor is blocked, NPCs travel around the obstacle's
-// flank in three stages, then return to live target tracking as soon as clear.
-function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box'){
- const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
- if(!p||!ud||!Number.isFinite(targetX)||!Number.isFinite(targetZ)||!Number.isFinite(p.x)||!Number.isFinite(p.z))return {x:Number.isFinite(targetX)?targetX:(p?.x||0),z:Number.isFinite(targetZ)?targetZ:(p?.z||0),blocked:false};
- const pad=Math.max(.12,radius||.4)+.22;
- const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
- const collides=(x,z,o)=>shape==='box'?x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius:Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
- const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
- const clearSegment=(x1,z1,x2,z2)=>{const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(length/.18));for(let i=1;i<=steps;i++){const t=i/steps;if(!clearPoint(x1+(x2-x1)*t,z1+(z2-z1)*t))return false}return true};
- const nearby=items.filter(o=>{const cx=shape==='box'?(o.minX+o.maxX)*.5:o.x,cz=shape==='box'?(o.minZ+o.maxZ)*.5:o.z;const qx=shape==='box'?THREE.MathUtils.clamp(p.x,o.minX,o.maxX):cx,qz=shape==='box'?THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ):cz;return Math.hypot(p.x-qx,p.z-qz)<=8});
- const obstacleKey=o=>o?._collider||[o.minX,o.maxX,o.minZ,o.maxZ].join(':');
- const directClear=clearSegment(p.x,p.z,targetX,targetZ);
- if(directClear){delete ud._npcObjectVectorRoute;ud._npcObjectVectorDiagnostics={blocked:false,nearby:nearby.length,nodes:[]};npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);return {x:targetX,z:targetZ,blocked:false}}
- const dx=targetX-p.x,dz=targetZ-p.z,length=Math.hypot(dx,dz)||1,fx=dx/length,fz=dz/length,px=-fz,pz=fx;
- const makeThreeNodes=o=>{
-  let cx,hx,cz,hz;
-  if(shape==='box'){cx=(o.minX+o.maxX)*.5;cz=(o.minZ+o.maxZ)*.5;hx=(o.maxX-o.minX)*.5;hz=(o.maxZ-o.minZ)*.5}
-  else{cx=o.x;cz=o.z;hx=hz=o.r||.7}
-  const relX=cx-p.x,relZ=cz-p.z,along=relX*fx+relZ*fz,side=relX*px+relZ*pz;
-  const halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(px)*hx+Math.abs(pz)*hz;
-  const sign=side>=0?-1:1,offset=halfSide+pad;
-  return [
-   new THREE.Vector3(cx-fx*(halfForward+pad)+px*sign*offset,p.y,cz-fz*(halfForward+pad)+pz*sign*offset),
-   new THREE.Vector3(cx+px*sign*offset,p.y,cz+pz*sign*offset),
-   new THREE.Vector3(cx+fx*(halfForward+pad)+px*sign*offset,p.y,cz+fz*(halfForward+pad)+pz*sign*offset)
-  ];
- };
- let route=ud._npcObjectVectorRoute;
- if(!route||!nearby.some(o=>obstacleKey(o)===route.obstacleKey)||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){
-  route=null;
-  let chosen=null,chosenScore=Infinity;
-  for(const obstacle of nearby){
-   const nodes=makeThreeNodes(obstacle);
-   for(let sideTry=0;sideTry<2;sideTry++){
-    const trial=sideTry===0?nodes:nodes.map((v,i)=>{const cx=shape==='box'?(obstacle.minX+obstacle.maxX)*.5:obstacle.x,cz=shape==='box'?(obstacle.minZ+obstacle.maxZ)*.5:obstacle.z;const side=2*(v.x-cx)*px+2*(v.z-cz)*pz;return new THREE.Vector3(v.x-2*side*px,v.y,v.z-2*side*pz)});
-    const first=trial[0],last=trial[2];
-    if(!trial.every(v=>clearPoint(v.x,v.z))||!clearSegment(p.x,p.z,first.x,first.z)||!clearSegment(first.x,first.z,trial[1].x,trial[1].z)||!clearSegment(trial[1].x,trial[1].z,last.x,last.z))continue;
-    const score=Math.hypot(first.x-p.x,first.z-p.z)+Math.hypot(last.x-targetX,last.z-targetZ);
-    if(score<chosenScore){chosenScore=score;chosen={obstacle,nodes:trial}}
-   }
-  }
-  if(chosen)route=ud._npcObjectVectorRoute={obstacleKey:obstacleKey(chosen.obstacle),nodes:chosen.nodes,index:0};
- }
- if(route){
-  while(route.index<3){const node=route.nodes[route.index];if(Math.hypot(node.x-p.x,node.z-p.z)>.24)break;route.index++}
-  if(route.index>=3){delete ud._npcObjectVectorRoute;return {x:targetX,z:targetZ,blocked:true}}
-  const node=route.nodes[route.index],nodeClear=clearSegment(p.x,p.z,node.x,node.z);
-  if(!nodeClear){delete ud._npcObjectVectorRoute;route=null}
-  else{
-   const shown=[];for(const obstacle of nearby)for(const position of makeThreeNodes(obstacle))shown.push({position,clear:clearPoint(position.x,position.z),active:obstacle===route.obstacleRef&&route.nodes[route.index]===position});
-   // Mark the exact selected node by matching its coordinates.
-   for(const position of route.nodes){const found=shown.find(v=>Math.hypot(v.position.x-position.x,v.position.z-position.z)<1e-4);if(found&&position===node)found.active=true}
-   ud._npcObjectVectorDiagnostics={blocked:true,nearby:nearby.length,nodes:shown,routeIndex:route.index};
-   npcObjectVectorGizmoRoots.add(root);npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);
-   return {x:node.x,z:node.z,blocked:true,nodeIndex:route.index};
-  }
- }
- const allNodes=[];for(const obstacle of nearby)for(const position of makeThreeNodes(obstacle))allNodes.push({position,clear:clearPoint(position.x,position.z),active:false});
- ud._npcObjectVectorDiagnostics={blocked:true,nearby:nearby.length,nodes:allNodes,routeIndex:-1};
- npcObjectVectorGizmoRoots.add(root);npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);
- return {x:targetX,z:targetZ,blocked:true};
-}
-function directTargetSteer(root,targetX,targetZ,radius,hits){
- const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz)||1;
- return {x:dx/dist,z:dz/dist,branch:false,obstacleContact:false,waypointDistance:Math.hypot(dx,dz),yukaPathActive:false};
-}
-
-function npcHardSnapPositionToTrail(root,maxOffset=.55){
- const p=root?.position,points=root?.userData?._continuousGroundTrail?.points;
- if(!p||!points||points.length<2)return false;
- let best=null,bestD=Infinity;
- for(let i=0;i<points.length-1;i++){
-  const a=points[i],b=points[i+1],dx=b.x-a.x,dz=b.z-a.z,ll=dx*dx+dz*dz;
-  if(ll<1e-8)continue;
-  const t=THREE.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/ll,0,1);
-  const x=a.x+dx*t,z=a.z+dz*t,d=Math.hypot(p.x-x,p.z-z);
-  if(d<bestD){bestD=d;best={x,z}}
- }
- if(!best||bestD>maxOffset)return false;
- // Hard positional correction: the NPC's ground-plane center is placed
- // directly on the closest point of its own trail after collision movement.
- p.x=best.x;p.z=best.z;
- root.userData._trailSnapOffset=bestD;
- return true;
-}
-function npcContinuousTrailSteer(root,targetX,targetZ,base){
- const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
- if(!p||!ud||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return base;
- const now=performance.now(),cache=ud._continuousGroundTrail;
- let points=null;
- if(cache&&now-cache.at<360&&Math.hypot(cache.tx-targetX,cache.tz-targetZ)<1.0&&Math.hypot(cache.px-p.x,cache.pz-p.z)<.85)points=cache.points;
- if(!points||points.length<2){
-  points=[];
-  let navPath=[];
-  try{if(gameYukaNav?.mesh)navPath=gameYukaNav.mesh.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}
-  if(navPath.length>1)points=navPath.map(q=>new THREE.Vector3(q.x,p.y+.035,q.z));
-  if(points.length<2){
-   const bx=Number.isFinite(base?.x)?base.x:targetX-p.x,bz=Number.isFinite(base?.z)?base.z:targetZ-p.z,bl=Math.hypot(bx,bz)||1;
-   const reach=Math.min(1.35,Math.hypot(targetX-p.x,targetZ-p.z)*.55);
-   points=[new THREE.Vector3(p.x,p.y+.035,p.z),new THREE.Vector3(p.x+bx/bl*reach,p.y+.035,p.z+bz/bl*reach),new THREE.Vector3(targetX,p.y+.035,targetZ)];
-  }else{
-   const first=points[0];if(Math.hypot(first.x-p.x,first.z-p.z)>.08)points.unshift(new THREE.Vector3(p.x,p.y+.035,p.z));else points[0].set(p.x,p.y+.035,p.z);
-   const last=points[points.length-1];if(Math.hypot(last.x-targetX,last.z-targetZ)>.12)points.push(new THREE.Vector3(targetX,p.y+.035,targetZ));
-  }
-  ud._continuousGroundTrail={at:now,px:p.x,pz:p.z,tx:targetX,tz:targetZ,points};
- }
- let line=ud._continuousGroundTrailLine;
- if(!line){
-  const geometry=new THREE.BufferGeometry().setFromPoints(points),material=new THREE.LineBasicMaterial({color:root.userData?.trailColor??0x65eaff,transparent:true,opacity:.88,depthWrite:false});
-  line=new THREE.Line(geometry,material);line.name='NPC continuous ground target trail';line.frustumCulled=false;
-  line.renderOrder=2;scene.add(line);ud._continuousGroundTrailLine=line;
- }else line.geometry.setFromPoints(points);
- // Project the actor onto the closest trail segment, then follow a short
- // look-ahead point. This keeps horizontal movement centered on the route.
- let bestSeg=0,bestT=0,bestD=Infinity;
- for(let i=0;i<points.length-1;i++){
-  const a=points[i],b=points[i+1],dx=b.x-a.x,dz=b.z-a.z,ll=dx*dx+dz*dz||1;
-  const t=THREE.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/ll,0,1),qx=a.x+dx*t,qz=a.z+dz*t,d=Math.hypot(p.x-qx,p.z-qz);
-  if(d<bestD){bestD=d;bestSeg=i;bestT=t}
- }
- const look=1.05;let remaining=look,tx=points[bestSeg].x+(points[bestSeg+1].x-points[bestSeg].x)*bestT,tz=points[bestSeg].z+(points[bestSeg+1].z-points[bestSeg].z)*bestT;
- for(let i=bestSeg;i<points.length-1;i++){
-  const a=points[i],b=points[i+1],sx=b.x-a.x,sz=b.z-a.z,len=Math.hypot(sx,sz);
-  let startT=i===bestSeg?bestT:0,available=len*(1-startT);
-  if(remaining<=available){const t=startT+remaining/(len||1);tx=a.x+sx*t;tz=a.z+sz*t;remaining=0;break}
-  remaining-=available;tx=b.x;tz=b.z;
- }
- let dx=tx-p.x,dz=tz-p.z,len=Math.hypot(dx,dz);
- if(len<.12){dx=targetX-p.x;dz=targetZ-p.z;len=Math.hypot(dx,dz)||1}
- return {...base,x:dx/len,z:dz/len,trailFollowing:true,trailPoint:{x:tx,z:tz}};
-}
-
+window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showNodes=!showNodes;for(const a of [boss,...survivors,...zombies])if(a.userData.nodeGizmo)a.userData.nodeGizmo.visible=showNodes;say(showNodes?"OBSTACLE NODE GIZMOS: ON":"OBSTACLE NODE GIZMOS: OFF",1000)}});
+window.addEventListener("keyup",e=>{keys[e.code]=false});
+window.addEventListener("mousedown",e=>{if(e.button===0)shoot()});
+initialize().catch(showError);
+})();
+</script>
+</body>
+</html>
