@@ -240,18 +240,14 @@ function updateNPCs(dt,now){
  for(const a of [boss,...survivors,...zombies])updateActorAnimation(a,dt);
  zombies=zombies.filter(z=>{if(z.userData.hp<=0){scene.remove(z);return false}return true});
 }
-function shoot(){
- if(!controls?.isLocked||dead||won)return;const now=performance.now();if(now-lastShot<320)return;lastShot=now;
- shotRay.setFromCamera({x:0,y:0},camera);
- const targets=[boss,...survivors.filter(s=>s.userData.hp>0),...zombies.filter(z=>z.userData.hp>0)],meshes=[];
- for(const a of targets)if(a.visual)a.visual.traverse(o=>{if(o.isMesh)meshes.push(o)});
- const hits=shotRay.intersectObjects(meshes,false);
- if(!hits.length){say("SHOT MISSED",650);return}
- let actor=null;for(const a of targets){let found=false;a.visual?.traverse(o=>{if(o===hits[0].object)found=true});if(found){actor=a;break}}
- if(!actor)return;
- if(actor===boss){hitActor(boss,420);say("HIT — SCP-049")}
- else if(zombies.includes(actor)){hitActor(actor,65);say("HIT — INFECTED")}
- else{hitActor(actor,45);say("SURVIVOR HIT")}
+function meleeAttack(){
+ if(!controls?.isLocked||dead||won)return;
+ const now=performance.now();if(now-lastShot<650)return;lastShot=now;
+ const dx=boss.position.x-camera.position.x,dz=boss.position.z-camera.position.z,dist=Math.hypot(dx,dz);
+ const forward=new THREE.Vector3();controls.getDirection(forward);forward.y=0;forward.normalize();
+ const toward=new THREE.Vector3(dx,0,dz).normalize();
+ if(dist>2.4||forward.dot(toward)<.35){say("SCP-049 OUT OF MELEE RANGE",650);return}
+ hitActor(boss,50);say("MELEE HIT — SCP-049");
 }
 function resize(){if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
 function frame(){
@@ -304,7 +300,7 @@ button.addEventListener("click",()=>{
 });
 window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showNodes=!showNodes;for(const a of [boss,...survivors,...zombies])if(a.userData.nodeGizmo)a.userData.nodeGizmo.visible=showNodes;say(showNodes?"OBSTACLE NODE GIZMOS: ON":"OBSTACLE NODE GIZMOS: OFF",1000)}});
 window.addEventListener("keyup",e=>{keys[e.code]=false});
-window.addEventListener("mousedown",e=>{if(e.button===0)shoot()});
+window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
 })();
 </script>
