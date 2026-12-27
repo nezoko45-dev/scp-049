@@ -224,14 +224,22 @@ function vectorNodeFieldDirection(field,p,target){
  if(Math.hypot(directX,directZ)<.8)return {x:directX/directLen,z:directZ/directLen};
  return {x:dx,z:dz};
 }
+function vectorNodeObstacleSignature(records){
+ return (records||[]).map((o)=>{const b=o.bounds||o;const q=v=>Number.isFinite(v)?Math.round(v*4)/4:0;return String(o.key??'')+':'+[b.minX,b.maxX,b.minZ,b.maxZ].map(q).join(',')}).join('|');
+}
 function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
  const now=performance.now(),old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
+ const obstacleSignature=vectorNodeObstacleSignature(records);
  const outside=old&&(p.x<old.minX||p.x>old.maxX||p.z<old.minZ||p.z>old.maxZ);
- if(!old||now-old.builtAt>350||Math.hypot(tx,tz)>.65||outside||old.obstacleCount!==(records||[]).length){
-  ud._vectorNodeField=vectorNodeBuildField(actor,target,records,r); 
+ const changedObstacles=old&&old.obstacleSignature!==obstacleSignature;
+ const rebuild=!old||now-old.builtAt>250||Math.hypot(tx,tz)>.65||outside||changedObstacles;
+ if(rebuild){
+  ud._vectorNodeField=vectorNodeBuildField(actor,target,records,r);
+  ud._vectorNodeField.obstacleSignature=obstacleSignature;
+  if(window.__fovShow){window.__vectorNodeDebugAt=0;drawSampleBridgeDebug()}
  }
  const field=ud._vectorNodeField,dir=vectorNodeFieldDirection(field,p,target);
  if(!dir)return false;
@@ -269,13 +277,7 @@ function drawSampleBridgeDebug(){
 function setFOVDebug(show){
  window.__fovShow=!!show;
  const group=window.__sampleBridgeDebugGroup;if(group)group.visible=!!show;
- if(show)drawSampleBridgeDebug();
-}
-
-function setFOVDebug(show){
- window.__fovShow=!!show;
- if(sampleBridgeDebugGroup)sampleBridgeDebugGroup.visible=!!show;
- if(show)drawSampleBridgeDebug();
+ if(show){window.__vectorNodeDebugAt=0;drawSampleBridgeDebug()}
 }
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
