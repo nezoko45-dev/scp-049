@@ -359,19 +359,8 @@ function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?
 function selectTarget(actor,pool,now){
  const ud=actor.userData;
  const valid=pool.filter(t=>t?.obj&&t.obj!==actor);
- const playerEntry=valid.find(t=>t.kind==="player");
- // Force a fresh player lock every 11 seconds. During that full interval,
- // the flow-field is built toward the player rather than a nearby survivor.
- if(playerEntry){
-  if(ud.target!==playerEntry.obj||now>=(ud._playerLockUntil||0)){
-   ud.target=playerEntry.obj;
-   ud._playerLockUntil=now+11000;
-   ud.targetUntil=ud._playerLockUntil;
-   // Discard the previous field so its vectors immediately rebuild toward player.
-   ud._vectorNodeField=null;
-  }
-  return playerEntry.obj;
- }
+ // Choose from the complete supplied target pool (player AND living survivors),
+ // then keep that target for 11 seconds before selecting again.
  const current=valid.find(t=>t.obj===ud.target);
  if(current&&now<(ud.targetUntil||0))return ud.target;
  const choices=valid.slice().sort((a,b)=>
@@ -381,6 +370,7 @@ function selectTarget(actor,pool,now){
  const pick=choices[0]||null;
  ud.target=pick?.obj||null;
  ud.targetUntil=pick?now+11000:0;
+ // Make the directional nodes rebuild toward the newly selected target.
  ud._vectorNodeField=null;
  return ud.target;
 }
