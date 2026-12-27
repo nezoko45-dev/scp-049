@@ -149,7 +149,7 @@ function buildThreePathMaskGeometry(){
   obstacle.updateMatrixWorld(true);
   const b=new THREE.Box3().setFromObject(obstacle);
   if(!Number.isFinite(b.min.x)||b.max.y<planeY-.25||b.min.y>planeY+2.5)continue;
-  const pad=.62,left=Math.max(minX,b.min.x-pad),right=Math.min(maxX,b.max.x+pad),near=Math.max(minZ,b.min.z-pad),far=Math.min(maxZ,b.max.z+pad);
+  const rec=obstacle.userData?.locustObstacle||obstacle.userData?.navigationObstacle;const pad=rec&&Number.isFinite(rec.r)?Math.max(.75,rec.r+.65):.62,cx=rec&&Number.isFinite(rec.x)?rec.x:(b.min.x+b.max.x)*.5,cz=rec&&Number.isFinite(rec.z)?rec.z:(b.min.z+b.max.z)*.5,left=Math.max(minX,rec?cx-pad:b.min.x-pad),right=Math.min(maxX,rec?cx+pad:b.max.x+pad),near=Math.max(minZ,rec?cz-pad:b.min.z-pad),far=Math.min(maxZ,rec?cz+pad:b.max.z+pad);
   if(right-left<.08||far-near<.08)continue;
   rects.push({minX:left,maxX:right,minZ:near,maxZ:far});
  }
