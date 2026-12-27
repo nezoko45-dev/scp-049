@@ -147,8 +147,11 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
    if(hits.length){const hit=hits.find(h=>h.point.y<=.2&&h.point.y>=-1.5);if(hit)floorY=hit.point.y;else hasFloor=false}
    for(const o of records||[]){
     if(!o)continue;
-    const d=Math.hypot(c.x-o.x,c.z-o.z),rr=Math.max(0,o.r||0);
-    if(d<rr+.38){hasFloor=false;break}
+    const raw=o.bounds||(o.key&&typeof o.key==='object'?o.key:null);let covered=false;
+    if(raw&&Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)&&Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)){const dx=Math.max(raw.minX-c.x,0,c.x-raw.maxX),dz=Math.max(raw.minZ-c.z,0,c.z-raw.maxZ);covered=dx<.55&&dz<.55}
+    else if(raw&&Number.isFinite(raw.hx)&&Number.isFinite(raw.hz)){covered=Math.abs(c.x-raw.x)<raw.hx+.5&&Math.abs(c.z-raw.z)<raw.hz+.5}
+    else{const d=Math.hypot(c.x-o.x,c.z-o.z),rr=Math.max(0,o.r||0);covered=d<rr+.5}
+    if(covered){hasFloor=false;break}
    }
    cells[index(x,z)]={x,z,wx:c.x,wz:c.z,y:floorY,valid:hasFloor,edges:[]};
   }
@@ -233,7 +236,7 @@ function setFOVDebug(show){
  if(show){let found=null;scene.traverse(o=>{if(!found&&o.userData?._gridBridgeState)found=o.userData._gridBridgeState});if(found)drawGridBridgeDebug(found)}
 }
 
-function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i}))}
+function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
  return fovPhysicsMove(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
 }
