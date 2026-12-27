@@ -300,9 +300,35 @@ function setFOVDebug(show){
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
- const moved=sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
- if(actor?.userData)actor.userData.moving=!!moved;
- return moved;
+ if(!actor?.position||!target||dt<=0)return false;
+ const p=actor.position;
+ const moved=sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{
+  const nx=p.x+dx,nz=p.z+dz;
+  if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz;return}
+  if(collisionFree(nx,p.z,radius))p.x=nx;
+  if(collisionFree(p.x,nz,radius))p.z=nz;
+ });
+ // Keep the flow-field vector as the primary steering direction, but never let an
+ // empty/blocked field silently disable pursuit. Try target-facing steering angles.
+ let fallbackMoved=false;
+ if(!moved){
+  const tx=target.x-p.x,tz=target.z-p.z,dist=Math.hypot(tx,tz);
+  if(dist>.06){
+   const base=Math.atan2(tx,tz),step=Math.min(Math.max(0,speed)*dt,dist);
+   const offsets=[0,Math.PI/6,-Math.PI/6,Math.PI/3,-Math.PI/3,Math.PI/2,-Math.PI/2,Math.PI*2/3,-Math.PI*2/3,Math.PI];
+   for(const offset of offsets){
+    const angle=base+offset,dx=Math.sin(angle)*step,dz=Math.cos(angle)*step,nx=p.x+dx,nz=p.z+dz;
+    if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz;fallbackMoved=true;break}
+    if(collisionFree(nx,p.z,radius)){p.x=nx;fallbackMoved=true}
+    if(collisionFree(p.x,nz,radius)){p.z=nz;fallbackMoved=true}
+    if(fallbackMoved)break;
+   }
+   if(fallbackMoved&&actor.rotation)actor.rotation.y=Math.atan2(target.x-p.x,target.z-p.z);
+  }
+ }
+ const didMove=!!moved||fallbackMoved;
+ if(actor?.userData)actor.userData.moving=didMove;
+ return didMove;
 }
 // Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
