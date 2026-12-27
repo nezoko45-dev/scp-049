@@ -85,28 +85,7 @@ function collisionFree(x,z,r=.42){
  }return true;
 }
 
-function makeFOVSensor(actor,range=2,halfAngle=Math.PI/7.2){
- const ud=actor.userData||(actor.userData={});
- if(ud._fovSensor)return ud._fovSensor;
- const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
- const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshBasicMaterial({color:0x55ddff,transparent:true,opacity:.10,side:THREE.DoubleSide,depthWrite:false,wireframe:true}));
- mesh.scale.set(2,2,2);mesh.position.set(0,1.05,0);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=!!window.__fovShow;actor.add(group);
- const events=new THREE.EventDispatcher(),active=new Map(),eventObjects=new Map();
- events.addEventListener('objectdetected',e=>eventObjects.set(e.obstacle.key??e.obstacle,e.obstacle));
- events.addEventListener('objectleft',e=>eventObjects.delete(e.obstacle.key??e.obstacle));
- const sensor={group,events,active,range,halfAngle,update(records){
-  const seen=new Map();
-  for(const o of records||[]){if(!o)continue;const dx=o.x-actor.position.x,dz=o.z-actor.position.z,d=Math.hypot(dx,dz),rr=Math.max(0,o.r||0);
-   if(d>range||d<.001)continue;
-   seen.set(o.key??o,o);
-  }
-  for(const [key,o] of seen)if(!active.has(key)){active.set(key,o);events.dispatchEvent({type:'objectdetected',obstacle:o})}
-  for(const [key,o] of [...active])if(!seen.has(key)){active.delete(key);events.dispatchEvent({type:'objectleft',obstacle:o})}
-  return [...eventObjects.values()];
- }};
- ud._fovSensor=sensor;return sensor;
-}
-function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
+function gridBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return gridBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
 const GRID_CELL_SIZE=1,GRID_RADIUS=9;
@@ -243,7 +222,7 @@ function setFOVDebug(show){
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
- return fovPhysicsMove(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
+ return gridBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
 }
 // Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
