@@ -115,13 +115,50 @@ function collisionFree(x,z,r=.42){
   if(x>bounds.min.x-r&&x<bounds.max.x+r&&z>bounds.min.z-r&&z<bounds.max.z+r)return false;
  }return true;
 }
+
+function makeFOVSensor(actor,range=9,halfAngle=Math.PI/3){
+ const ud=actor.userData||(actor.userData={});
+ if(ud._fovSensor)return ud._fovSensor;
+ const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
+ const mesh=new THREE.Mesh(new THREE.ConeGeometry(range*Math.tan(halfAngle),range,28,1,true),new THREE.MeshBasicMaterial({color:0x55ddff,transparent:true,opacity:.13,side:THREE.DoubleSide,depthWrite:false,wireframe:false}));
+ mesh.rotation.x=Math.PI/2;mesh.position.set(0,1.05,range/2);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=false;actor.add(group);
+ const events=new THREE.EventDispatcher(),active=new Map();
+ const sensor={group,events,active,range,halfAngle,update(records){
+  const yaw=actor.rotation?.y||0,fx=Math.sin(yaw),fz=Math.cos(yaw),seen=new Map();
+  for(const o of records||[]){if(!o)continue;const dx=o.x-actor.position.x,dz=o.z-actor.position.z,d=Math.hypot(dx,dz),rr=Math.max(0,o.r||0);
+   if(d>range+rr||d<.001)continue;
+   const dot=(dx*fx+dz*fz)/d;if(dot<Math.cos(halfAngle))continue;
+   seen.set(o.key??o,o);
+  }
+  for(const [key,o] of seen)if(!active.has(key)){active.set(key,o);events.dispatchEvent({type:'objectdetected',obstacle:o})}
+  for(const [key,o] of [...active])if(!seen.has(key)){active.delete(key);events.dispatchEvent({type:'objectleft',obstacle:o})}
+  return [...active.values()];
+ }};
+ ud._fovSensor=sensor;return sensor;
+}
+function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
+ const sensor=makeFOVSensor(actor),detected=sensor.update(records),p=actor.position;
+ if(!target||dt<=0)return false;
+ let dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return false;
+ let sx=dx/dist,sz=dz/dist;
+ for(const o of detected){const ox=p.x-o.x,oz=p.z-o.z,od=Math.hypot(ox,oz)||.001,clearance=Math.max(.1,od-(o.r||0)-radius),weight=THREE.MathUtils.clamp((4.2-clearance)/4.2,0,1);sx+=ox/od*weight*1.8;sz+=oz/od*weight*1.8}
+ const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
+ const ud=actor.userData||(actor.userData={}),v=ud._fovVelocity||(ud._fovVelocity={x:0,z:0}),blend=Math.min(1,dt*8);
+ v.x+=(sx*speed-v.x)*blend;v.z+=(sz*speed-v.z)*blend;
+ const beforeX=p.x,beforeZ=p.z;moveStep(v.x*dt,v.z*dt);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(moved<.0005){v.x*=.35;v.z*=.35}
+ if(moved>.0001)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ return moved>.0001;
+}
+function setFOVDebug(show){
+ for(const root of scene.children){root.traverse?.(o=>{if(o.userData?._fovSensor)o.userData._fovSensor.group.visible=show})}
+}
+
+function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i}))}
 function moveActor(actor,target,speed,dt,radius=.42){
- const p=actor.position,goal=threeNodeTarget(actor,target),dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
- if(d<.12){actor.userData.moving=false;return false}
- const step=Math.min(d,speed*dt),nx=p.x+dx/d*step,nz=p.z+dz/d*step;
- if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz}
- else{delete actor.userData.route;actor.userData.moving=false;return false}
- actor.rotation.y=Math.atan2(dx,dz);actor.userData.moving=true;return true;
+ return fovPhysicsMove(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
 }
 // Survivors deliberately use the exact same three-Vector3 route planner and collision movement as infected NPCs.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
@@ -282,7 +319,7 @@ button.addEventListener("click",()=>{
  if(!started){started=true;menu.style.display="none";controls.lock();say("CONTAINMENT BREACH — FIND SCP-049",2500)}
  else{menu.style.display="none";controls.lock()}
 });
-window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showThreeNodes=!showRays;for(const a of [boss,...survivors,...zombies])if(a.userData.threeNodeGizmo)a.userData.rayGizmo.visible=showRays;say(showRays?"THREE NODE GIZMOS: ON":"EVENT RAY GIZMOS: OFF",1000)}});
+window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.__scpFOV=!(window.__scpFOV);setFOVDebug(window.__scpFOV)}if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showThreeNodes=!showRays;for(const a of [boss,...survivors,...zombies])if(a.userData.threeNodeGizmo)a.userData.rayGizmo.visible=showRays;say(showRays?"THREE NODE GIZMOS: ON":"EVENT RAY GIZMOS: OFF",1000)}});
 window.addEventListener("keyup",e=>{keys[e.code]=false});
 window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
