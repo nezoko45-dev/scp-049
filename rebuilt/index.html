@@ -331,9 +331,16 @@ function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){const a=actorRoot("Su
 const MAX_INFECTED_SPAWNS=8;
 function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?1:0),0);if(living>=MAX_INFECTED_SPAWNS){say("INFECTED SPAWN CAP REACHED ("+MAX_INFECTED_SPAWNS+")",1800);return null}const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
 function selectTarget(actor,pool,now){
- const ud=actor.userData;if(ud.target&&now<ud.targetUntil&&pool.some(t=>t.obj===ud.target))return ud.target;
- const choices=pool.filter(t=>t.obj!==ud.target).sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
- const pick=choices[0]||null;ud.target=pick?.obj||null;ud.targetUntil=pick?now+11000:0;return ud.target;
+ const ud=actor.userData;
+ const valid=pool.filter(t=>t?.obj&&t.obj!==actor);
+ if(ud.target&&now<ud.targetUntil&&valid.some(t=>t.obj===ud.target))return ud.target;
+ // Re-evaluate the complete living target pool every 11 seconds, including the player
+ // and the previously selected target; never silently exclude the player on retarget.
+ const choices=valid.sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
+ const pick=choices[0]||null;
+ ud.target=pick?.obj||null;
+ ud.targetUntil=pick?now+11000:0;
+ return ud.target;
 }
 const FACILITY_GROUND_Y=-.02;
 function alignVisualFeetToGround(a){
