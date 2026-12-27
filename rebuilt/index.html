@@ -359,27 +359,18 @@ function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?
 function selectTarget(actor,pool,now){
  const ud=actor.userData;
  const valid=pool.filter(t=>t?.obj&&t.obj!==actor);
- const playerEntry=valid.find(t=>t.kind==="player");
- // Every hostile gets a guaranteed player pursuit window every 11 seconds.
- // Outside that window, it chooses the nearest other living target.
- if(playerEntry&&(!ud._nextPlayerFocusAt||now>=ud._nextPlayerFocusAt)){
-  ud.target=playerEntry.obj;
-  ud._playerFocusUntil=now+3200;
-  ud._nextPlayerFocusAt=now+11000;
-  ud.targetUntil=ud._playerFocusUntil;
-  return ud.target;
- }
- if(playerEntry&&now<(ud._playerFocusUntil||0)){
-  ud.target=playerEntry.obj;
-  ud.targetUntil=ud._playerFocusUntil;
-  return ud.target;
- }
- const alternatives=valid.filter(t=>t.kind!=="player");
- if(ud.target&&now<ud.targetUntil&&alternatives.some(t=>t.obj===ud.target))return ud.target;
- const choices=alternatives.sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
- const pick=choices[0]||playerEntry||null;
+ // Keep the chosen living target locked for a full 11 seconds.
+ // Re-evaluate the nearest available target only when the lock expires
+ // or when the current target is no longer in the valid target pool.
+ const current=valid.find(t=>t.obj===ud.target);
+ if(current&&now<(ud.targetUntil||0))return ud.target;
+ const choices=valid.slice().sort((a,b)=>
+  Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-
+  Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z)
+ );
+ const pick=choices[0]||null;
  ud.target=pick?.obj||null;
- ud.targetUntil=pick?Math.min(now+1800,ud._nextPlayerFocusAt||now+1800):0;
+ ud.targetUntil=pick?now+11000:0;
  return ud.target;
 }
 const FACILITY_GROUND_Y=-.02;
