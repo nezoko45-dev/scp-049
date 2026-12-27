@@ -79,37 +79,6 @@ function getObstacles(root,radius=0.45){
 }
 
 
-let showThreeNodes=false;
-function threeNodeSegmentClear(a,b,boxes){
- const dx=b.x-a.x,dz=b.z-a.z;
- for(const q of boxes){let t0=0,t1=1;const clip=(p,v)=>{if(Math.abs(p)<1e-9)return v>=0;const t=v/p;if(p<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
-  if(clip(-dx,a.x-q.minX)&&clip(dx,q.maxX-a.x)&&clip(-dz,a.z-q.minZ)&&clip(dz,q.maxZ-a.z))return false;
- }return true;
-}
-function threeNodeGizmo(actor,route){
- const ud=actor.userData||(actor.userData={});let g=ud.threeNodeGizmo;
- if(!g){g=new THREE.Group();g.name="Start Middle End obstacle-bending nodes";g.userData.points=[];g.userData.lines=[];scene.add(g);ud.threeNodeGizmo=g}
- while(g.userData.points.length<3){const colors=[0x45d483,0xffc857,0x4aa6ff],p=new THREE.Mesh(new THREE.SphereGeometry(.2,10,8),new THREE.MeshBasicMaterial({color:colors[g.userData.points.length],depthTest:false}));p.renderOrder=1001;g.add(p);g.userData.points.push(p)}
- while(g.userData.lines.length<2){const l=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffd36b,depthTest:false}));l.renderOrder=1000;g.add(l);g.userData.lines.push(l)}
- const pts=route?[route.start,route.middle,route.end]:null;g.visible=!!(showThreeNodes&&pts);
- if(pts){for(let i=0;i<3;i++){g.userData.points[i].position.set(pts[i].x,.45,pts[i].z);g.userData.points[i].visible=true}for(let i=0;i<2;i++){g.userData.lines[i].geometry.setFromPoints([new THREE.Vector3(pts[i].x,.45,pts[i].z),new THREE.Vector3(pts[i+1].x,.45,pts[i+1].z)]);g.userData.lines[i].visible=true}}
- else{for(const p of g.userData.points)p.visible=false;for(const l of g.userData.lines)l.visible=false}
-}
-function threeNodeTarget(actor,target,radius=.42){
- const p=actor.position,ud=actor.userData||(actor.userData={}),end={x:target.x,z:target.z},boxes=getObstacles(actor,radius);let route=ud.threeNodeRoute;
- if(route&&Math.hypot(p.x-route.middle.x,p.z-route.middle.z)<Math.max(.55,radius*1.4)){route=null;ud.threeNodeRoute=null}
- if(!route){
-  const start={x:p.x,z:p.z};
-  if(threeNodeSegmentClear(start,end,boxes)){threeNodeGizmo(actor,null);return {x:end.x,z:end.z,blocked:false}}
-  let best=null,bestCost=Infinity;
-  for(const q of boxes){const pad=.72,candidates=[{x:q.minX-pad,z:q.minZ-pad},{x:q.minX-pad,z:q.maxZ+pad},{x:q.maxX+pad,z:q.minZ-pad},{x:q.maxX+pad,z:q.maxZ+pad}];
-   for(const middle of candidates){if(!threeNodeSegmentClear(start,middle,boxes)||!threeNodeSegmentClear(middle,end,boxes))continue;const cost=Math.hypot(middle.x-start.x,middle.z-start.z)+Math.hypot(end.x-middle.x,end.z-middle.z);if(cost<bestCost){bestCost=cost;best={start,middle,end}}}
-  }
-  if(best){route=best;ud.threeNodeRoute=route}
- }
- if(route){route.start={x:p.x,z:p.z};route.end=end;threeNodeGizmo(actor,route);return {x:route.middle.x,z:route.middle.z,blocked:true}}
- threeNodeGizmo(actor,null);return {x:end.x,z:end.z,blocked:false};
-}
 function collisionFree(x,z,r=.42){
  for(const m of colliders){bounds.setFromObject(m);if(bounds.max.y<.05||bounds.min.y>2.2)continue;
   if(x>bounds.min.x-r&&x<bounds.max.x+r&&z>bounds.min.z-r&&z<bounds.max.z+r)return false;
@@ -163,7 +132,7 @@ function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map(
 function moveActor(actor,target,speed,dt,radius=.42){
  return fovPhysicsMove(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
 }
-// Survivors deliberately use the exact same three-Vector3 route planner and collision movement as infected NPCs.
+// Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
 function fallbackHuman(kind){
  const g=new THREE.Group(),skin=makeMaterial(kind==="scp"?0xb8a58f:0x849080),cloth=makeMaterial(kind==="scp"?0x17191d:kind==="zombie"?0x29312c:0x435766),dark=makeMaterial(0x171b1d);
