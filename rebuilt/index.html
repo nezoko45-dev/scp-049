@@ -227,6 +227,24 @@ function vectorNodeFieldDirection(field,p,target){
 function vectorNodeObstacleSignature(records){
  return (records||[]).map((o)=>{const b=o.bounds||o;const q=v=>Number.isFinite(v)?Math.round(v*4)/4:0;return String(o.key??'')+':'+[b.minX,b.maxX,b.minZ,b.maxZ].map(q).join(',')}).join('|');
 }
+function clearVectorNodeActor(actor){
+ if(!actor?.userData||actor.userData._vectorNodeCleared)return;
+ const ud=actor.userData;
+ ud._vectorNodeField=null;
+ ud._vectorNodeNavigation={active:false,cleared:true,nodeCount:0};
+ ud._vectorNodeCleared=true;
+ const actors=window.__vectorNodeActors;
+ if(Array.isArray(actors)){const i=actors.indexOf(actor);if(i!==-1)actors.splice(i,1)}
+ const group=window.__sampleBridgeDebugGroup;
+ if(group){
+  for(const child of [...group.children]){
+   group.remove(child);
+   child.traverse?.(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});
+  }
+  window.__vectorNodeDebugAt=0;
+  if(window.__fovShow)drawSampleBridgeDebug();
+ }
+}
 function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
@@ -362,13 +380,13 @@ function updateNPCs(dt,now){
  }
  for(const s of survivors){
   if(s.userData.infectionStartedAt&&!s.userData.infected&&now-s.userData.infectionStartedAt>=5000){
-   s.userData.infected=true;s.userData.hp=0;const ix=s.position.x,iz=s.position.z,index=survivors.indexOf(s);
+   s.userData.infected=true;s.userData.hp=0;const ix=s.position.x,iz=s.position.z,index=survivors.indexOf(s);clearVectorNodeActor(s);
    if(s.userData.nodeGizmo)scene.remove(s.userData.nodeGizmo);scene.remove(s);
    const infected=spawnZombie(ix,iz);if(infected)infected.name="Infected_Survivor_"+(index+1);
    const replacement=makeSurvivor(index);survivors[index]=replacement;
    say("SURVIVOR TURNED — INFECTED REMAINS, REPLACEMENT DEPLOYED!",3000);continue;
   }
-  if(s.userData.hp<=0)continue;
+  if(s.userData.hp<=0){clearVectorNodeActor(s);continue;}
   if(s.userData.hp<35){s.userData.flee=true;s.userData.hp=Math.min(s.userData.maxHp,s.userData.hp+dt);if(now-s.userData.regenAt>1000)s.userData.regenAt=now}
   else s.userData.flee=false;
   s.userData.attacking=false;const dx=s.position.x-boss.position.x,dz=s.position.z-boss.position.z,d=Math.hypot(dx,dz);
