@@ -60,6 +60,7 @@ function buildChunk(cx,cz){
  }
  const lamp=new THREE.PointLight(0x9bbbd4,7,18);lamp.position.set(ox,3.25,oz);lamp.userData.chunkKey=key;scene.add(lamp);chunk.objects.push(lamp);
  const fixture=boxMesh(2.4,.12,.55,makeMaterial(0x9cbad0,.45,{emissive:0x45687c,emissiveIntensity:1}),ox,3.85,oz);fixture.userData.chunkKey=key;chunk.objects.push(fixture);
+ scheduleRecastNavigationRebuild();
 }
 function streamChunks(){
  const cx=Math.floor(camera.position.x/CHUNK),cz=Math.floor(camera.position.z/CHUNK);
