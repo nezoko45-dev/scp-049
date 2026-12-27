@@ -85,10 +85,10 @@ function collisionFree(x,z,r=.42){
  }return true;
 }
 
-function gridBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
-const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=900,SAMPLE_DEDUPE=3.2;
+const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=100,SAMPLE_DEDUPE=3.2;
 const sampleDown=new THREE.Vector3(0,-1,0);
 let sampleBridgeDebugGroup=null;
 const sampleNetwork={nodes:new Map(),edges:new Map(),world:null,worldAt:0,nextId:1,lastBuild:0};
@@ -158,9 +158,16 @@ function sampleBuildAround(x,z,y,records){
  const targetPoint=arguments[4];
  if(Array.isArray(targetPoint))anchors.push(targetPoint);
  const points=[];
+ if(anchors.length>1){
+  const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,3.5,-3.5,1.75,-1.75];
+  for(let i=0;i<=steps;i++){
+   const t=steps?i/steps:0,cx=ax+vx*t,cz=az+vz*t;
+   for(const off of offsets)points.push([cx+px*off,cz+pz*off]);
+  }
+ }
  for(const [ax,az] of anchors){
   points.push([ax,az]);
-  for(let ring=1;ring<=3;ring++){
+  for(let ring=1;ring<=2;ring++){
    const count=Math.round(2*Math.PI*ring*SAMPLE_SPACING/SAMPLE_SPACING);
    for(let i=0;i<count;i++){
     const angle=(i/count)*Math.PI*2+ring*.173;
@@ -258,7 +265,7 @@ function setFOVDebug(show){
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
- return gridBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
+ return sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
 }
 // Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
