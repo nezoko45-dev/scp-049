@@ -333,13 +333,27 @@ function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?
 function selectTarget(actor,pool,now){
  const ud=actor.userData;
  const valid=pool.filter(t=>t?.obj&&t.obj!==actor);
- if(ud.target&&now<ud.targetUntil&&valid.some(t=>t.obj===ud.target))return ud.target;
- // Re-evaluate the complete living target pool every 11 seconds, including the player
- // and the previously selected target; never silently exclude the player on retarget.
- const choices=valid.sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
- const pick=choices[0]||null;
+ const playerEntry=valid.find(t=>t.kind==="player");
+ // Every hostile gets a guaranteed player pursuit window every 11 seconds.
+ // Outside that window, it chooses the nearest other living target.
+ if(playerEntry&&(!ud._nextPlayerFocusAt||now>=ud._nextPlayerFocusAt)){
+  ud.target=playerEntry.obj;
+  ud._playerFocusUntil=now+3200;
+  ud._nextPlayerFocusAt=now+11000;
+  ud.targetUntil=ud._playerFocusUntil;
+  return ud.target;
+ }
+ if(playerEntry&&now<(ud._playerFocusUntil||0)){
+  ud.target=playerEntry.obj;
+  ud.targetUntil=ud._playerFocusUntil;
+  return ud.target;
+ }
+ const alternatives=valid.filter(t=>t.kind!=="player");
+ if(ud.target&&now<ud.targetUntil&&alternatives.some(t=>t.obj===ud.target))return ud.target;
+ const choices=alternatives.sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
+ const pick=choices[0]||playerEntry||null;
  ud.target=pick?.obj||null;
- ud.targetUntil=pick?now+11000:0;
+ ud.targetUntil=pick?Math.min(now+1800,ud._nextPlayerFocusAt||now+1800):0;
  return ud.target;
 }
 const FACILITY_GROUND_Y=-.02;
@@ -373,10 +387,10 @@ function playerMove(dt){
  player.root.position.set(camera.position.x,0,camera.position.z);
 }
 function updateNPCs(dt,now){
- const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0).map(s=>({obj:s,kind:"survivor"}))];
+ const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0).map(s=>({obj:s,kind:"survivor"})),...zombies.filter(z=>z.userData.hp>0).map(z=>({obj:z,kind:"zombie"}))];
  const bossTarget=selectTarget(boss,pool,now);boss.userData.attacking=false;
  if(bossTarget){const d=Math.hypot(bossTarget.position.x-boss.position.x,bossTarget.position.z-boss.position.z);
-  if(d>1.65)moveActor(boss,bossTarget.position,3.0,dt,.48);else{boss.userData.moving=false;boss.userData.attacking=true;if(now-boss.userData.lastAttack>2800){boss.userData.lastAttack=now;if(bossTarget===player.root){player.hp=Math.max(0,player.hp-22);say("SCP-049 STRUCK YOU");if(player.hp<=0)finish(false)}else{bossTarget.userData.hp=Math.max(0,bossTarget.userData.hp-24);say("A SURVIVOR WAS ATTACKED")}}}
+  if(d>1.65)moveActor(boss,bossTarget.position,3.0,dt,.48);else{boss.userData.moving=false;boss.userData.attacking=true;if(now-boss.userData.lastAttack>2800){boss.userData.lastAttack=now;if(bossTarget===player.root){player.hp=Math.max(0,player.hp-22);say("SCP-049 STRUCK YOU");if(player.hp<=0)finish(false)}else if(bossTarget.userData.hp!==undefined){bossTarget.userData.hp=Math.max(0,bossTarget.userData.hp-(bossTarget.name?.startsWith("Infected_")?45:24));say(bossTarget.name?.startsWith("Infected_")?"SCP-049 ATTACKED AN INFECTED":"A SURVIVOR WAS ATTACKED")}}}
  }
  if(player.infectionStartedAt&&now-player.infectionStartedAt>=5000){
   const px=camera.position.x,pz=camera.position.z;
@@ -402,7 +416,7 @@ function updateNPCs(dt,now){
   else{s.userData.moving=false;s.userData.attacking=true;if(now-s.userData.lastAttack>950){s.userData.lastAttack=now;hitActor(boss,8)}}
  }
  for(const z of zombies){if(z.userData.hp<=0)continue;
-  const zPool=pool.filter(t=>t.obj===player.root||t.obj.userData.hp>0),target=selectTarget(z,zPool,now);z.userData.attacking=false;
+  const zPool=[{obj:player.root,kind:"player"},...survivors.filter(t=>t.userData.hp>0).map(t=>({obj:t,kind:"survivor"}))],target=selectTarget(z,zPool,now);z.userData.attacking=false;
   if(target){const d=Math.hypot(target.position.x-z.position.x,target.position.z-z.position.z);
    if(d>1.25)moveActor(z,target.position,2.15,dt,.4);
    else{z.userData.moving=false;z.userData.attacking=true;if(now-z.userData.lastAttack>1050){z.userData.lastAttack=now;if(target===player.root){player.hp=Math.max(0,player.hp-9);if(!player.infectionStartedAt){player.infectionStartedAt=now;say("YOU ARE INFECTED — TURNING IN 5 SECONDS",2200)}}else{if(!target.userData.infectionStartedAt){target.userData.infectionStartedAt=now;say("SURVIVOR INFECTED — TURNING IN 5 SECONDS",2200)}target.userData.hp=Math.max(0,target.userData.hp-12)}}}
