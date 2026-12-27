@@ -413,7 +413,7 @@ function playerMove(dt){
  player.root.position.set(camera.position.x,0,camera.position.z);
 }
 function updateNPCs(dt,now){
- const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0).map(s=>({obj:s,kind:"survivor"})),...zombies.filter(z=>z.userData.hp>0).map(z=>({obj:z,kind:"zombie"}))];
+ const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0).map(s=>({obj:s,kind:"survivor"}))];
  const bossTarget=selectTarget(boss,pool,now);boss.userData.attacking=false;
  if(bossTarget){const d=Math.hypot(bossTarget.position.x-boss.position.x,bossTarget.position.z-boss.position.z);
   if(d>1.65)moveActor(boss,bossTarget.position,3.0,dt,.48);else{boss.userData.moving=false;boss.userData.attacking=true;if(now-boss.userData.lastAttack>2800){boss.userData.lastAttack=now;if(bossTarget===player.root){player.hp=Math.max(0,player.hp-22);say("SCP-049 STRUCK YOU");if(player.hp<=0)finish(false)}else if(bossTarget.userData.hp!==undefined){bossTarget.userData.hp=Math.max(0,bossTarget.userData.hp-(bossTarget.name?.startsWith("Infected_")?45:24));say(bossTarget.name?.startsWith("Infected_")?"SCP-049 ATTACKED AN INFECTED":"A SURVIVOR WAS ATTACKED")}}}
