@@ -232,10 +232,9 @@ function vectorNodeFieldDirection(field,p,target){
  for(const item of nearest){const w=1/Math.max(.16,item.d2);dx+=item.n.dx*w;dz+=item.n.dz*w;total+=w}
  if(total<=0)return null;
  dx/=total;dz/=total;
- const directX=target.x-p.x,directZ=target.z-p.z,directLen=Math.hypot(directX,directZ)||1;
- const len=Math.hypot(dx,dz)||1;dx/=len;dz/=len;
- if(Math.hypot(directX,directZ)<.8)return {x:directX/directLen,z:directZ/directLen};
- return {x:dx,z:dz};
+ const len=Math.hypot(dx,dz);
+ if(!Number.isFinite(len)||len<1e-6)return null;
+ return {x:dx/len,z:dz/len};
 }
 function vectorNodeObstacleSignature(records){
  return (records||[]).map((o)=>{const b=o.bounds||o;const q=v=>Number.isFinite(v)?Math.round(v*4)/4:0;return String(o.key??'')+':'+[b.minX,b.maxX,b.minZ,b.maxZ].map(q).join(',')}).join('|');
