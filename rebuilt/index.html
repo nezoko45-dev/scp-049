@@ -18,7 +18,7 @@
 const menu=document.getElementById("menu"),button=document.getElementById("start"),status=document.getElementById("status"),errorBox=document.getElementById("error");
 const stats=document.getElementById("stats"),message=document.getElementById("message"),bossFill=document.getElementById("bossfill");
 let ready=false,started=false,dead=false,won=false,paused=false,THREE,PointerLockControls,GLTFLoader,cloneSkeleton,scene,camera,renderer,controls,clock;
-let player,boss,zombies=[],survivors=[],colliders=[],chunks=new Map(),showNodes=false,keys=Object.create(null),flashlight,lastShot=0,lastMessage=0,shotRay;
+let player,boss,zombies=[],survivors=[],colliders=[],chunks=new Map(),keys=Object.create(null),flashlight,lastShot=0,lastMessage=0,shotRay;
 const assetRoot=new URL("../",location.href);
 function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
 window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
@@ -77,50 +77,42 @@ function getObstacles(root,radius=0.45){
   out.push({minX:bounds.min.x-radius,maxX:bounds.max.x+radius,minZ:bounds.min.z-radius,maxZ:bounds.max.z+radius,key:mesh.uuid});
  }return out;
 }
-function segmentClear(ax,az,bx,bz,obstacles){
- const dx=bx-ax,dz=bz-az,steps=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.22));
- for(let i=1;i<=steps;i++){const t=i/steps,x=ax+dx*t,z=az+dz*t;if(obstacles.some(o=>x>o.minX&&x<o.maxX&&z>o.minZ&&z<o.maxZ))return false}
- return true;
+
+const rayAvoidDispatcher=new THREE.EventDispatcher(),rayAvoidRaycaster=new THREE.Raycaster();
+const rayAvoidAngles=[-Math.PI/3,-Math.PI/6,0,Math.PI/6,Math.PI/3],rayAvoidRange=9;
+let showRays=false;
+rayAvoidDispatcher.addEventListener("objectdetected",e=>{
+ const ud=e.actor.userData||(e.actor.userData={});
+ if(!ud.rayAvoidLock){const states=ud.rayAvoidStates||[],left=!!states[1]?.object,right=!!states[3]?.object;ud.rayAvoidLock={index:e.index,side:e.index<2?-1:e.index>2?1:(left&&!right?1:right&&!left?-1:(e.actor.id%2?1:-1))}}
+});
+rayAvoidDispatcher.addEventListener("objectcleared",e=>{
+ const ud=e.actor.userData||(e.actor.userData={});if(ud.rayAvoidLock?.index===e.index)ud.rayAvoidLock=null;
+});
+function updateRayGizmo(actor,states){
+ const ud=actor.userData||(actor.userData={});let group=ud.rayGizmo;
+ if(!group){group=new THREE.Group();group.name="Event-driven five-ray avoidance gizmos";group.userData.lines=[];scene.add(group);ud.rayGizmo=group}
+ while(group.userData.lines.length<5){const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x36a9ff,depthTest:false}));line.renderOrder=999;group.add(line);group.userData.lines.push(line)}
+ for(let i=0;i<5;i++){const line=group.userData.lines[i],yaw=actor.rotation.y+rayAvoidAngles[i],start=actor.position.clone().add(new THREE.Vector3(0,1.05,0)),end=start.clone().add(new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)).multiplyScalar(states[i].object?states[i].distance:rayAvoidRange));line.geometry.setFromPoints([start,end]);line.material.color.setHex(states[i].object?0xff4545:(i===2?0xffdc55:0x36a9ff));line.visible=showRays}
+ group.visible=showRays;
 }
-function pointClear(x,z,obstacles){return !obstacles.some(o=>x>o.minX&&x<o.maxX&&z>o.minZ&&z<o.maxZ)}
-// Three Vector3 obstacle routing: exactly three waypoints are generated around
-// a blocking object's flank; direct target tracking resumes when the corridor clears.
-function routeTarget(actor,target,radius=.42){
- const p=actor.position,ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.05)return target;
- const obstacles=getObstacles(actor,radius);
- if(segmentClear(p.x,p.z,target.x,target.z,obstacles)){delete ud.route;updateNodeGizmo(actor,[]);return target}
- let route=ud.route;
- if(route&&route.index<3&&route.nodes?.every(n=>n&&n.isVector3)){
-  while(route.index<3&&Math.hypot(route.nodes[route.index].x-p.x,route.nodes[route.index].z-p.z)<.3)route.index++;
-  if(route.index<3&&segmentClear(p.x,p.z,route.nodes[route.index].x,route.nodes[route.index].z,obstacles)){updateNodeGizmo(actor,route.nodes);return route.nodes[route.index]}
-  delete ud.route;route=null;
+function rayAvoidTarget(actor,target){
+ const p=actor.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return target;
+ const directYaw=Math.atan2(dx,dz),ud=actor.userData||(actor.userData={});
+ if(!ud.rayAvoidStates)ud.rayAvoidStates=rayAvoidAngles.map(()=>({object:null,distance:rayAvoidRange}));
+ const states=ud.rayAvoidStates,origin=p.clone().add(new THREE.Vector3(0,1.05,0));
+ for(let i=0;i<5;i++){
+  const yaw=directYaw+rayAvoidAngles[i],direction=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+  rayAvoidRaycaster.set(origin,direction);rayAvoidRaycaster.near=.05;rayAvoidRaycaster.far=rayAvoidRange;
+  const hit=rayAvoidRaycaster.intersectObjects(colliders,false).find(h=>h.object.visible);
+  if(hit&&states[i].object!==hit.object)rayAvoidDispatcher.dispatchEvent({type:"objectdetected",actor,index:i,object:hit.object,distance:hit.distance});
+  else if(!hit&&states[i].object)rayAvoidDispatcher.dispatchEvent({type:"objectcleared",actor,index:i,object:states[i].object});
+  states[i]={object:hit?.object||null,distance:hit?.distance??rayAvoidRange};
  }
- if(!route){
-  const fx=dx/dist,fz=dz/dist,px=-fz,pz=fx;let best=null,bestScore=Infinity;
-  for(const o of obstacles){
-   if(segmentClear(p.x,p.z,target.x,target.z,[o]))continue;
-   const cx=(o.minX+o.maxX)/2,cz=(o.minZ+o.maxZ)/2,hx=(o.maxX-o.minX)/2,hz=(o.maxZ-o.minZ)/2;
-   const forward=Math.abs(fx)*hx+Math.abs(fz)*hz,side=Math.abs(px)*hx+Math.abs(pz)*hz;
-   for(const scale of [1,1.6,2.4,3.4,5.0])for(const sign of [-1,1]){
-    const clearance=(radius+.22)*scale,offset=side+clearance;
-    const nodes=[new THREE.Vector3(cx-fx*(forward+clearance)+px*sign*offset,p.y,cz-fz*(forward+clearance)+pz*sign*offset),new THREE.Vector3(cx+px*sign*offset,p.y,cz+pz*sign*offset),new THREE.Vector3(cx+fx*(forward+clearance)+px*sign*offset,p.y,cz+fz*(forward+clearance)+pz*sign*offset)];
-    if(!nodes.every(n=>pointClear(n.x,n.z,obstacles)))continue;
-    if(!segmentClear(p.x,p.z,nodes[0].x,nodes[0].z,obstacles)||!segmentClear(nodes[0].x,nodes[0].z,nodes[1].x,nodes[1].z,obstacles)||!segmentClear(nodes[1].x,nodes[1].z,nodes[2].x,nodes[2].z,obstacles))continue;
-    const score=Math.hypot(nodes[0].x-p.x,nodes[0].z-p.z)+Math.hypot(nodes[2].x-target.x,nodes[2].z-target.z);
-    if(score<bestScore){bestScore=score;best=nodes}
-   }
-  }
-  if(best){route=ud.route={nodes:best,index:0};updateNodeGizmo(actor,best);return best[0]}
- }
- updateNodeGizmo(actor,route?.nodes||[]);return route?.nodes?.[route.index]||target;
-}
-function updateNodeGizmo(actor,nodes){
- const ud=actor.userData||(actor.userData={});let group=ud.nodeGizmo;
- if(!group){group=new THREE.Group();group.name="Three Vector3 obstacle route gizmos";scene.add(group);ud.nodeGizmo=group;ud.nodeMarkers=[]}
- while(ud.nodeMarkers.length<nodes.length){const m=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffb52e,depthTest:false}));m.renderOrder=999;group.add(m);ud.nodeMarkers.push(m)}
- for(let i=0;i<ud.nodeMarkers.length;i++){const m=ud.nodeMarkers[i],n=nodes[i];m.visible=!!n;if(n){m.position.copy(n);m.material.color.setHex(actor.userData.route?.index===i?0x39ff86:0xffb52e)}}
- group.visible=showNodes;
+ ud.rayAvoidStates=states;
+ if(!ud.rayAvoidLock){const blocked=states.map((v,i)=>v.object?i:-1).filter(i=>i>=0).sort((x,y)=>Math.abs(x-2)-Math.abs(y-2));if(blocked.length){const i=blocked[0],left=!!states[1].object,right=!!states[3].object;ud.rayAvoidLock={index:i,side:i<2?-1:i>2?1:(left&&!right?1:right&&!left?-1:(actor.id%2?1:-1))}}}
+ updateRayGizmo(actor,states);
+ const lock=ud.rayAvoidLock,yaw=directYaw+(lock?lock.side*.88:0);
+ return {x:p.x+Math.sin(yaw)*dist,z:p.z+Math.cos(yaw)*dist};
 }
 function collisionFree(x,z,r=.42){
  for(const m of colliders){bounds.setFromObject(m);if(bounds.max.y<.05||bounds.min.y>2.2)continue;
@@ -128,7 +120,7 @@ function collisionFree(x,z,r=.42){
  }return true;
 }
 function moveActor(actor,target,speed,dt,radius=.42){
- const p=actor.position,goal=routeTarget(actor,target,radius),dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
+ const p=actor.position,goal=rayAvoidTarget(actor,target),dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
  if(d<.12){actor.userData.moving=false;return false}
  const step=Math.min(d,speed*dt),nx=p.x+dx/d*step,nz=p.z+dz/d*step;
  if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz}
@@ -294,7 +286,7 @@ button.addEventListener("click",()=>{
  if(!started){started=true;menu.style.display="none";controls.lock();say("CONTAINMENT BREACH — FIND SCP-049",2500)}
  else{menu.style.display="none";controls.lock()}
 });
-window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showNodes=!showNodes;for(const a of [boss,...survivors,...zombies])if(a.userData.nodeGizmo)a.userData.nodeGizmo.visible=showNodes;say(showNodes?"OBSTACLE NODE GIZMOS: ON":"OBSTACLE NODE GIZMOS: OFF",1000)}});
+window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showRays=!showRays;for(const a of [boss,...survivors,...zombies])if(a.userData.rayGizmo)a.userData.rayGizmo.visible=showRays;say(showRays?"EVENT RAY GIZMOS: ON":"EVENT RAY GIZMOS: OFF",1000)}});
 window.addEventListener("keyup",e=>{keys[e.code]=false});
 window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
