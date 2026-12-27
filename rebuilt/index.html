@@ -322,7 +322,7 @@ button.addEventListener("click",()=>{
  if(!started){started=true;menu.style.display="none";controls.lock();say("CONTAINMENT BREACH — FIND SCP-049",2500)}
  else{menu.style.display="none";controls.lock()}
 });
-window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.__scpFOV=!(window.__scpFOV);setFOVDebug(window.__scpFOV)}if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;if(e.code==="KeyG"&&!e.repeat){showThreeNodes=!showRays;for(const a of [boss,...survivors,...zombies])if(a.userData.threeNodeGizmo)a.userData.rayGizmo.visible=showRays;say(showRays?"THREE NODE GIZMOS: ON":"EVENT RAY GIZMOS: OFF",1000)}});
+window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.__scpFOV=!(window.__scpFOV);setFOVDebug(window.__scpFOV)}if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;});
 window.addEventListener("keyup",e=>{keys[e.code]=false});
 window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
