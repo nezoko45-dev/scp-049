@@ -256,7 +256,9 @@ function setFOVDebug(show){
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
- return sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
+ const moved=sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{const p=actor.position,nx=p.x+dx,nz=p.z+dz;if(collisionFree(nx,p.z,radius))p.x=nx;if(collisionFree(p.x,nz,radius))p.z=nz});
+ if(actor?.userData)actor.userData.moving=!!moved;
+ return moved;
 }
 // Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
