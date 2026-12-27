@@ -95,6 +95,7 @@ function updateRayGizmo(actor,states){
  group.visible=showRays;
 }
 function rayAvoidTarget(actor,target){
+ scene.updateMatrixWorld(true);
  const p=actor.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return target;
  const directYaw=Math.atan2(dx,dz),ud=actor.userData||(actor.userData={});
  if(!ud.rayAvoidStates)ud.rayAvoidStates=rayAvoidAngles.map(()=>({object:null,distance:rayAvoidRange}));
