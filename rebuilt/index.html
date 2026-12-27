@@ -279,9 +279,9 @@ function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){const a=actorRoot("Su
 const MAX_INFECTED_SPAWNS=8;
 function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?1:0),0);if(living>=MAX_INFECTED_SPAWNS){say("INFECTED SPAWN CAP REACHED ("+MAX_INFECTED_SPAWNS+")",1800);return null}const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
 function selectTarget(actor,pool,now){
- const ud=actor.userData;if(ud.target&&now<ud.targetUntil&&pool.some(t=>t.obj===ud.target))return ud.target;
- const choices=pool.filter(t=>t.obj!==ud.target).sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
- const pick=choices[0]||pool[0];ud.target=pick?.obj||null;ud.targetUntil=pick?now+11000:0;return ud.target;
+ const ud=actor.userData;if(ud.target&&now<ud.targetUntil&&pool.some(t=>t.obj===ud.target)&&thermalCanSee(actor,ud.target.position,ud.target,'target'))return ud.target;
+ const choices=pool.filter(t=>t.obj!==ud.target&&thermalCanSee(actor,t.obj.position,t.obj,'target')).sort((a,b)=>Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z));
+ const pick=choices[0]||null;ud.target=pick?.obj||null;ud.targetUntil=pick?now+11000:0;return ud.target;
 }
 const FACILITY_GROUND_Y=-.02;
 function alignVisualFeetToGround(a){
@@ -391,6 +391,33 @@ async function initialize(){
  scene=new THREE.Scene();scene.background=new THREE.Color(0x080d12);scene.fog=new THREE.Fog(0x080d12,22,95);
  camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,150);camera.position.set(0,1.7,12);
  renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:"low-power",stencil:false,depth:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.35));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.setClearColor(0x080d12);document.body.insertBefore(renderer.domElement,document.getElementById("hud"));
+const thermalVisionRaycaster=new THREE.Raycaster();
+const thermalVisionFrustum=new THREE.Frustum();
+const thermalVisionProjection=new THREE.Matrix4();
+const thermalVisionSensors=new WeakMap();
+function thermalVisionSensor(actor){
+ if(!actor)return null;
+ let sensor=thermalVisionSensors.get(actor);
+ if(!sensor){
+  const camera=new THREE.PerspectiveCamera(118,1,.12,42);
+  camera.name='AI infrared perspective sensor';
+  const material=new THREE.ShaderMaterial({uniforms:{heat:{value:0.5}},vertexShader:'varying vec3 vNormal; void main(){vNormal=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',fragmentShader:'uniform float heat; varying vec3 vNormal; void main(){vec3 cold=vec3(0.035,0.12,0.95);vec3 warm=vec3(1.0,0.78,0.06);vec3 hot=vec3(1.0,0.025,0.015);vec3 c=heat<0.5?mix(cold,warm,heat*2.0):mix(warm,hot,(heat-0.5)*2.0);float shade=0.82+0.18*abs(normalize(vNormal).y);gl_FragColor=vec4(c*shade,1.0);}'});
+  sensor={camera,material};thermalVisionSensors.set(actor,sensor);
+  actor.userData||(actor.userData={});actor.userData.thermalVisionCamera=camera;actor.userData.thermalVisionShader=material;
+ }
+ const p=actor.position;sensor.camera.position.set(p.x,p.y+1.35,p.z);sensor.camera.rotation.order='YXZ';sensor.camera.rotation.set(0,actor.rotation?.y||0,0);sensor.camera.updateMatrixWorld(true);sensor.camera.updateProjectionMatrix();return sensor;
+}
+function thermalCanSee(actor,targetPosition,targetObject=null,heat='object'){
+ if(!actor?.position||!targetPosition)return false;
+ const sensor=thermalVisionSensor(actor),camera=sensor.camera;
+ const point=targetPosition.isVector3?targetPosition:new THREE.Vector3(targetPosition.x,targetPosition.y??1.1,targetPosition.z);
+ thermalVisionProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);thermalVisionFrustum.setFromProjectionMatrix(thermalVisionProjection);
+ if(!thermalVisionFrustum.containsPoint(point))return false;
+ const origin=camera.position,delta=point.clone().sub(origin),distance=delta.length();
+ if(distance>.12){thermalVisionRaycaster.set(origin,delta.normalize());thermalVisionRaycaster.far=Math.max(.12,distance-.28);const hits=thermalVisionRaycaster.intersectObjects(scene.children,true);const blocked=hits.some(hit=>{let node=hit.object;while(node){if(node===actor)return false;if(targetObject&&node===targetObject)return false;node=node.parent}return true});if(blocked)return false}
+ sensor.material.uniforms.heat.value=heat==='target'?1:heat==='object'?.48:.12;actor.userData.thermalHeatClass=heat==='target'?'red':heat==='object'?'yellow':'blue';return true;
+}
+
  controls=new PointerLockControls(camera,renderer.domElement);
  scene.add(new THREE.HemisphereLight(0xb6c8d8,0x24201c,1.15));const keyLight=new THREE.DirectionalLight(0xffe2bd,.7);keyLight.position.set(8,16,5);scene.add(keyLight);
  flashlight=new THREE.SpotLight(0xe4f0ff,0,38,Math.PI/7,.35,1.4);camera.add(flashlight);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);
