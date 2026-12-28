@@ -19,7 +19,7 @@ const menu=document.getElementById("menu"),button=document.getElementById("start
 const stats=document.getElementById("stats"),message=document.getElementById("message"),bossFill=document.getElementById("bossfill");
 let ready=false,started=false,dead=false,won=false,paused=false,THREE,PointerLockControls,GLTFLoader,cloneSkeleton,scene,camera,renderer,controls,clock;
 let player,boss,zombies=[],survivors=[],colliders=[],chunks=new Map(),keys=Object.create(null),flashlight,lastShot=0,lastMessage=0,shotRay;
-const assetRoot=new URL("../",location.href);
+const assetRoot=new URL("/scp-049/",location.origin);
 function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
 window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
 window.addEventListener("unhandledrejection",e=>{if(!started)showError(e.reason)});
