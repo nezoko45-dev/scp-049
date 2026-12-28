@@ -162,8 +162,14 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
    const a=new THREE.Vector3(p.x+fx*entry+lx*side*lateral,p.y,p.z+fz*entry+lz*side*lateral);
    const b=new THREE.Vector3(p.x+fx*exit+lx*side*lateral,p.y,p.z+fz*exit+lz*side*lateral);
    if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5))continue;
-   if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
-   const total=Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z)+Math.hypot(target.x-b.x,target.z-b.z);
+   const qAlong=(p.x-cx)*fx+(p.z-cz)*fz,entryAlong=-halfForward-clearance*.35;
+   // Before the wall, approach its side; once alongside it, keep moving forward
+   // to the far-end waypoint instead of steering backward to the entry point.
+   if(qAlong<entryAlong){
+    if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
+   }else if(vectorNodePathBlocked(p,b,shapes,padding))continue;
+   if(vectorNodePathBlocked(b,target,shapes,padding))continue;
+   const total=(qAlong<entryAlong?Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z):Math.hypot(b.x-p.x,b.z-p.z))+Math.hypot(target.x-b.x,target.z-b.z);
    candidates.push({nodes:[a,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
   }
  }
@@ -215,7 +221,12 @@ function vectorNodeBuildField(actor,target,records,radius){
    let lock=locks?.get(blocker.identity);
    if(!lock){const firstRoute=vectorNodeBuildRoute(q,target,blocker,radius);lock={side:firstRoute?.side??(blocker.side>=0?-1:1),x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz};locks?.set(blocker.identity,lock)}
    const route=vectorNodeBuildRoute(q,target,blocker,radius,lock.side);
-   if(route){const wx=route.nodes[0].x-q.x,wz=route.nodes[0].z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl}
+   if(route){
+    const qAlong=(q.x-route.center.x)*route.fx+(q.z-route.center.z)*route.fz;
+    const aAlong=(route.nodes[0].x-route.center.x)*route.fx+(route.nodes[0].z-route.center.z)*route.fz;
+    const waypoint=qAlong<aAlong?route.nodes[0]:route.nodes[1];
+    const wx=waypoint.x-q.x,wz=waypoint.z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl
+   }
    else{
     const side=lock.side;
     vx=fx*.35+lx*side*.94;vz=fz*.35+lz*side*.94;
