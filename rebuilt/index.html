@@ -235,10 +235,27 @@ function vectorNodeBuildField(actor,target,records,radius){
   }
   nodes.push({...q,dx:vx,dz:vz});
  }
- return {nodes,minX,maxX,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length};
+ return {nodes,minX,maxX,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length,shapes,radius,actor};
 }
 function vectorNodeFieldDirection(field,p,target){
  if(!field?.nodes?.length)return null;
+ // Give the actor's actual blocked route priority over averaging nearby nodes.
+ // Otherwise four diagonal vectors can blend into a direction straight through a wall.
+ const blocker=vectorNodeFindBlocker(p,target,field.shapes||[],field.radius||.4);
+ if(blocker){
+  const lock=field.actor?.userData?._vectorNodeSideLocks?.get(blocker.identity);
+  const route=vectorNodeBuildRoute(p,target,blocker,field.radius||.4,lock?.side);
+  if(route){
+   const qAlong=(p.x-route.center.x)*route.fx+(p.z-route.center.z)*route.fz;
+   const aAlong=(route.nodes[0].x-route.center.x)*route.fx+(route.nodes[0].z-route.center.z)*route.fz;
+   const waypoint=qAlong<aAlong?route.nodes[0]:route.nodes[1];
+   const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz);
+   if(len>1e-6)return {x:dx/len,z:dz/len};
+  }
+  const side=lock?.side??(blocker.side>=0?-1:1);
+  const dx=blocker.fx*.25+blocker.lx*side*.97,dz=blocker.fz*.25+blocker.lz*side*.97,len=Math.hypot(dx,dz)||1;
+  return {x:dx/len,z:dz/len};
+ }
  const nearest=[];
  for(const n of field.nodes){
   const d2=(n.x-p.x)**2+(n.z-p.z)**2;
