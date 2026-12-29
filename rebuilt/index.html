@@ -467,7 +467,7 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep);
+ return moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
