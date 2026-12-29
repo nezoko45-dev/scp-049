@@ -559,24 +559,21 @@ function vector3BuildTrianglePortalRoute(field,start,target,shapes,padding){
  const blocked=new Uint8Array(tris.length);
  for(let i=0;i<tris.length;i++)blocked[i]=vector3TriangleBlocked(tris[i],shapes,padding)?1:0;
  blocked[start]=0;blocked[target]=0;
- const gScore=new Float64Array(tris.length);gScore.fill(Infinity);gScore[start]=0;
+ // Breadth-first traversal: no A*, heuristic, distance scoring, or priority queue.
  const cameFrom=new Int32Array(tris.length);cameFrom.fill(-1);
- const closed=new Uint8Array(tris.length),open=[],heapPush=item=>{open.push(item);let i=open.length-1;while(i){const p=(i-1)>>1;if(open[p].f<=item.f)break;open[i]=open[p];i=p}open[i]=item},heapPop=()=>{const first=open[0],last=open.pop();if(open.length){let i=0;while(true){let l=i*2+1,r=l+1;if(l>=open.length)break;let c=r<open.length&&open[r].f<open[l].f?r:l;if(open[c].f>=last.f)break;open[i]=open[c];i=c}open[i]=last}return first};
- const heuristic=id=>Math.hypot(tris[id].center.x-tris[target].center.x,tris[id].center.z-tris[target].center.z);
- heapPush({id:start,f:heuristic(start)});
- while(open.length){
-  const current=heapPop(),id=current.id;if(closed[id])continue;
-  if(id===target)break;closed[id]=1;
-  const tri=tris[id];
+ const visited=new Uint8Array(tris.length),queue=new Int32Array(tris.length);
+ let head=0,tail=0;queue[tail++]=start;visited[start]=1;
+ while(head<tail&&!visited[target]){
+  const id=queue[head++],tri=tris[id];
   for(const n of tri.neighbors){
-   if(closed[n]||blocked[n])continue;
-   const portal=tri.portal.get(n);if(!portal||vectorNodePointBlocked(portal.x,portal.z,shapes,padding))continue;
-   const next=tris[n],cost=Math.hypot(next.center.x-tri.center.x,next.center.z-tri.center.z),tentative=gScore[id]+cost;
-   if(tentative>=gScore[n])continue;
-   cameFrom[n]=id;gScore[n]=tentative;heapPush({id:n,f:tentative+heuristic(n)});
+   if(visited[n]||blocked[n])continue;
+   const portal=tri.portal.get(n);
+   if(!portal||vectorNodePointBlocked(portal.x,portal.z,shapes,padding))continue;
+   visited[n]=1;cameFrom[n]=id;queue[tail++]=n;
+   if(n===target)break;
   }
  }
- if(start!==target&&cameFrom[target]===-1)return [];
+ if(!visited[target])return [];
  const route=[];for(let id=target;id!==-1;id=cameFrom[id])route.push(id);route.reverse();
  for(let i=0;i<route.length;i++){const tri=tris[route[i]],next=route[i+1];tri.next=next??-1;tri.dir.set(0,0,0);if(next!==undefined){const portal=tri.portal.get(next),dx=portal.x-tri.center.x,dz=portal.z-tri.center.z,l=Math.hypot(dx,dz)||1;tri.dir.set(dx/l,0,dz/l)}}
  return route;
@@ -594,19 +591,23 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(start<0||goal<0){ud._vectorNodeNavigation={active:false,mode:'waiting-for-floor-triangle',triangleCount:mesh.triangles.length,start,goal};actor.path=null;return false}
  const route=vector3BuildTrianglePortalRoute(mesh,start,goal,shapes,padding);
  if(!route.length){ud._vectorNodeNavigation={active:false,mode:'astar-no-route',triangleCount:mesh.triangles.length,start,goal};actor.path=null;return false}
- // Select the eight nearest usable sphere nodes along the A* route and blend them into one steering vector.
+ // Follow the connected floor-node sequence. Blend the next eight nodes in route order.
  let sumX=0,sumZ=0,total=0,nearby=0,firstCentroid=null;
- const radiusBlend=7.5,radiusSq=radiusBlend*radiusBlend,candidates=[];
- for(let k=0;k<route.length;k++){
+ const radiusBlend=7.5,radiusSq=radiusBlend*radiusBlend,sphereNodes=[];
+ let sequenceStart=0;
+ while(sequenceStart<route.length-1){
+  const tri=mesh.triangles[route[sequenceStart]],dx=tri.center.x-p.x,dz=tri.center.z-p.z;
+  if(dx*dx+dz*dz>.55*.55)break;
+  sequenceStart++;
+ }
+ for(let k=sequenceStart;k<route.length&&sphereNodes.length<8;k++){
   const tri=mesh.triangles[route[k]],cx=tri.center.x-p.x,cz=tri.center.z-p.z,d2=cx*cx+cz*cz;
   if(d2<.12||d2>radiusSq||vector3TriangleBlocked(tri,shapes,padding))continue;
-  candidates.push({tri,k,cx,cz,d2});
+  sphereNodes.push({tri,k,cx,cz,d2});
  }
- candidates.sort((a,b)=>a.d2-b.d2);
- const sphereNodes=candidates.slice(0,8).sort((a,b)=>a.k-b.k);
  for(const node of sphereNodes){
   const {tri,k,cx,cz,d2}=node,len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
-  const routeWeight=1/(1+k*.22),nearWeight=1/(.5+len*.35),weight=routeWeight*nearWeight;
+  const sequenceWeight=1/(1+(k-sequenceStart)*.28),nearWeight=1/(.5+len*.35),weight=sequenceWeight*nearWeight;
   sumX+=ux*weight;sumZ+=uz*weight;total+=weight;nearby++;
   if(!firstCentroid)firstCentroid={x:tri.center.x,z:tri.center.z,index:route[k]};
  }
@@ -621,12 +622,12 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(step>1e-6){
   let mx=steerX*step,mz=steerZ*step;
   if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
-   // Reblend only A* route centroids whose immediate movement segment is clear.
+   // Reblend only floor-node route centroids whose immediate movement segment is clear.
    let bx=0,bz=0,bw=0;
    for(const node of sphereNodes){
     const {tri,k,cx,cz,d2}=node,len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
     if(vectorNodePathBlocked(p,{x:p.x+ux*step,z:p.z+uz*step},shapes,padding))continue;
-    const w=1/(1+k*.22)/(.5+len*.35);bx+=ux*w;bz+=uz*w;bw+=w;
+    const w=1/(1+(k-sequenceStart)*.28)/(.5+len*.35);bx+=ux*w;bz+=uz*w;bw+=w;
    }
    const bl=Math.hypot(bx,bz);
    if(bw>0&&bl>1e-5){steerX=bx/bl;steerZ=bz/bl;mx=steerX*step;mz=steerZ*step}
@@ -637,7 +638,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ),stuck=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
  if(stuck>=6){ud._vector3FloorNavMesh=null;ud._triangleCentroidSteer=null;ud._vector3StuckFrames=0}
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*radiusBlend,y:p.y,z:p.z+steerZ*radiusBlend},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'astar-8-sphere-node-blend',routeLength:route.length};
+ actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*radiusBlend,y:p.y,z:p.z+steerZ*radiusBlend},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'sequence-8-sphere-node-blend',routeLength:route.length};
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};ud._lastVisibleTargetAt=now;
  ud._lastKnownPositionNav={mode:'astar-8-sphere-node-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,steeringX:steerX,steeringZ:steerZ};
  ud._vectorNodeNavigation={active:moved>.001,mode:'astar-8-sphere-node-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,stuck:moved<=.001};
