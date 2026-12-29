@@ -630,7 +630,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
     const {k,dirX,dirZ,cx,cz,d2}=node,len=Math.sqrt(d2);
      if(vectorNodePathBlocked(p,{x:p.x+dirX*step,z:p.z+dirZ*step},shapes,padding))continue;
      const w=1/(1+(k-1)*.35)/(.5+len*.35);bx+=dirX*w;bz+=dirZ*w;bw+=w;
-    const w=1/(1+(k-1)*.35)/(.5+len*.35);bx+=ux*w;bz+=uz*w;bw+=w;
+
    }
    const bl=Math.hypot(bx,bz);
    if(bw>0&&bl>1e-5){steerX=bx/bl;steerZ=bz/bl;mx=steerX*step;mz=steerZ*step}
