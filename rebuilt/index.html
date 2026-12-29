@@ -573,7 +573,7 @@ function drawSampleBridgeDebug(){
   group=new THREE.Group();group.name='Vector3 floor navmesh gizmos';group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;
  }
  while(group.children.length){
-  const child=group.children.pop();group.remove(child);
+  const child=group.children[group.children.length-1];group.remove(child);
   if(child.geometry)child.geometry.dispose();
   if(child.material&&child.material!==window.__vector3FloorNavDebugMaterials?.nodes&&child.material!==window.__vector3FloorNavDebugMaterials?.arrows&&child.material!==window.__vector3FloorNavDebugMaterials?.target)child.material.dispose();
  }
