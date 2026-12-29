@@ -590,7 +590,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(step>1e-6){
   let mx=steerX*step,mz=steerZ*step;
   if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
-   const blocker=vectorNodeFindBlocker(p,target,records,r),detour=blocker?vectorNodeChooseSide(p,target,blocker,r):null;
+   const blocker=vectorNodeFindBlocker(p,target,records,r),detour=blocker?vectorNodeBuildRoute(p,target,blocker,r):null;
    if(detour?.nodes?.length){const waypoint=detour.nodes[0],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;mx=wx/wl*step;mz=wz/wl*step}
    if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){mx=0;mz=0}
   }
