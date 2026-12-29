@@ -476,20 +476,52 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
  if(distance<.001){actor.path=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
- // actor.path records the direct target waypoint; X/Z collision fallback handles blocked movement.
- const direction={x:dx/distance,y:0,z:dz/distance};
- actor.path={
-  target:{x:tx,y:Number(target.y)||p.y,z:tz},
-  waypoint:{x:tx,y:Number(target.y)||p.y,z:tz},
-  direction,
-  updatedAt:performance.now()
- };
- const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance);
+ const now=performance.now(),padding=Math.max(.08,radius*.25);
+ const blocker=vectorNodeFindBlocker(p,{x:tx,z:tz},records||[],radius);
+ let waypoint={x:tx,y:Number(target.y)||p.y,z:tz},side=null,obstacleKey=null;
+ if(blocker){
+  const previous=actor.path;
+  side=(previous&&previous.side===-1||previous&&previous.side===1)?previous.side:null;
+  obstacleKey=blocker.record?.key||null;
+  let route=null;
+  if(previous?.obstacleKey===obstacleKey&&previous?.nodes?.length===3&&previous.side===side){
+   route={nodes:previous.nodes,side};
+  }else{
+   route=vectorNodeBuildRoute(p,{x:tx,y:p.y,z:tz},blocker,radius,side);
+   if(!route){
+    side=side??(blocker.side>=0?-1:1);
+    route=vectorNodeBuildRoute(p,{x:tx,y:p.y,z:tz},blocker,radius,side);
+   }
+  }
+  if(route){
+   side=route.side;obstacleKey=blocker.record?.key||null;
+   let index=previous?.obstacleKey===obstacleKey&&previous?.side===side?Math.max(0,Math.min(2,previous.index||0)):0;
+   while(index<2&&Math.hypot(p.x-route.nodes[index].x,p.z-route.nodes[index].z)<Math.max(.35,radius*.8))index++;
+   waypoint={x:route.nodes[index].x,y:p.y,z:route.nodes[index].z};
+   actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},nodes:route.nodes,index,side,obstacleKey,waypoint,updatedAt:now};
+  }else{
+   // If no complete detour is available, keep a stable lateral bias around this blocker.
+   const chosen=side??(blocker.side>=0?-1:1),lateral=blocker.lx*chosen,forward=blocker.fx;
+   const steerX=forward*.35+lateral*.94,steerZ=blocker.fz*.35+blocker.lz*chosen*.94,len=Math.hypot(steerX,steerZ)||1;
+   const direction={x:steerX/len,z:steerZ/len};
+   actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},side:chosen,obstacleKey,waypoint:{x:p.x+direction.x*2,y:p.y,z:p.z+direction.z*2},updatedAt:now};
+   waypoint=actor.path.waypoint;
+  }
+ }else{
+  // Clear line of sight: release the side lock and resume direct movement.
+  actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint,direction:{x:dx/distance,y:0,z:dz/distance},side:null,obstacleKey:null,updatedAt:now};
+ }
+ const sx=waypoint.x-p.x,sz=waypoint.z-p.z,remaining=Math.hypot(sx,sz);
+ if(remaining<.001)return false;
+ const direction={x:sx/remaining,y:0,z:sz/remaining};
+ actor.path.direction=direction;actor.path.waypoint=waypoint;
+ const step=Math.min(Math.max(0,Number(speed)||0)*dt,remaining);
+ // Three.js Y rotation is yaw; actual ground steering/movement is along X and Z.
  if(actor.rotation)actor.rotation.y=Math.atan2(direction.x,direction.z);
  if(step>1e-6)moveStep(direction.x*step,direction.z*step);
  ud._lastVisibleTargetPosition=actor.path.target;
- ud._lastVisibleTargetAt=actor.path.updatedAt;
- ud._lastKnownPositionNav={mode:'actor-path-direct',steering:'normal-movement',waypoint:actor.path.waypoint};
+ ud._lastVisibleTargetAt=now;
+ ud._lastKnownPositionNav={mode:blocker?'locked-side-detour':'direct-los',steering:'yaw-y-ground-xz',side:actor.path.side,waypoint};
  return step>1e-6;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
