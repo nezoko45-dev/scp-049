@@ -469,60 +469,52 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  ud._soundBusNavigation={mode:'sound-bus',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
-function setRollingSphereDebug(show){window.__rollingSphereDebug=!!show;scene.traverse(o=>{if(o.userData?.isNavigationGuide)o.visible=!!show})}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),guideRadius=Math.max(2.8,r*4.5);
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4);
+ const tx=Number(target.x),tz=Number(target.z);
+ if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
+ // LOS is tested against existing obstacle bounds; the target is never treated as an obstacle.
  const shapes=(records||[]).map(o=>{
   const raw=o?.bounds||o?.key||o;
-  let x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
-  let z=Number(raw?.z??o?.z??((raw?.minZ+raw?.maxZ)*.5));
-  let obstacleRadius=Number(raw?.r??o?.r);
-  if(!Number.isFinite(obstacleRadius)){
-   if(Number.isFinite(raw?.minX)&&Number.isFinite(raw?.maxX)&&Number.isFinite(raw?.minZ)&&Number.isFinite(raw?.maxZ))obstacleRadius=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
-   else obstacleRadius=Math.hypot(Number(raw?.hx??o?.hx)||.5,Number(raw?.hz??o?.hz)||.5);
+  const x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
+  const z=Number(raw?.z??o?.z??((raw?.minZ+raw?.maxZ)*.5));
+  let rr=Number(raw?.r??o?.r);
+  if(!Number.isFinite(rr)){
+   if(Number.isFinite(raw?.minX)&&Number.isFinite(raw?.maxX)&&Number.isFinite(raw?.minZ)&&Number.isFinite(raw?.maxZ))rr=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
+   else rr=Math.hypot(Number(raw?.hx??o?.hx)||.5,Number(raw?.hz??o?.hz)||.5);
   }
-  return{x,z,r:Math.max(.25,obstacleRadius),source:o};
+  return{x,z,r:Math.max(.25,rr)+r*.65};
  }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.55){ud._rollingSphereGuide={active:false,contact:null};return false}
- const tx=dx/distance,tz=dz/distance;
- // The sphere is a separate guide object: its rotation never drives the NPC's rotation.
- let guide=ud._rollingSphereMesh;
- if(!guide){
-  guide=new THREE.Mesh(new THREE.SphereGeometry(guideRadius,20,14),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.08,depthWrite:false}));
-  guide.name='NPC rolling wall-guide sphere';guide.userData.isNavigationGuide=true;guide.visible=!!window.__rollingSphereDebug;scene.add(guide);ud._rollingSphereMesh=guide;
+ const lineClear=(ax,az,bx,bz)=>{
+  const dx=bx-ax,dz=bz-az,len2=dx*dx+dz*dz;
+  if(len2<.0001)return true;
+  for(const o of shapes){
+   const t=THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/len2,0,1);
+   if(Math.hypot(ax+dx*t-o.x,az+dz*t-o.z)<o.r)return false;
+  }
+  return true;
+ };
+ const visible=lineClear(p.x,p.z,tx,tz);
+ if(visible){
+  // Refresh the snapshot only while LOS is clear. It remains frozen behind obstacles.
+  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
+  ud._lastVisibleTargetAt=performance.now();
  }
- guide.scale.setScalar(guideRadius/Math.max(.001,guide.geometry.parameters?.radius||1));
- guide.position.set(p.x,p.y,p.z);
- const nearby=shapes.map(o=>{const ox=p.x-o.x,oz=p.z-o.z,d=Math.hypot(ox,oz)||.001;return{...o,dx:ox/d,dz:oz/d,distance:d,gap:d-o.r-r}}).filter(o=>o.distance<=guideRadius+o.r).sort((a,b)=>a.gap-b.gap);
- let gx=tx,gz=tz,contact=null,rolling=false;
- // Snap the guide to the nearest detected obstacle and roll along its tangent.
- if(nearby.length){
-  const hit=nearby[0],nx=hit.dx,nz=hit.dz;
-  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
-  const scoreA=tangentA.x*tx+tangentA.z*tz,scoreB=tangentB.x*tx+tangentB.z*tz;
-  const tangent=scoreA>=scoreB?tangentA:tangentB;
-  const surfaceGap=Math.max(0,hit.distance-hit.r);
-  const influence=THREE.MathUtils.clamp(1-surfaceGap/guideRadius,.15,1);
-  gx=tx*(1-influence)+tangent.x*influence+nx*.12*influence;
-  gz=tz*(1-influence)+tangent.z*influence+nz*.12*influence;
-  const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
-  // Place the guide's contact point on the obstacle boundary, without moving or rotating the NPC.
-  guide.position.set(hit.x+nx*(hit.r+guideRadius*.08),p.y,hit.z+nz*(hit.r+guideRadius*.08));
-  contact={x:hit.x+nx*hit.r,z:hit.z+nz*hit.r};
-  rolling=true;
+ let goal=visible?{x:tx,z:tz}:ud._lastVisibleTargetPosition;
+ if(!goal)goal=ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),arrived=distance<.55;
+ if(arrived&&!visible){
+  ud._lastKnownPositionNav={mode:'holding-last-seen-position',los:false,snapshot:{x:goal.x,z:goal.z}};
+  return false;
  }
- const step=Math.min(Math.max(0,speed)*dt,distance);
- if(step>1e-6){
-  // Roll the sphere mesh around an axis perpendicular to the horizontal travel direction.
-  const axis=new THREE.Vector3(gz,0,-gx).normalize();
-  if(axis.lengthSq()>.5){const q=new THREE.Quaternion().setFromAxisAngle(axis,step/guideRadius);guide.quaternion.premultiply(q)}
+ if(distance>.001){
+  const gx=dx/distance,gz=dz/distance,step=Math.min(Math.max(0,speed)*dt,distance);
   if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
-  moveStep(gx*step,gz*step);
+  if(step>1e-6)moveStep(gx*step,gz*step);
  }
- ud._rollingSphereGuide={active:rolling,contact,nearby:nearby.length,direction:{x:gx,z:gz},sphereRadius:guideRadius};
- return true;
+ ud._lastKnownPositionNav={mode:visible?'direct-visible-chase':'move-to-last-visible-position',los:visible,snapshot:{x:goal.x,z:goal.z},arrived};
+ return !arrived;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
