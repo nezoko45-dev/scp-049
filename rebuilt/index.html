@@ -469,6 +469,7 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  ud._soundBusNavigation={mode:'sound-bus',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
+function setRollingSphereDebug(show){window.__rollingSphereDebug=!!show;scene.traverse(o=>{if(o.userData?.isNavigationGuide)o.visible=!!show})}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),guideRadius=Math.max(2.8,r*4.5);
@@ -723,7 +724,7 @@ button.addEventListener("click",()=>{
  if(!started){started=true;menu.style.display="none";controls.lock();say("CONTAINMENT BREACH — FIND SCP-049",2500)}
  else{menu.style.display="none";controls.lock()}
 });
-window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.__scpFOV=!(window.__scpFOV);setFOVDebug(window.__scpFOV)}if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;});
+window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.__scpFOV=!(window.__scpFOV);setFOVDebug(window.__scpFOV);setRollingSphereDebug(window.__scpFOV)}if(e.code==="KeyF"&&flashlight)flashlight.intensity=flashlight.intensity?0:25;});
 window.addEventListener("keyup",e=>{keys[e.code]=false});
 window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
