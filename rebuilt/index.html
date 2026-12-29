@@ -516,7 +516,8 @@ function vector3BuildTrianglePortalMesh(floors){
    const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
    vA.fromBufferAttribute(pos,ia).applyMatrix4(mesh.matrixWorld);vB.fromBufferAttribute(pos,ib).applyMatrix4(mesh.matrixWorld);vC.fromBufferAttribute(pos,ic).applyMatrix4(mesh.matrixWorld);
    const area=(vB.x-vA.x)*(vC.z-vA.z)-(vB.z-vA.z)*(vC.x-vA.x);if(Math.abs(area)<.0001)continue;
-   const normal=new THREE.Vector3().subVectors(vB,vA).cross(new THREE.Vector3().subVectors(vC,vA)).normalize();if(Math.abs(normal.y)<.55)continue;
+   const normal=new THREE.Vector3().subVectors(vB,vA).cross(new THREE.Vector3().subVectors(vC,vA)).normalize();if(normal.y<.55)continue;
+   // One true geometric centroid for every upward-facing triangle in the actual walkable floor mesh.
    const tri={a:vA.clone(),b:vB.clone(),c:vC.clone(),center:new THREE.Vector3((vA.x+vB.x+vC.x)/3,(vA.y+vB.y+vC.y)/3,(vA.z+vB.z+vC.z)/3),neighbors:[],portal:new Map(),next:-1,dir:new THREE.Vector3()};
    const id=cache.triangles.push(tri)-1;
    for(const [u,v] of [[tri.a,tri.b],[tri.b,tri.c],[tri.c,tri.a]]){const k=edgeKey(u,v),old=edgeMap.get(k);if(old!==undefined){tri.neighbors.push(old);cache.triangles[old].neighbors.push(id);const mid=new THREE.Vector3((u.x+v.x)/2,(u.y+v.y)/2,(u.z+v.z)/2);tri.portal.set(old,mid);cache.triangles[old].portal.set(id,mid.clone())}else edgeMap.set(k,id)}
