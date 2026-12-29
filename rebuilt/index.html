@@ -584,7 +584,8 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  let mesh=window.__trianglePortalMesh;
  if(!mesh||now-mesh.at>2200||mesh.version!==floors.version)window.__trianglePortalMesh=mesh=vector3BuildTrianglePortalMesh(floors);
  const targetDirX=dx/distance,targetDirZ=dz/distance;
- let sumX=targetDirX*.42,sumZ=targetDirZ*.42,totalWeight=.42,nearby=0;
+ // Steering is derived ONLY from nearby walkable triangle centroids; never add direct target-chase force.
+ let sumX=0,sumZ=0,totalWeight=0,nearby=0;
  const influenceRadius=5.5,influenceRadiusSq=influenceRadius*influenceRadius;
  // Blend nearby walkable triangle-centroid directions directly; no route search or waypoint chain.
  for(const tri of mesh.triangles){
@@ -601,9 +602,10 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   const weight=proximityWeight*Math.max(.12,(alignment+.35)/1.35)*progressGain;
   sumX+=ux*weight;sumZ+=uz*weight;totalWeight+=weight;nearby++;
  }
- let steerX=targetDirX,steerZ=targetDirZ;
+ let steerX=0,steerZ=0;
  const blendedLength=Math.hypot(sumX,sumZ);
  if(totalWeight>0&&blendedLength>1e-5){steerX=sumX/blendedLength;steerZ=sumZ/blendedLength}
+ else{ud._vectorNodeNavigation={active:false,mode:'waiting-for-walkable-centroids',triangleCount:mesh.triangles.length,nearbyCentroids:0};actor.path=null;return false}
  // Keep the blended heading from turning sharply backward between adjacent frames.
  const previous=ud._triangleCentroidSteer;
  if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)){
@@ -625,7 +627,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
     const score=alignment/(.6+length);
     if(score>bestScore&&!vectorNodePathBlocked(p,{x:p.x+ux*step,z:p.z+uz*step},shapes,padding)){bestScore=score;best={x:ux,z:uz}}
    }
-   if(best){mx=best.x*step;mz=best.z*step}
+   if(best){mx=best.x*step;mz=best.z*step;steerX=best.x;steerZ=best.z;ud._triangleCentroidSteer={x:steerX,z:steerZ}}
    else{mx=0;mz=0}
   }
   if(Math.hypot(mx,mz)>.0001)moveStep(mx,mz);
