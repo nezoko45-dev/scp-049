@@ -467,27 +467,13 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep);
-}
-function drawSampleBridgeDebug(){
- if(!window.__fovShow)return;
- let group=window.__sampleBridgeDebugGroup;
- if(!group){group=new THREE.Group();group.name='Live Vector3 node direction gizmos';scene.add(group);window.__sampleBridgeDebugGroup=group}
- while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);if(child.geometry&&child.geometry!==window.__sampleNavDebugAssets?.geometry)child.geometry.dispose();if(child.material&&![window.__sampleNavDebugAssets?.floor,window.__sampleNavDebugAssets?.cutout,window.__sampleNavDebugAssets?.goal].includes(child.material))child.material.dispose()}
- const assets=window.__sampleNavDebugAssets||(window.__sampleNavDebugAssets={geometry:new THREE.SphereGeometry(.11,7,5),floor:new THREE.MeshBasicMaterial({color:0x43d9ff}),cutout:new THREE.MeshBasicMaterial({color:0xffb347}),goal:new THREE.MeshBasicMaterial({color:0x8cff78})});
- const actors=window.__vectorNodeActors||window.__sampleNavActors||[];
- for(const actor of actors){
-  const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;
-  for(const n of field.nodes){
-   const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;
-   const pos=n?.position;if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.y)||!Number.isFinite(pos.z))continue;
-   const dot=new THREE.Mesh(assets.geometry,mat);dot.position.set(pos.x,pos.y,pos.z);group.add(dot);
-   if(Number.isFinite(n.dx)&&Number.isFinite(n.dz)&&Math.hypot(n.dx,n.dz)>.001){
-    const direction=new THREE.Vector3(n.dx,0,n.dz).normalize();
-    const arrow=new THREE.ArrowHelper(direction,new THREE.Vector3(pos.x,pos.y+.12,pos.z),2.4,n.kind==='single-wall-guidance'?0xffb347:0x43d9ff,.58,.3);
-    group.add(arrow);
-   }
-  }
+  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+  const p=actor.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+  if(distance<.06)return false;
+  const step=Math.min(Math.max(0,speed)*dt,distance),gx=dx/distance,gz=dz/distance;
+  if(step>1e-6)moveStep(gx*step,gz*step);
+  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
+  return true;
  }
  group.visible=true;
 }
