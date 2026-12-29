@@ -151,28 +151,18 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
   }
  }
  const cx=(minX+maxX)*.5,cz=(minZ+maxZ)*.5,hx=(maxX-minX)*.5,hz=(maxZ-minZ)*.5;
- const {fx,fz,lx,lz}=obstacle;
- const along=(cx-p.x)*fx+(cz-p.z)*fz;
- const halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(lx)*hx+Math.abs(lz)*hz;
- const clearanceBase=Math.max(.65,radius+.4),padding=Math.max(.08,radius*.25);
- const clearances=[clearanceBase,clearanceBase*1.45,clearanceBase*2.1,clearanceBase*3.0],candidates=[];
- for(const clearance of clearances){
-  for(const side of [-1,1]){
-   const lateral=halfSide+clearance,entry=along-halfForward-clearance*.35,exit=along+halfForward+clearance;
-   const a=new THREE.Vector3(p.x+fx*entry+lx*side*lateral,p.y,p.z+fz*entry+lz*side*lateral);
-   const b=new THREE.Vector3(p.x+fx*exit+lx*side*lateral,p.y,p.z+fz*exit+lz*side*lateral);
-   if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5))continue;
-   const qAlong=(p.x-cx)*fx+(p.z-cz)*fz,entryAlong=-halfForward-clearance*.35;
-   // Before the wall, approach its side; once alongside it, keep moving forward
-   // to the far-end waypoint instead of steering backward to the entry point.
-   if(qAlong<entryAlong){
-    if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
-   }else if(vectorNodePathBlocked(p,b,shapes,padding))continue;
-   if(vectorNodePathBlocked(b,target,shapes,padding))continue;
-   const total=(qAlong<entryAlong?Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z):Math.hypot(b.x-p.x,b.z-p.z))+Math.hypot(target.x-b.x,target.z-b.z);
-   const middle=new THREE.Vector3((a.x+b.x)*.5,(a.y+b.y)*.5,(a.z+b.z)*.5);
-   candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
-  }
+ const {fx,fz,lx,lz}=obstacle,halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(lx)*hx+Math.abs(lz)*hz;
+ const padding=Math.max(.08,radius*.25),clearances=[Math.max(.65,radius+.4),Math.max(.65,radius+.4)*1.45,Math.max(.65,radius+.4)*2.1,Math.max(.65,radius+.4)*3],candidates=[];
+ for(const clearance of clearances)for(const side of [-1,1]){
+  const lateral=halfSide+clearance,entry=-halfForward-clearance*.35,exit=halfForward+clearance;
+  const a=new THREE.Vector3(cx+fx*entry+lx*side*lateral,p.y,cz+fz*entry+lz*side*lateral);
+  const middle=new THREE.Vector3(cx+lx*side*lateral,p.y,cz+lz*side*lateral);
+  const b=new THREE.Vector3(cx+fx*exit+lx*side*lateral,p.y,cz+fz*exit+lz*side*lateral);
+  
+  if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5)||vectorNodePointBlocked(middle.x,middle.z,shapes,padding*.5)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5))continue;
+  if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,middle,shapes,padding)||vectorNodePathBlocked(middle,b,shapes,padding)||vectorNodePathBlocked(b,target,shapes,padding))continue;
+  const total=Math.hypot(a.x-p.x,a.y-p.y,a.z-p.z)+Math.hypot(middle.x-a.x,middle.y-a.y,middle.z-a.z)+Math.hypot(b.x-middle.x,b.y-middle.y,b.z-middle.z)+Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z);
+  candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
  }
  if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(!locked.length)return null;candidates.splice(0,candidates.length,...locked)}
  candidates.sort((a,b)=>a.total-b.total);
