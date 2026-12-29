@@ -475,7 +475,9 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
   if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
   return true;
  }
- group.visible=true;
+function drawSampleBridgeDebug(){
+ const group=window.__sampleBridgeDebugGroup;
+ if(group)group.visible=!!window.__fovShow;
 }
 function setFOVDebug(show){
  window.__fovShow=!!show;
