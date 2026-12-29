@@ -616,6 +616,7 @@ function setFOVDebug(show){
  window.__fovShow=!!show;
  const group=window.__sampleBridgeDebugGroup;if(group)group.visible=!!show;
  if(show){window.__vectorNodeDebugAt=0;drawSampleBridgeDebug()}
+ if(window.__vector3FloorNavDebugGroup)window.__vector3FloorNavDebugGroup.visible=!!show;
 }
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
