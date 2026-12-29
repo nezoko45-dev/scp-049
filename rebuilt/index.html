@@ -559,22 +559,24 @@ function vector3BuildTrianglePortalRoute(field,start,target,shapes,padding){
  const blocked=new Uint8Array(tris.length);
  for(let i=0;i<tris.length;i++)blocked[i]=vector3TriangleBlocked(tris[i],shapes,padding)?1:0;
  blocked[start]=0;blocked[target]=0;
- // Breadth-first traversal: no A*, heuristic, distance scoring, or priority queue.
- const cameFrom=new Int32Array(tris.length);cameFrom.fill(-1);
- const visited=new Uint8Array(tris.length),queue=new Int32Array(tris.length);
- let head=0,tail=0;queue[tail++]=start;visited[start]=1;
- while(head<tail&&!visited[target]){
-  const id=queue[head++],tri=tris[id];
+ // Greedy node-to-node walking only: choose the best adjacent floor node toward the target.
+ // No A*, BFS, queue, global route search, or priority scoring.
+ const route=[start],visited=new Uint8Array(tris.length);visited[start]=1;
+ let current=start,guard=0;
+ while(current!==target&&guard++<tris.length){
+  const tri=tris[current];let best=-1,bestScore=Infinity;
   for(const n of tri.neighbors){
    if(visited[n]||blocked[n])continue;
-   const portal=tri.portal.get(n);
-   if(!portal||vectorNodePointBlocked(portal.x,portal.z,shapes,padding))continue;
-   visited[n]=1;cameFrom[n]=id;queue[tail++]=n;
-   if(n===target)break;
+   const portal=tri.portal.get(n);if(!portal||vectorNodePointBlocked(portal.x,portal.z,shapes,padding))continue;
+   const next=tris[n],toTarget=Math.hypot(next.center.x-tris[target].center.x,next.center.z-tris[target].center.z);
+   const stepCost=Math.hypot(next.center.x-tri.center.x,next.center.z-tri.center.z);
+   const score=toTarget+stepCost*.08;
+   if(score<bestScore){bestScore=score;best=n}
   }
+  if(best<0)return [];
+  current=best;visited[current]=1;route.push(current);
  }
- if(!visited[target])return [];
- const route=[];for(let id=target;id!==-1;id=cameFrom[id])route.push(id);route.reverse();
+ if(current!==target)return [];
  for(let i=0;i<route.length;i++){const tri=tris[route[i]],next=route[i+1];tri.next=next??-1;tri.dir.set(0,0,0);if(next!==undefined){const portal=tri.portal.get(next),dx=portal.x-tri.center.x,dz=portal.z-tri.center.z,l=Math.hypot(dx,dz)||1;tri.dir.set(dx/l,0,dz/l)}}
  return route;
 }
