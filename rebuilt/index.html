@@ -36,7 +36,7 @@ function buildChunk(cx,cz){
  const key=cx+","+cz;if(chunks.has(key))return;
  const chunk={key,cx,cz,objects:[]};chunks.set(key,chunk);
  const ox=cx*CHUNK,oz=cz*CHUNK,half=CHUNK/2,gap=6,part=(CHUNK-gap)/2;
- const floor=boxMesh(CHUNK,.28,CHUNK,floorMat,ox,-.16,oz);floor.userData.chunkKey=key;floor.userData.walkableFloor=true;floor.userData.recastWalkable=true;chunk.objects.push(floor);
+ const floor=new THREE.Mesh(new THREE.BoxGeometry(CHUNK,.28,CHUNK,8,1,8),floorMat);floor.position.set(ox,-.16,oz);scene.add(floor);floor.userData.chunkKey=key;floor.userData.walkableFloor=true;floor.userData.recastWalkable=true;chunk.objects.push(floor);
  // Wide aligned doorways connect all streamed sectors.
  for(const side of [-1,1]){
   addWall(chunk,ox+side*half,oz-(gap/2+part/2),.5,part,4.2);
