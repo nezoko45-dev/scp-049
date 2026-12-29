@@ -594,15 +594,19 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(start<0||goal<0){ud._vectorNodeNavigation={active:false,mode:'waiting-for-floor-triangle',triangleCount:mesh.triangles.length,start,goal};actor.path=null;return false}
  const route=vector3BuildTrianglePortalRoute(mesh,start,goal,shapes,padding);
  if(!route.length){ud._vectorNodeNavigation={active:false,mode:'astar-no-route',triangleCount:mesh.triangles.length,start,goal};actor.path=null;return false}
- // Blend directions to nearby centroids on the A* route, weighting nearer and earlier route triangles.
+ // Select the eight nearest usable sphere nodes along the A* route and blend them into one steering vector.
  let sumX=0,sumZ=0,total=0,nearby=0,firstCentroid=null;
- const radiusBlend=5.5,radiusSq=radiusBlend*radiusBlend;
+ const radiusBlend=7.5,radiusSq=radiusBlend*radiusBlend,candidates=[];
  for(let k=0;k<route.length;k++){
   const tri=mesh.triangles[route[k]],cx=tri.center.x-p.x,cz=tri.center.z-p.z,d2=cx*cx+cz*cz;
-  if(d2<.12||d2>radiusSq)continue;
-  if(vector3TriangleBlocked(tri,shapes,padding))continue;
-  const len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
-  const routeWeight=1/(1+k*.32),nearWeight=1/(.55+len*.45),weight=routeWeight*nearWeight;
+  if(d2<.12||d2>radiusSq||vector3TriangleBlocked(tri,shapes,padding))continue;
+  candidates.push({tri,k,cx,cz,d2});
+ }
+ candidates.sort((a,b)=>a.d2-b.d2);
+ const sphereNodes=candidates.slice(0,8).sort((a,b)=>a.k-b.k);
+ for(const node of sphereNodes){
+  const {tri,k,cx,cz,d2}=node,len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
+  const routeWeight=1/(1+k*.22),nearWeight=1/(.5+len*.35),weight=routeWeight*nearWeight;
   sumX+=ux*weight;sumZ+=uz*weight;total+=weight;nearby++;
   if(!firstCentroid)firstCentroid={x:tri.center.x,z:tri.center.z,index:route[k]};
  }
@@ -619,12 +623,10 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
    // Reblend only A* route centroids whose immediate movement segment is clear.
    let bx=0,bz=0,bw=0;
-   for(let k=0;k<route.length;k++){
-    const tri=mesh.triangles[route[k]],cx=tri.center.x-p.x,cz=tri.center.z-p.z,d2=cx*cx+cz*cz;
-    if(d2<.12||d2>radiusSq||vector3TriangleBlocked(tri,shapes,padding))continue;
-    const len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
+   for(const node of sphereNodes){
+    const {tri,k,cx,cz,d2}=node,len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
     if(vectorNodePathBlocked(p,{x:p.x+ux*step,z:p.z+uz*step},shapes,padding))continue;
-    const w=1/(1+k*.32)/(.55+len*.45);bx+=ux*w;bz+=uz*w;bw+=w;
+    const w=1/(1+k*.22)/(.5+len*.35);bx+=ux*w;bz+=uz*w;bw+=w;
    }
    const bl=Math.hypot(bx,bz);
    if(bw>0&&bl>1e-5){steerX=bx/bl;steerZ=bz/bl;mx=steerX*step;mz=steerZ*step}
@@ -635,11 +637,11 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ),stuck=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
  if(stuck>=6){ud._vector3FloorNavMesh=null;ud._triangleCentroidSteer=null;ud._vector3StuckFrames=0}
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*radiusBlend,y:p.y,z:p.z+steerZ*radiusBlend},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'astar-nearby-centroid-blend',routeLength:route.length};
+ actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*radiusBlend,y:p.y,z:p.z+steerZ*radiusBlend},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'astar-8-sphere-node-blend',routeLength:route.length};
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:'astar-nearby-centroid-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,steeringX:steerX,steeringZ:steerZ};
- ud._vectorNodeNavigation={active:moved>.001,mode:'astar-nearby-centroid-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,stuck:moved<=.001};
- ud._vector3FloorNavMesh={nodes:route.map(id=>mesh.triangles[id]).filter(t=>{const x=t.center.x-p.x,z=t.center.z-p.z;return x*x+z*z<=radiusSq}).map(t=>({position:t.center,x:t.center.x,y:t.center.y,z:t.center.z,direction:new THREE.Vector3(t.center.x-p.x,0,t.center.z-p.z).normalize()})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'astar-nearby-centroid-blend'};
+ ud._lastKnownPositionNav={mode:'astar-8-sphere-node-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'astar-8-sphere-node-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,stuck:moved<=.001};
+ ud._vector3FloorNavMesh={nodes:route.map(id=>mesh.triangles[id]).filter(t=>{const x=t.center.x-p.x,z=t.center.z-p.z;return x*x+z*z<=radiusSq}).map(t=>({position:t.center,x:t.center.x,y:t.center.y,z:t.center.z,direction:new THREE.Vector3(t.center.x-p.x,0,t.center.z-p.z).normalize()})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'astar-8-sphere-node-blend'};
  return moved>.001;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
@@ -662,6 +664,21 @@ function drawSampleBridgeDebug(){
   target:new THREE.PointsMaterial({color:0x8cff78,size:.42,sizeAttenuation:true,depthTest:false})
  });
  const nodePoints=[],arrowPoints=[],targetPoints=[];
+ // Build one non-collidable sphere mesh for every walkable floor-triangle centroid across the entire floor.
+ const navMesh=window.__trianglePortalMesh;
+ if(navMesh?.triangles?.length){
+  const oldSpheres=group.getObjectByName('Full-floor sphere navigation nodes');
+  if(oldSpheres){group.remove(oldSpheres);oldSpheres.geometry?.dispose();oldSpheres.material?.dispose()}
+  const geometry=new THREE.SphereGeometry(.105,8,6);
+  const material=new THREE.MeshBasicMaterial({color:0x43d9ff,transparent:true,opacity:.82,depthTest:false});
+  const spheres=new THREE.InstancedMesh(geometry,material,navMesh.triangles.length);
+  spheres.name='Full-floor sphere navigation nodes';spheres.userData.nonCollidable=true;
+  const dummy=new THREE.Object3D();
+  for(let i=0;i<navMesh.triangles.length;i++){
+   const c=navMesh.triangles[i].center;dummy.position.set(c.x,c.y+.13,c.z);dummy.updateMatrix();spheres.setMatrixAt(i,dummy.matrix);
+  }
+  spheres.instanceMatrix.needsUpdate=true;spheres.renderOrder=30;group.add(spheres);
+ }
  scene.traverse(actor=>{
   if(actor===group||!actor.userData)return;
   const field=actor.userData._vector3FloorNavMesh;
