@@ -598,23 +598,25 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  let locked=ud._lockedFloorNode;
  if(locked&&(locked.targetX!==tx||locked.targetZ!==tz||locked.meshVersion!==mesh.version||Math.hypot(locked.x-p.x,locked.z-p.z)<=.55))locked=null;
  if(!locked&&route.length>1){
-  const next=mesh.triangles[route[1]];
-  locked={index:route[1],x:next.center.x,z:next.center.z,targetX:tx,targetZ:tz,meshVersion:mesh.version};
+  const current=mesh.triangles[route[0]],next=mesh.triangles[route[1]],dir=current.dir,dl=Math.hypot(dir.x,dir.z)||1;
+  locked={index:route[1],x:next.center.x,z:next.center.z,dirX:dir.x/dl,dirZ:dir.z/dl,targetX:tx,targetZ:tz,meshVersion:mesh.version};
  }
  ud._lockedFloorNode=locked;
  const lockedPoint=locked||mesh.triangles[route[Math.min(1,route.length-1)]].center;
- const lockDx=lockedPoint.x-p.x,lockDz=lockedPoint.z-p.z,lockLen=Math.hypot(lockDx,lockDz)||1;
+ const lockDx=locked?.dirX??(lockedPoint.x-p.x),lockDz=locked?.dirZ??(lockedPoint.z-p.z),lockLen=Math.hypot(lockDx,lockDz)||1;
  let sumX=(lockDx/lockLen)*8,sumZ=(lockDz/lockLen)*8,total=8,nearby=1;
  for(let k=1;k<route.length&&sphereNodes.length<7;k++){
   const tri=mesh.triangles[route[k]],cx=tri.center.x-p.x,cz=tri.center.z-p.z,d2=cx*cx+cz*cz;
   if(d2<.12||d2>radiusSq||vector3TriangleBlocked(tri,shapes,padding))continue;
   if(locked&&route[k]===locked.index)continue;
-  sphereNodes.push({tri,k,cx,cz,d2});
+  const dir=tri.dir,dl=Math.hypot(dir.x,dir.z);
+  if(dl<1e-5)continue;
+  sphereNodes.push({tri,k,dirX:dir.x/dl,dirZ:dir.z/dl,cx,cz,d2});
  }
  for(const node of sphereNodes){
-  const {tri,k,cx,cz,d2}=node,len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
+  const {k,dirX,dirZ,cx,cz,d2}=node,len=Math.sqrt(d2);
   const weight=.22/(1+(k-1)*.35)/(.5+len*.35);
-  sumX+=ux*weight;sumZ+=uz*weight;total+=weight;nearby++;
+  sumX+=dirX*weight;sumZ+=dirZ*weight;total+=weight;nearby++;
  }
  let steerX=sumX/total,steerZ=sumZ/total;
  const steerLen=Math.hypot(steerX,steerZ)||1;steerX/=steerLen;steerZ/=steerLen;
@@ -625,8 +627,9 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
    // Reblend only floor-node route centroids whose immediate movement segment is clear.
    let bx=0,bz=0,bw=0;
    for(const node of sphereNodes){
-    const {tri,k,cx,cz,d2}=node,len=Math.sqrt(d2),ux=cx/len,uz=cz/len;
-    if(vectorNodePathBlocked(p,{x:p.x+ux*step,z:p.z+uz*step},shapes,padding))continue;
+    const {k,dirX,dirZ,cx,cz,d2}=node,len=Math.sqrt(d2);
+     if(vectorNodePathBlocked(p,{x:p.x+dirX*step,z:p.z+dirZ*step},shapes,padding))continue;
+     const w=1/(1+(k-1)*.35)/(.5+len*.35);bx+=dirX*w;bz+=dirZ*w;bw+=w;
     const w=1/(1+(k-1)*.35)/(.5+len*.35);bx+=ux*w;bz+=uz*w;bw+=w;
    }
    const bl=Math.hypot(bx,bz);
@@ -638,11 +641,11 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ),stuck=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
  if(stuck>=6){ud._vector3FloorNavMesh=null;ud._triangleCentroidSteer=null;ud._vector3StuckFrames=0}
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*radiusBlend,y:p.y,z:p.z+steerZ*radiusBlend},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'locked-node-8-node-lookahead',routeLength:route.length};
+ actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*radiusBlend,y:p.y,z:p.z+steerZ*radiusBlend},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'locked-directional-vector3-node-blend',routeLength:route.length};
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:'locked-node-8-node-lookahead',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,steeringX:steerX,steeringZ:steerZ};
- ud._vectorNodeNavigation={active:moved>.001,mode:'locked-node-8-node-lookahead',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,stuck:moved<=.001};
- ud._vector3FloorNavMesh={nodes:route.map(id=>mesh.triangles[id]).filter(t=>{const x=t.center.x-p.x,z=t.center.z-p.z;return x*x+z*z<=radiusSq}).map(t=>({position:t.center,x:t.center.x,y:t.center.y,z:t.center.z,direction:new THREE.Vector3(t.center.x-p.x,0,t.center.z-p.z).normalize()})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'locked-node-8-node-lookahead'};
+ ud._lastKnownPositionNav={mode:'locked-directional-vector3-node-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'locked-directional-vector3-node-blend',triangleCount:mesh.triangles.length,routeLength:route.length,nearbyCentroids:nearby,stuck:moved<=.001};
+ ud._vector3FloorNavMesh={nodes:route.map(id=>mesh.triangles[id]).filter(t=>{const x=t.center.x-p.x,z=t.center.z-p.z;return x*x+z*z<=radiusSq}).map(t=>({position:t.center,x:t.center.x,y:t.center.y,z:t.center.z,direction:new THREE.Vector3(t.center.x-p.x,0,t.center.z-p.z).normalize()})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'locked-directional-vector3-node-blend'};
  return moved>.001;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
