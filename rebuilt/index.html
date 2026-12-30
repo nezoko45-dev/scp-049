@@ -622,6 +622,50 @@ function crossProductLosSteering(actor,p,target,records,radius){
  const side=Math.abs(goalX*repelZ-goalZ*repelX)<.08?0:(goalX*repelZ-goalZ*repelX<0?-1:1);
  return {x:vx,z:vz,blocked:false,side,blocker:nearest?.record||null,mode:'radial-obstacle-field',repelStrength};
 }
+function navMeshHasFloor(x,z,actor){
+ if(!navmeshMeshes.length)return false;
+ const ray=navmeshRaycaster||(navmeshRaycaster=new THREE.Raycaster());
+ ray.set(new THREE.Vector3(x,Math.max(5,actor.position.y+4),z),new THREE.Vector3(0,-1,0));ray.near=0;ray.far=12;
+ return ray.intersectObjects(navmeshMeshes,false).length>0;
+}
+function navMeshSteering(actor,target,speed,dt,radius,moveStep){
+ const p=actor.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.08){actor.userData._vectorNodeNavigation={active:false,mode:"arrived"};return {moved:false,mode:"arrived"}}
+ const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx;
+ const ray=navmeshRaycaster||(navmeshRaycaster=new THREE.Raycaster());
+ const origin=new THREE.Vector3(p.x,p.y+1.35,p.z);
+ const forward=new THREE.Vector3(fx*.78,-.626,fz*.78).normalize();
+ ray.set(origin,forward);ray.near=0;ray.far=4.1;
+ const ahead=ray.intersectObjects(navmeshMeshes,false).length>0;
+ let vx=fx,vz=fz,mode="navmesh-forward-down";
+ if(!ahead){
+  const candidates=[];
+  for(const side of [-1,1]){
+   const x=p.x+fx*2.5+lx*side*1.35,z=p.z+fz*2.5+lz*side*1.35;
+   if(!navMeshHasFloor(x,z,actor))continue;
+   const progress=(x-p.x)*fx+(z-p.z)*fz,lateral=(x-p.x)*lx+(z-p.z)*lz;
+   candidates.push({side,score:progress-Math.abs(lateral)*.32,x,z});
+  }
+  candidates.sort((a,b)=>b.score-a.score);
+  if(candidates.length){
+   const c=candidates[0],sx=c.x-p.x,sz=c.z-p.z,sl=Math.hypot(sx,sz)||1;
+   vx=sx/sl;vz=sz/sl;mode=c.side<0?"navmesh-detour-left":"navmesh-detour-right";
+  }else{
+   const side=actor.userData._navMeshSide||1;
+   vx=fx*.25+lx*side*.97;vz=fz*.25+lz*side*.97;const l=Math.hypot(vx,vz)||1;vx/=l;vz/=l;
+   const left=navMeshHasFloor(p.x+lx*2,p.z+lz*2,actor),right=navMeshHasFloor(p.x-lx*2,p.z-lz*2,actor);
+   if(left&&!right)actor.userData._navMeshSide=1;else if(right&&!left)actor.userData._navMeshSide=-1;
+   mode="navmesh-search-side";
+  }
+ }
+ const step=Math.max(0,speed)*dt,bx=p.x,bz=p.z;
+ if(step>.0001)moveStep(vx*step,vz*step);
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
+ actor.userData._vectorNodeNavigation={active:moved,mode,blockedLOS:!ahead,detouring:!ahead,blocked:!moved};
+ actor.userData._lastKnownPositionNav={mode,steeringX:vx,steeringZ:vz};actor.path=null;
+ return {moved,mode};
+}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const result=navMeshSteering(actor,target,speed,dt,Math.max(.1,Number(radius)||.4),moveStep);
