@@ -31,7 +31,31 @@ const floorMatHolder={};
 function chunkHash(x,z,s=0){let n=Math.imul(x+374761393,668265263)^Math.imul(z+1442695041,2246822519)^s;n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
 function addWall(chunk,x,z,w,d,h=4){const m=boxMesh(w,h,d,wallMat,x,h/2,z);m.userData.chunkKey=chunk.key;chunk.objects.push(m);addCollider(m);return m}
 let floorMat,wallMat,trimMat,propMats;
+let navmeshMaterial=null,navmeshRaycaster=null,navmeshMeshes=[];
 const CHUNK=32,RADIUS=2;
+function buildChunkNavMesh(chunk){
+ if(!navmeshMaterial)return;
+ const positions=[],indices=[],step=1,half=CHUNK/2,ox=chunk.cx*CHUNK,oz=chunk.cz*CHUNK,y=.006;
+ const obstacles=colliders.filter(m=>m.userData.chunkKey===chunk.key);
+ const box=new THREE.Box3();
+ for(let ix=0;ix<CHUNK/step;ix++)for(let iz=0;iz<CHUNK/step;iz++){
+  const x=ox-half+(ix+.5)*step,z=oz-half+(iz+.5)*step;
+  let blocked=false;
+  for(const obstacle of obstacles){
+   box.setFromObject(obstacle);
+   if(box.max.y<.05||box.min.y>2.2)continue;
+   if(x>box.min.x-.48&&x<box.max.x+.48&&z>box.min.z-.48&&z<box.max.z+.48){blocked=true;break}
+  }
+  if(blocked)continue;
+  const x0=x-step*.5,x1=x+step*.5,z0=z-step*.5,z1=z+step*.5,k=positions.length/3;
+  positions.push(x0,y,z0,x1,y,z0,x1,y,z1,x0,y,z1);
+  indices.push(k,k+2,k+1,k,k+3,k+2);
+ }
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();
+ const mesh=new THREE.Mesh(geometry,navmeshMaterial);mesh.name="naVMESH_"+chunk.key;mesh.userData.navmesh=true;mesh.userData.chunkKey=chunk.key;mesh.frustumCulled=false;
+ scene.add(mesh);chunk.objects.push(mesh);chunk.navmesh=mesh;navmeshMeshes.push(mesh);
+}
 function buildChunk(cx,cz){
  const key=cx+","+cz;if(chunks.has(key))return;
  const chunk={key,cx,cz,objects:[]};chunks.set(key,chunk);
@@ -60,14 +84,14 @@ function buildChunk(cx,cz){
  }
  const lamp=new THREE.PointLight(0x9bbbd4,7,18);lamp.position.set(ox,3.25,oz);lamp.userData.chunkKey=key;scene.add(lamp);chunk.objects.push(lamp);
  const fixture=boxMesh(2.4,.12,.55,makeMaterial(0x9cbad0,.45,{emissive:0x45687c,emissiveIntensity:1}),ox,3.85,oz);fixture.userData.chunkKey=key;chunk.objects.push(fixture);
- 
+ buildChunkNavMesh(chunk);
 }
 function streamChunks(){
  const cx=Math.floor(camera.position.x/CHUNK),cz=Math.floor(camera.position.z/CHUNK);
  for(let x=cx-RADIUS;x<=cx+RADIUS;x++)for(let z=cz-RADIUS;z<=cz+RADIUS;z++)buildChunk(x,z);
  for(const [key,c] of chunks){if(Math.abs(c.cx-cx)<=RADIUS+1&&Math.abs(c.cz-cz)<=RADIUS+1)continue;
   const gone=new Set(c.objects);for(const o of c.objects){scene.remove(o);if(o.geometry)o.geometry.dispose()}
-  colliders=colliders.filter(o=>!gone.has(o));chunks.delete(key);
+  colliders=colliders.filter(o=>!gone.has(o));navmeshMeshes=navmeshMeshes.filter(o=>!gone.has(o));chunks.delete(key);
  }
 }
 let bounds=null;
@@ -599,23 +623,9 @@ function crossProductLosSteering(actor,p,target,records,radius){
  return {x:vx,z:vz,blocked:false,side,blocker:nearest?.record||null,mode:'radial-obstacle-field',repelStrength};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
- if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
- const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'arrived'};actor.path=null;return false}
- const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
- const steering=crossProductLosSteering(actor,p,goal,records,r),vx=steering.x,vz=steering.z;
- const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
- if(step>.0001)moveStep(vx*step,vz*step);
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
- ud._npcVisionDebug=null;
- ud._local45VectorFlow=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:steering.mode,blockedLOS:steering.blocked,detouring:steering.blocked,detourSide:steering.side??null,blocker:steering.blocker??null,blocked:moved<=.001,phase:steering.mode};
- ud._lastKnownPositionNav={mode:steering.mode,steeringX:vx,steeringZ:vz};
- actor.path=null;
- return moved>.001;
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
+ const result=navMeshSteering(actor,target,speed,dt,Math.max(.1,Number(radius)||.4),moveStep);
+ return !!result.moved;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
@@ -882,6 +892,11 @@ async function initialize(){
  scene.add(new THREE.HemisphereLight(0xb6c8d8,0x24201c,1.15));const keyLight=new THREE.DirectionalLight(0xffe2bd,.7);keyLight.position.set(8,16,5);scene.add(keyLight);
  flashlight=new THREE.SpotLight(0xe4f0ff,0,38,Math.PI/7,.35,1.4);camera.add(flashlight);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);
  floorMat=makeMaterial(0x343b40,.94);wallMat=makeMaterial(0x596168,.92);trimMat=makeMaterial(0x252d32,.9);propMats=[makeMaterial(0x303b42),makeMaterial(0x465158),makeMaterial(0x62594b)];
+ const navData=await new THREE.ObjectLoader().loadAsync(new URL("naVMESH.json",assetRoot).href);
+ const sourceMaterial=navData.material;
+ navmeshMaterial=sourceMaterial?.clone?.()||new THREE.MeshBasicMaterial({color:0x1b92a7});
+ navmeshMaterial.color.setHex(0x35e58b);navmeshMaterial.transparent=true;navmeshMaterial.opacity=.34;navmeshMaterial.depthWrite=false;navmeshMaterial.side=THREE.DoubleSide;
+ navmeshMaterial.polygonOffset=true;navmeshMaterial.polygonOffsetFactor=-1;navmeshMaterial.polygonOffsetUnits=-1;
  streamChunks();
  
  player={hp:100,stamina:100,speed:5.2,infectionStartedAt:0,root:actorRoot("Player",0,12)};
