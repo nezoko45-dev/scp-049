@@ -668,8 +668,47 @@ function navMeshSteering(actor,target,speed,dt,radius,moveStep){
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const result=navMeshSteering(actor,target,speed,dt,Math.max(.1,Number(radius)||.4),moveStep);
- return !!result.moved;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.08){ud._vectorNodeNavigation={active:false,mode:"arrived"};actor.path=null;return false}
+ const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx;
+ const ray=navmeshRaycaster||(navmeshRaycaster=new THREE.Raycaster());
+ const meshes=navmeshMeshes||[];
+ const floorAt=(x,z)=>{
+  if(!meshes.length)return true;
+  ray.set(new THREE.Vector3(x,Math.max(5,p.y+4),z),new THREE.Vector3(0,-1,0));ray.near=0;ray.far=12;
+  return ray.intersectObjects(meshes,false).length>0;
+ };
+ const origin=new THREE.Vector3(p.x,p.y+1.35,p.z);
+ ray.set(origin,new THREE.Vector3(fx*.78,-.626,fz*.78).normalize());ray.near=0;ray.far=4.1;
+ const ahead=meshes.length?ray.intersectObjects(meshes,false).length>0:true;
+ let vx=fx,vz=fz,mode="navmesh-forward-down";
+ if(!ahead){
+  const candidates=[];
+  for(const side of [-1,1]){
+   const x=p.x+fx*2.5+lx*side*1.35,z=p.z+fz*2.5+lz*side*1.35;
+   if(!floorAt(x,z))continue;
+   const progress=(x-p.x)*fx+(z-p.z)*fz,lateral=(x-p.x)*lx+(z-p.z)*lz;
+   candidates.push({side,score:progress-Math.abs(lateral)*.32,x,z});
+  }
+  candidates.sort((a,b)=>b.score-a.score);
+  if(candidates.length){
+   const c=candidates[0],sx=c.x-p.x,sz=c.z-p.z,len=Math.hypot(sx,sz)||1;
+   vx=sx/len;vz=sz/len;mode=c.side<0?"navmesh-detour-left":"navmesh-detour-right";
+  }else{
+   let side=ud._navMeshSide||1;
+   const left=floorAt(p.x+lx*2,p.z+lz*2),right=floorAt(p.x-lx*2,p.z-lz*2);
+   if(left&&!right)side=1;else if(right&&!left)side=-1;ud._navMeshSide=side;
+   vx=fx*.25+lx*side*.97;vz=fz*.25+lz*side*.97;const len=Math.hypot(vx,vz)||1;vx/=len;vz/=len;mode="navmesh-search-side";
+  }
+ }
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(step>.0001)moveStep(vx*step,vz*step);
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
+ ud._vectorNodeNavigation={active:moved,mode,blockedLOS:!ahead,detouring:!ahead,blocked:!moved};
+ ud._lastKnownPositionNav={mode,steeringX:vx,steeringZ:vz};actor.path=null;
+ return moved;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
