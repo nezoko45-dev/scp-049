@@ -562,30 +562,37 @@ function crossProductLosSteering(actor,p,target,records,radius){
  const seed=Number.isFinite(ud._perlinSteeringSeed)?ud._perlinSteeringSeed:((actor.id||1)*.173);
  ud._perlinSteeringSeed=seed;
  const flow=perlinFieldDirection(p.x,p.z,scale,seed);
- const noiseWeight=.38,goalWeight=.62;
- let vx=goalX*goalWeight+flow.x*noiseWeight,vz=goalZ*goalWeight+flow.z*noiseWeight;
- const cameraGuided=(actor===boss||String(actor.name||'').startsWith('Infected_'));
- let cameraSide=0,guideObstacle=null;
- if(cameraGuided&&camera&&Array.isArray(records)&&records.length){
-  camera.updateMatrixWorld(true);
-  let nearest=null,nearestD=Infinity;
+ let vx=goalX*.62+flow.x*.38,vz=goalZ*.62+flow.z*.38;
+ const targetGuided=(actor===boss||String(actor.name||'').startsWith('Infected_'));
+ let targetSide=0,guideObstacle=null;
+ if(targetGuided&&Array.isArray(records)&&records.length){
+  let nearest=null,nearestD=Infinity,nearestAlong=Infinity;
   for(const o of records){
-   const d=Math.hypot(o.x-p.x,o.z-p.z);
-   if(d<nearestD&&d<6){nearest=o;nearestD=d}
+   if(!o||!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
+   const ox=o.x-p.x,oz=o.z-p.z;
+   const along=ox*goalX+oz*goalZ;
+   const lateral=goalZ*ox-goalX*oz;
+   const d=Math.hypot(ox,oz);
+   if(along>-.25&&along<Math.min(length,7)&&Math.abs(lateral)<Math.max(2.2,(Number(radius)||.4)+1.5)&&d<nearestD){
+    nearest=o;nearestD=d;nearestAlong=along;
+   }
   }
   if(nearest){
-   const rightX=camera.matrixWorld.elements[0],rightZ=camera.matrixWorld.elements[8];
-   const lateral=(nearest.x-camera.position.x)*rightX+(nearest.z-camera.position.z)*rightZ;
-   if(Math.abs(lateral)>.35){
-    cameraSide=lateral>0?1:-1;guideObstacle=nearest;
-    const sideX=goalZ*cameraSide,sideZ=-goalX*cameraSide;
+   const obstacleLateral=goalZ*(nearest.x-p.x)-goalX*(nearest.z-p.z);
+   // Compare the target's lateral position with the obstacle. Detour to the opposite side.
+   const targetLateral=goalZ*(target.x-p.x)-goalX*(target.z-p.z);
+   const relativeTargetSide=targetLateral-obstacleLateral;
+   if(Math.abs(relativeTargetSide)>.08){
+    targetSide=relativeTargetSide>0?-1:1;
+    guideObstacle=nearest;
+    const sideX=goalZ*targetSide,sideZ=-goalX*targetSide;
     vx=goalX*.48+sideX*.52+flow.x*.12;
     vz=goalZ*.48+sideZ*.52+flow.z*.12;
    }
   }
  }
  const len=Math.hypot(vx,vz)||1;
- return {x:vx/len,z:vz/len,blocked:false,side:cameraSide,blocker:guideObstacle,mode:cameraSide?'player-camera-side':'perlin-continuous-flow'};
+ return {x:vx/len,z:vz/len,blocked:false,side:targetSide,blocker:guideObstacle,mode:targetSide?'target-position-side':'perlin-continuous-flow'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
