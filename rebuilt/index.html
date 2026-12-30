@@ -563,7 +563,7 @@ function crossProductLosSteering(actor,p,target,records,radius){
  ud._perlinSteeringSeed=seed;
  const flow=perlinFieldDirection(p.x,p.z,scale,seed);
  let vx=goalX*.62+flow.x*.38,vz=goalZ*.62+flow.z*.38;
- const targetGuided=(actor===boss||String(actor.name||'').startsWith('Infected_'));
+ const targetGuided=true; // Apply target-position obstacle-side steering to survivors, zombies, and SCP-049.
  let targetSide=0,guideObstacle=null;
  if(targetGuided&&Array.isArray(records)&&records.length){
   let nearest=null,nearestD=Infinity,nearestAlong=Infinity;
