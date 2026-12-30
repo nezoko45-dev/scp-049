@@ -563,9 +563,29 @@ function crossProductLosSteering(actor,p,target,records,radius){
  ud._perlinSteeringSeed=seed;
  const flow=perlinFieldDirection(p.x,p.z,scale,seed);
  const noiseWeight=.38,goalWeight=.62;
- const vx=goalX*goalWeight+flow.x*noiseWeight,vz=goalZ*goalWeight+flow.z*noiseWeight;
+ let vx=goalX*goalWeight+flow.x*noiseWeight,vz=goalZ*goalWeight+flow.z*noiseWeight;
+ const cameraGuided=(actor===boss||String(actor.name||'').startsWith('Infected_'));
+ let cameraSide=0,guideObstacle=null;
+ if(cameraGuided&&camera&&Array.isArray(records)&&records.length){
+  camera.updateMatrixWorld(true);
+  let nearest=null,nearestD=Infinity;
+  for(const o of records){
+   const d=Math.hypot(o.x-p.x,o.z-p.z);
+   if(d<nearestD&&d<6){nearest=o;nearestD=d}
+  }
+  if(nearest){
+   const rightX=camera.matrixWorld.elements[0],rightZ=camera.matrixWorld.elements[8];
+   const lateral=(nearest.x-camera.position.x)*rightX+(nearest.z-camera.position.z)*rightZ;
+   if(Math.abs(lateral)>.35){
+    cameraSide=lateral>0?1:-1;guideObstacle=nearest;
+    const sideX=goalZ*cameraSide,sideZ=-goalX*cameraSide;
+    vx=goalX*.48+sideX*.52+flow.x*.12;
+    vz=goalZ*.48+sideZ*.52+flow.z*.12;
+   }
+  }
+ }
  const len=Math.hypot(vx,vz)||1;
- return {x:vx/len,z:vz/len,blocked:false,side:0,blocker:null,mode:'perlin-continuous-flow'};
+ return {x:vx/len,z:vz/len,blocked:false,side:cameraSide,blocker:guideObstacle,mode:cameraSide?'player-camera-side':'perlin-continuous-flow'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
