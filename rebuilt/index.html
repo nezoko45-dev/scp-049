@@ -22,6 +22,7 @@ const errorBox=document.getElementById("error");
 const message=document.getElementById("message");
 const stats=document.getElementById("stats");
 let started=false,ready=false;
+const keys=Object.create(null);
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
  const body=Math.max(.15,Number(radius)||.4),range=5.2;
