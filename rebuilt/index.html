@@ -842,14 +842,31 @@ function setFOVDebug(show){
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
  if(!actor?.position||!target||dt<=0)return false;
- const p=actor.position;
- const moved=sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,(dx,dz)=>{
+ const p=actor.position,beforeX=p.x,beforeZ=p.z;
+ const moveStep=(dx,dz)=>{
   const nx=p.x+dx,nz=p.z+dz;
   if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz;return}
   if(collisionFree(nx,p.z,radius))p.x=nx;
   if(collisionFree(p.x,nz,radius))p.z=nz;
- });
- if(actor?.userData)actor.userData.moving=!!moved;
+ };
+ let moved=sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,moveStep);
+ // Recovery: if tangent blending stalls against a corner, probe nearby clear
+ // directions and take the best step that makes progress toward the target.
+ if(!moved){
+  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+  if(dist>.08){
+   const base=Math.atan2(dz,dx),step=Math.min(Math.max(.12,speed*dt),dist),candidates=[];
+   for(let i=0;i<24;i++){
+    const angle=base+i*(Math.PI*2/24),nx=p.x+Math.cos(angle)*step,nz=p.z+Math.sin(angle)*step;
+    if(!collisionFree(nx,nz,radius))continue;
+    const remaining=Math.hypot(target.x-nx,target.z-nz);
+    candidates.push({x:nx,z:nz,score:dist-remaining-Math.abs(i===0?0:Math.min(i,24-i))*step*.012});
+   }
+   candidates.sort((a,b)=>b.score-a.score);
+   if(candidates.length&&candidates[0].score>0.002){p.x=candidates[0].x;p.z=candidates[0].z;moved=true}
+  }
+ }
+ if(actor?.userData){actor.userData.moving=!!moved;actor.userData._stuckFrames=moved?0:(actor.userData._stuckFrames||0)+1}
  return !!moved;
 }
 // Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
@@ -875,7 +892,22 @@ function setVisual(actor,model,clips,kind,height){
  const idle=actor.actions.idle||actor.actions.walk||actor.actions.other;if(idle){idle.play();actor.currentAction=idle}}
 }
 function actorRoot(name,x,z){const a=new THREE.Group();a.name=name;a.position.set(x,0,z);a.visible=true;a.frustumCulled=false;a.renderOrder=5;a.userData={route:null,moving:false};scene.add(a);return a}
-function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){const a=actorRoot("Survivor_"+(i+1),x,z);a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
+function findSafeSpawn(x,z,radius=.65,exclude=null){
+ const occupied=[...survivors,...zombies,boss,player?.root].filter(a=>a&&a!==exclude&&a.userData?.hp!==0);
+ const clear=(px,pz)=>collisionFree(px,pz,radius)&&occupied.every(a=>Math.hypot(a.position.x-px,a.position.z-pz)>1.35);
+ if(clear(x,z))return {x,z};
+ for(let ring=1;ring<=12;ring++){
+  const distance=ring*1.15;
+  for(let i=0;i<24;i++){
+   const angle=i*Math.PI*2/24,px=x+Math.cos(angle)*distance,pz=z+Math.sin(angle)*distance;
+   if(clear(px,pz))return {x:px,z:pz};
+  }
+ }
+ return {x:x+14,z:z+14};
+}
+function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){
+ const spawn=findSafeSpawn(x,z,.68),a=actorRoot("Survivor_"+(i+1),spawn.x,spawn.z);
+ a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
 const MAX_INFECTED_SPAWNS=8;
 function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?1:0),0);if(living>=MAX_INFECTED_SPAWNS){say("INFECTED SPAWN CAP REACHED ("+MAX_INFECTED_SPAWNS+")",1800);return null}const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
 function selectTarget(actor,pool,now){
