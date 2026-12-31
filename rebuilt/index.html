@@ -35,22 +35,13 @@ let assetRoot=new URL("../",window.location.href);
 let vector3SampleNavMeshRay=null,vector3SampleNavMeshRayOrigin=null,vector3SampleNavMeshDown=null;
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const body=Math.max(.15,Number(radius)||.4),range=5.2;
+ const body=Math.max(.15,Number(radius)||.4),range=8;
  const shapes=shapesOverride||vectorNodeShapes(records||[]);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1;
  const goalX=dx/distance,goalZ=dz/distance;
- const locks=actor.path.momentumSideLocks||(actor.path.momentumSideLocks=new Map());
- let avoidX=0,avoidZ=0,total=0,nearest=null,nearestGap=Infinity,blockedCount=0;
+ const locks=actor.path.tangentSideLocks||(actor.path.tangentSideLocks=new Map());
+ let tangentX=0,tangentZ=0,total=0,nearest=null,nearestGap=Infinity,blockedCount=0;
  const signals=[];
- let velocity=actor.path.momentumVelocity;
- if(!velocity||!Number.isFinite(velocity.x)||!Number.isFinite(velocity.z)){
-  velocity={x:goalX,z:goalZ};actor.path.momentumVelocity=velocity;
- }
- const now=performance.now();
- const dt=actor.path.momentumTime?Math.max(.008,Math.min(.09,(now-actor.path.momentumTime)/1000)):.033;
- actor.path.momentumTime=now;
- const speed=Math.hypot(velocity.x,velocity.z)||1;
- const moveX=velocity.x/speed,moveZ=velocity.z/speed;
  for(const shape of shapes){
   const minX=shape.x-shape.hx,maxX=shape.x+shape.hx,minZ=shape.z-shape.hz,maxZ=shape.z+shape.hz;
   const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
@@ -61,51 +52,45 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   }else if(gap>.0001){nx/=gap;nz/=gap}else continue;
   const clearance=gap-body;
   if(clearance>range)continue;
-  const blocked=vectorNodeSegmentHits(p,target,shape,body*.7);
   const identity=shape.identity||shape.record||shape;
   let lock=locks.get(identity);
   const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
-  let side,tangent;
-  if(lock){side=lock.side;tangent=side>0?tangentA:tangentB}
-  else{
-   const scoreA=tangentA.x*goalX+tangentA.z*goalZ;
-   const scoreB=tangentB.x*goalX+tangentB.z*goalZ;
-   side=scoreA>=scoreB?1:-1;tangent=side>0?tangentA:tangentB;
-   if(blocked){lock={side,x:shape.x,z:shape.z};locks.set(identity,lock)}
+  const scoreA=tangentA.x*goalX+tangentA.z*goalZ;
+  const scoreB=tangentB.x*goalX+tangentB.z*goalZ;
+  if(!lock){
+   const side=scoreA>=scoreB?1:-1;
+   lock={side,x:shape.x,z:shape.z};
+   locks.set(identity,lock);
+  }else if(Math.hypot(p.x-lock.x,p.z-lock.z)>Math.max(10,shape.hx+shape.hz+6)){
+   locks.delete(identity);lock=null;
   }
-  if(lock&&Math.hypot(p.x-lock.x,p.z-lock.z)>Math.max(8,shape.hx+shape.hz+5)){locks.delete(identity);lock=null}
+  const side=lock?lock.side:(scoreA>=scoreB?1:-1);
+  const tangent=side>0?tangentA:tangentB;
   const proximity=Math.max(0,1-Math.max(0,clearance)/range);
-  const closing=Math.max(0,-(moveX*nx+moveZ*nz));
-  const danger=proximity*proximity*(.35+closing*.65);
-  const weight=danger*(blocked?1.35:.72);
-  const tangentWeight=blocked?1:.38;
-  avoidX+=(nx*.9+tangent.x*tangentWeight)*weight;
-  avoidZ+=(nz*.9+tangent.z*tangentWeight)*weight;
+  const weight=proximity*proximity;
+  tangentX+=tangent.x*weight;
+  tangentZ+=tangent.z*weight;
   total+=weight;
+  const blocked=vectorNodeSegmentHits(p,target,shape,body*.7);
   if(blocked)blockedCount++;
   signals.push({x:shape.x,z:shape.z,nx,nz,tx:tangent.x,tz:tangent.z,weight,clearance,blocked,side});
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- for(const [key,lock] of locks)if(Math.hypot(p.x-lock.x,p.z-lock.z)>14)locks.delete(key);
- let desiredX=goalX+avoidX,desiredZ=goalZ+avoidZ;
- const desiredLength=Math.hypot(desiredX,desiredZ)||1;
- desiredX/=desiredLength;desiredZ/=desiredLength;
- // Acceleration-limited steering preserves momentum while allowing obstacles to bend the route.
- const response=1-Math.exp(-(4.8+Math.min(5,total*2.2))*dt);
- let nextX=velocity.x+(desiredX-velocity.x)*response;
- let nextZ=velocity.z+(desiredZ-velocity.z)*response;
- const nextLength=Math.hypot(nextX,nextZ)||1;
- nextX/=nextLength;nextZ/=nextLength;
- velocity.x=nextX;velocity.z=nextZ;
- actor.path.momentumVelocity=velocity;
- actor.path.movementVector=new THREE.Vector3(nextX,0,nextZ);
- actor.path.repulsiveSteering=new THREE.Vector3(avoidX,0,avoidZ);
+ for(const [key,lock] of locks)if(Math.hypot(p.x-lock.x,p.z-lock.z)>16)locks.delete(key);
+ // Blend the target direction with each nearby object's chosen tangent direction.
+ const blend=Math.min(.92,total*.48);
+ let vx=goalX*(1-blend)+tangentX*.72;
+ let vz=goalZ*(1-blend)+tangentZ*.72;
+ const outLength=Math.hypot(vx,vz)||1;
+ vx/=outLength;vz/=outLength;
+ actor.path.movementVector=new THREE.Vector3(vx,0,vz);
+ actor.path.repulsiveSteering=new THREE.Vector3(tangentX,0,tangentZ);
  actor.path.repulsiveStrength=total;
  actor.path.boundarySignals=signals;
  actor.path.wallVectors=signals;
- actor.path.boundarySignalMode='momentum-object-avoidance-v1';
+ actor.path.boundarySignalMode='8-unit-object-tangent-blend';
  actor.path.cornerEscape=null;
- return {x:nextX,z:nextZ,repelX:avoidX,repelZ:avoidZ,repelStrength:total,mode:'momentum-object-avoidance-v1',repulsion:Math.min(1,total),blocker:nearest,centroids:signals.length,wallVectors:signals,signals,blockedCount};
+ return {x:vx,z:vz,repelX:tangentX,repelZ:tangentZ,repelStrength:total,mode:'8-unit-object-tangent-blend',repulsion:Math.min(1,total),blocker:nearest,centroids:signals.length,wallVectors:signals,signals,blockedCount};
 }
 function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
 window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
