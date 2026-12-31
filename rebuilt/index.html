@@ -739,10 +739,31 @@ function navMeshSteering(actor,target,speed,dt,radius,moveStep){
  return {moved,mode};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;const p=actor.position,ud=actor.userData||(actor.userData={}),dist=Math.hypot(target.x-p.x,target.z-p.z);
- if(dist<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,mode:"arrived"};return false}
- const shapes=[],box=new THREE.Box3();for(const object of colliders){if(!object?.visible)continue;object.updateMatrixWorld();box.setFromObject(object);if(box.max.y<.15||box.min.y>2.4)continue;const x=(box.max.x+box.min.x)*.5,z=(box.max.z+box.min.z)*.5,hx=Math.max(.12,(box.max.x-box.min.x)*.5),hz=Math.max(.12,(box.max.z-box.min.z)*.5);if(Math.hypot(x-p.x,z-p.z)<10)shapes.push({x,z,hx,hz,record:object})}
- const f=localVectorFieldSteering(actor,p,target,records,radius,shapes),pathVector=f,step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;if(step>.0001)moveStep(pathVector.x*step,pathVector.z*step);const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(pathVector.x,pathVector.z);ud.isSteering=f.repulsion>.08;ud._vectorNodeNavigation={active:moved,mode:f.mode,isSteering:!!ud.isSteering,repulsion:f.repulsion,blocker:f.blocker?.uuid||null,steeringX:pathVector.x,steeringZ:pathVector.z,blocked:!moved};ud._lastKnownPositionNav={mode:f.mode,steeringX:pathVector.x,steeringZ:pathVector.z};return moved;
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),dist=Math.hypot(target.x-p.x,target.z-p.z);
+ if(dist<.08){ud.isSteering=false;ud._vector3Route=null;ud._vectorNodeNavigation={active:false,mode:"arrived"};return false}
+ const shapes=vectorNodeShapes(records||[]),blocker=vectorNodeFindBlocker(p,target,records||[],radius),routeState=ud._vector3Route;
+ let route=routeState;
+ if(!blocker){
+  route=null;ud._vector3Route=null;
+ }else if(!route||route.blocker!==blocker.identity||Math.hypot(route.targetX-target.x,route.targetZ-target.z)>2||route.nodes.slice(route.index).some(n=>vectorNodePointBlocked(n.x,n.z,shapes,Math.max(.08,radius*.25)))){
+  const preferred=ud._vector3SideLocks?.get(blocker.identity)?.side??null;
+  const built=vectorNodeBuildRoute(p,target,blocker,radius,preferred);
+  if(built){route={blocker:blocker.identity,nodes:[new THREE.Vector3(p.x,p.y,p.z),...built.nodes],index:1,targetX:target.x,targetZ:target.z,side:built.side};ud._vector3Route=route;}
+  else{route=null;ud._vector3Route=null;}
+ }
+ let aim=target,mode="direct-los";
+ if(route){
+  while(route.index<route.nodes.length-1&&Math.hypot(route.nodes[route.index].x-p.x,route.nodes[route.index].z-p.z)<Math.max(.5,radius*1.4))route.index++;
+  aim=route.nodes[route.index];mode="vector3-node-"+route.index;
+  if(route.index===route.nodes.length-1&&Math.hypot(aim.x-p.x,aim.z-p.z)<Math.max(.6,radius*1.5)){ud._vector3Route=null;route=null;aim=target;mode="direct-los";}
+ }
+ const dx=aim.x-p.x,dz=aim.z-p.z,len=Math.hypot(dx,dz)||1,vx=dx/len,vz=dz/len,step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(step>.0001)moveStep(vx*step,vz*step);
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
+ ud.isSteering=!!route;ud._vectorNodeNavigation={active:moved,mode,routeIndex:route?.index??0,nodeCount:route?.nodes.length??0,side:route?.side??0,blocker:blocker?.identity?.uuid||null,steeringX:vx,steeringZ:vz,blocked:!moved};
+ ud._lastKnownPositionNav={mode,steeringX:vx,steeringZ:vz};return moved;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
