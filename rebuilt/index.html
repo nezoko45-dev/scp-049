@@ -23,6 +23,15 @@ const message=document.getElementById("message");
 const stats=document.getElementById("stats");
 let started=false,ready=false;
 const keys=Object.create(null);
+// Shared game state. These are assigned during initialize(), so declare them
+// up front for the strict-mode IIFE.
+let THREE=null,scene=null,camera=null,renderer=null,controls=null,flashlight=null;
+let player=null,boss=null,survivors=[],zombies=[],chunks=new Map(),colliders=[];
+let PointerLockControls=null,GLTFLoader=null,cloneSkeleton=null,shotRay=null,clock=null;
+let paused=false,dead=false,won=false,lastShot=0,lastMessage=0;
+let bossFill=document.getElementById("bossfill");
+let assetRoot=new URL("./",window.location.href);
+let vector3SampleNavMeshRay=null,vector3SampleNavMeshRayOrigin=null,vector3SampleNavMeshDown=null;
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
  const body=Math.max(.15,Number(radius)||.4),range=5.2;
