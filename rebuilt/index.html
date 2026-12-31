@@ -843,31 +843,38 @@ function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map(
 function moveActor(actor,target,speed,dt,radius=.42){
  if(!actor?.position||!target||dt<=0)return false;
  const p=actor.position,beforeX=p.x,beforeZ=p.z;
- const moveStep=(dx,dz)=>{
+ const safeMove=(dx,dz)=>{
+  const length=Math.hypot(dx,dz);if(length<1e-7)return false;
   const nx=p.x+dx,nz=p.z+dz;
-  if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz;return}
-  if(collisionFree(nx,p.z,radius))p.x=nx;
-  if(collisionFree(p.x,nz,radius))p.z=nz;
- };
- let moved=sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,moveStep);
- // Recovery: if tangent blending stalls against a corner, probe nearby clear
- // directions and take the best step that makes progress toward the target.
- if(!moved){
-  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
-  if(dist>.08){
-   const base=Math.atan2(dz,dx),step=Math.min(Math.max(.12,speed*dt),dist),candidates=[];
-   for(let i=0;i<24;i++){
-    const angle=base+i*(Math.PI*2/24),nx=p.x+Math.cos(angle)*step,nz=p.z+Math.sin(angle)*step;
-    if(!collisionFree(nx,nz,radius))continue;
-    const remaining=Math.hypot(target.x-nx,target.z-nz);
-    candidates.push({x:nx,z:nz,score:dist-remaining-Math.abs(i===0?0:Math.min(i,24-i))*step*.012});
-   }
-   candidates.sort((a,b)=>b.score-a.score);
-   if(candidates.length&&candidates[0].score>0.002){p.x=candidates[0].x;p.z=candidates[0].z;moved=true}
+  if(collisionFree(nx,nz,radius)){p.x=nx;p.z=nz;return true}
+  // Never accept a partial axis move that pushes the actor along or into a wall.
+  // Search short, fully collision-free alternatives and score both progress and
+  // alignment with the requested steering vector.
+  const targetDx=target.x-p.x,targetDz=target.z-p.z,targetLen=Math.hypot(targetDx,targetDz)||1;
+  const wantX=dx/length,wantZ=dz/length,step=length;
+  let best=null,bestScore=-Infinity;
+  for(let i=0;i<32;i++){
+   const angle=i*Math.PI*2/32,cx=Math.cos(angle),cz=Math.sin(angle);
+   const tx=p.x+cx*step,tz=p.z+cz*step;
+   if(!collisionFree(tx,tz,radius))continue;
+   const progress=(targetLen-Math.hypot(target.x-tx,target.z-tz))/step;
+   const alignment=cx*wantX+cz*wantZ;
+   const goalAlignment=(cx*targetDx+cz*targetDz)/targetLen;
+   const score=progress*.65+alignment*.25+goalAlignment*.1;
+   if(score>bestScore){bestScore=score;best={x:tx,z:tz}}
   }
+  if(best&&bestScore>-.05){p.x=best.x;p.z=best.z;return true}
+  return false;
+ };
+ const moveStep=(dx,dz)=>{safeMove(dx,dz)};
+ sampleBridgeNavigate(actor,target,speed,dt,scpObstacleRecords(actor,radius),radius,moveStep);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
+ if(actor?.userData){
+  actor.userData.moving=moved;
+  actor.userData._stuckFrames=moved?0:(actor.userData._stuckFrames||0)+1;
+  actor.userData._wallContact=!moved;
  }
- if(actor?.userData){actor.userData.moving=!!moved;actor.userData._stuckFrames=moved?0:(actor.userData._stuckFrames||0)+1}
- return !!moved;
+ return moved;
 }
 // Survivors and infected NPCs use the same FOV-sensor physics steering and collision movement.
 function moveSurvivor(actor,target,speed,dt){return moveActor(actor,target,speed,dt,.4)}
