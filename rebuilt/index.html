@@ -16,6 +16,12 @@
 (function(){
 "use strict";
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
+ actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
+ const soundNow=performance.now();
+ if(soundNow<(actor.path.nextSoundEmitAt||0)&&actor.path.lastSoundSteering){
+  return {...actor.path.lastSoundSteering,events:actor.path.soundEvents||[]};
+ }
+ actor.path.nextSoundEmitAt=soundNow+1750;
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
  // The target emits an attractive radial sound event; obstacles emit repulsive events.
@@ -41,24 +47,6 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   repelStrength+=strength;
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const soundNow=performance.now(),soundLife=1750;
- const soundCache=actor.path.soundEventCache&&typeof actor.path.soundEventCache==='object'?actor.path.soundEventCache:{};
- const liveKeys=new Set();
- for(const event of events){
-  const key=event.kind+':'+event.x.toFixed(2)+':'+event.z.toFixed(2);
-  liveKeys.add(key);event.expiresAt=soundNow+soundLife;soundCache[key]=event;
- }
- for(const [key,event] of Object.entries(soundCache)){
-  if(event.expiresAt<=soundNow){delete soundCache[key];continue}
-  if(liveKeys.has(key)||event.kind!=='obstacle')continue;
-  const fade=(event.expiresAt-soundNow)/soundLife,weight=event.strength*fade;
-  repelX+=event.nx*weight;repelZ+=event.nz*weight;
-  tangentX+=event.tx*weight;tangentZ+=event.tz*weight;
-  repelStrength+=weight;
-  events.push({...event,strength:weight,persistent:true});
- }
- actor.path.soundEventCache=soundCache;
  let outX=tx/targetDistance,outZ=tz/targetDistance;
  // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
  const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
@@ -77,7 +65,10 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path.soundSteering.set(outX,0,outZ);
  actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
  actor.path.repulsiveStrength=repelStrength;
- return{x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+ const soundResult={x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+ actor.path.soundEvents=events;
+ actor.path.lastSoundSteering=soundResult;
+ return soundResult;
 }function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
 window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
 window.addEventListener("unhandledrejection",e=>{if(!started)showError(e.reason)});
