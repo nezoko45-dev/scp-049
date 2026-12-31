@@ -17,59 +17,70 @@
 "use strict";
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const soundNow=performance.now();
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
- const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
- // Target attraction remains continuous; only world objects emit timed radial sound pulses.
- let repelX=0,repelZ=0,repelStrength=0,tangentX=0,tangentZ=0,nearest=null,nearestGap=Infinity;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1,goalX=dx/distance,goalZ=dz/distance;
+ const locks=actor.path.boundaryLocks||(actor.path.boundaryLocks=new Map());
+ let signalX=0,signalZ=0,normalX=0,normalZ=0,totalWeight=0,nearest=null,nearestGap=Infinity;
+ const signals=[];
  for(const shape of shapes){
-  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
-  const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
-  let ax=p.x-qx,az=p.z-qz,gap=Math.hypot(ax,az);
-  if(gap<.0001){ax=p.x-shape.x;az=p.z-shape.z;gap=Math.hypot(ax,az)||1}
-  const clearance=Math.max(0,gap-body),range=5.2;
-  const emitterKey=[shape.x,shape.z,shape.hx,shape.hz].map(v=>Number(v).toFixed(2)).join(':');
-  const emitters=window.__radialObjectSoundEmitters||(window.__radialObjectSoundEmitters=new Map());
-  let emitter=emitters.get(emitterKey);
-  if(!emitter||soundNow-emitter.lastEmitAt>=1750){
-   emitter={lastEmitAt:soundNow};
-   emitters.set(emitterKey,emitter);
+  const minX=shape.x-shape.hx,maxX=shape.x+shape.hx,minZ=shape.z-shape.hz,maxZ=shape.z+shape.hz;
+  const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
+  let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz),inside=p.x>=minX&&p.x<=maxX&&p.z>=minZ&&p.z<=maxZ;
+  if(inside){
+   const sides=[{d:p.x-minX,nx:-1,nz:0},{d:maxX-p.x,nx:1,nz:0},{d:p.z-minZ,nx:0,nz:-1},{d:maxZ-p.z,nx:0,nz:1}].sort((a,b)=>a.d-b.d);
+   nx=sides[0].nx;nz=sides[0].nz;gap=-sides[0].d;
+  }else if(gap>.0001){nx/=gap;nz/=gap}else{continue}
+  const clearance=gap-body,range=3.6;
+  if(clearance>range)continue;
+  const rx=shape.x-p.x,rz=shape.z-p.z;
+  const along=rx*goalX+rz*goalZ,side=rx*(-goalZ)+rz*goalX;
+  const halfForward=Math.abs(goalX)*shape.hx+Math.abs(goalZ)*shape.hz;
+  const halfSide=Math.abs(goalZ)*shape.hx+Math.abs(goalX)*shape.hz;
+  const lineBlocked=along>=-halfForward-body&&along<=distance+halfForward+body&&Math.abs(side)<=halfSide+body;
+  const identity=shape.identity||shape.record||shape;
+  let lock=locks.get(identity);
+  if(!lineBlocked&&lock){
+   const passed=(p.x-lock.x)*lock.goalX+(p.z-lock.z)*lock.goalZ>lock.halfForward+body+.8;
+   if(passed||clearance>range*.8){locks.delete(identity);lock=null}
   }
-  const pulseAge=soundNow-emitter.lastEmitAt;
-  if(clearance>=range||pulseAge>=1750)continue;
-  const strength=Math.pow(1-clearance/range,2)*(1-pulseAge/1750);
-  const nx=ax/gap,nz=az/gap;
-  let txWall=-nz,tzWall=nx;
-  if(txWall*tx+tzWall*tz<0){txWall=-txWall;tzWall=-tzWall}
-  // The object emits one radial pulse every 1.75 seconds; NPCs only listen and steer.
-  events.push({x:shape.x,z:shape.z,range,strength,kind:'obstacle',nx,nz,tx:txWall,tz:tzWall,emittedAt:emitter.lastEmitAt});
-  repelX+=nx*strength;repelZ+=nz*strength;
-  const tangentWeight=strength*Math.max(0,1-clearance/range);
-  tangentX+=txWall*tangentWeight;tangentZ+=tzWall*tangentWeight;
-  repelStrength+=strength;
+  // A wall signal points along its boundary. The chosen side is held until
+  // the NPC has passed the obstacle, so the tangent cannot flip every frame.
+  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
+  let tangent,sideSign;
+  if(lock){sideSign=lock.side;tangent=sideSign>0?tangentA:tangentB}
+  else{
+   const scoreA=tangentA.x*goalX+tangentA.z*goalZ,scoreB=tangentB.x*goalX+tangentB.z*goalZ;
+   sideSign=scoreA>=scoreB?1:-1;tangent=sideSign>0?tangentA:tangentB;
+   if(lineBlocked)locks.set(identity,{side:sideSign,x:shape.x,z:shape.z,halfForward,goalX,goalZ});
+  }
+  const proximity=Math.max(0,1-Math.max(0,clearance)/range);
+  const weight=proximity*proximity*(lineBlocked?1.35:.55);
+  signalX+=tangent.x*weight;signalZ+=tangent.z*weight;
+  normalX+=nx*weight;normalZ+=nz*weight;totalWeight+=weight;
+  signals.push({x:shape.x,z:shape.z,tx:tangent.x,tz:tangent.z,nx,nz,weight,clearance,blocked:lineBlocked,side:sideSign});
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- let outX=tx/targetDistance,outZ=tz/targetDistance;
- // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
- const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
- const obstacleMix=Math.min(.9,repelStrength*.28);
- if(repelStrength>0){
-  outX=outX*(1-obstacleMix)+(repelX/repelLen)*obstacleMix;
-  outZ=outZ*(1-obstacleMix)+(repelZ/repelLen)*obstacleMix;
-  const tangentMix=Math.min(.72,repelStrength*.24);
-  outX=outX*(1-tangentMix)+(tangentX/tangentLen)*tangentMix;
-  outZ=outZ*(1-tangentMix)+(tangentZ/tangentLen)*tangentMix;
+ // Remove stale locks for obstacles that have left the local sensor radius.
+ for(const [key,lock] of locks){
+  if(Math.hypot(p.x-lock.x,p.z-lock.z)>10)locks.delete(key);
+ }
+ let outX=goalX,outZ=goalZ;
+ if(totalWeight>0){
+  const tangentLen=Math.hypot(signalX,signalZ)||1,normalLen=Math.hypot(normalX,normalZ)||1;
+  const tangentMix=Math.min(.78,totalWeight*.48);
+  outX=goalX*(1-tangentMix)+(signalX/tangentLen)*tangentMix;
+  outZ=goalZ*(1-tangentMix)+(signalZ/tangentLen)*tangentMix;
+  const pushMix=Math.min(.24,totalWeight*.12);
+  outX=outX*(1-pushMix)+(normalX/normalLen)*pushMix;
+  outZ=outZ*(1-pushMix)+(normalZ/normalLen)*pushMix;
  }
  const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
- actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- actor.path.soundEvents=events;
- if(!actor.path.soundSteering||!actor.path.soundSteering.isVector3)actor.path.soundSteering=new THREE.Vector3();
- actor.path.soundSteering.set(outX,0,outZ);
- actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
- actor.path.repulsiveStrength=repelStrength;
- const soundResult={x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
- actor.path.soundEvents=events;
- return soundResult;
+ actor.path.boundarySignals=signals;
+ actor.path.wallVectors=signals;
+ actor.path.movementVector=new THREE.Vector3(outX,0,outZ);
+ actor.path.repulsiveSteering=actor.path.movementVector.clone().sub(new THREE.Vector3(goalX,0,goalZ));
+ actor.path.repulsiveStrength=totalWeight;
+ return {x:outX,z:outZ,repelX:normalX,repelZ:normalZ,repelStrength:totalWeight,mode:'boundary-direction-signals',repulsion:Math.min(1,totalWeight),blocker:nearest,centroids:signals.length,wallVectors:signals,signals};
 }function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
 window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
 window.addEventListener("unhandledrejection",e=>{if(!started)showError(e.reason)});
