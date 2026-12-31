@@ -30,7 +30,8 @@ let player=null,boss=null,survivors=[],zombies=[],chunks=new Map(),colliders=[];
 let PointerLockControls=null,GLTFLoader=null,cloneSkeleton=null,shotRay=null,clock=null;
 let paused=false,dead=false,won=false,lastShot=0,lastMessage=0;
 let bossFill=document.getElementById("bossfill");
-let assetRoot=new URL("./",window.location.href);
+// The rebuilt page lives one directory below the repository root; GLB assets are stored at the root.
+let assetRoot=new URL("../",window.location.href);
 let vector3SampleNavMeshRay=null,vector3SampleNavMeshRayOrigin=null,vector3SampleNavMeshDown=null;
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
