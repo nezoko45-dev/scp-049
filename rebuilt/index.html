@@ -277,7 +277,7 @@ function vectorNodeUpdateSideLocks(actor,p,target,records,radius){
 function vectorNodeBuildField(actor,target,records,radius){
  const p=actor.position,shapes=vectorNodeShapes(records),margin=5;
  const span=Math.max(Math.abs(target.x-p.x)+margin*2,Math.abs(target.z-p.z)+margin*2);
- const spacing=actor.userData?._vectorNodeGridSpacing||(actor.userData._vectorNodeGridSpacing=Math.max(2.8,span/16));
+ const ud=actor.userData||(actor.userData={}),spacing=ud._vectorNodeGridSpacing||(ud._vectorNodeGridSpacing=Math.max(2.8,span/16));
  const minX=Math.floor((Math.min(p.x,target.x)-margin)/spacing)*spacing,maxX=Math.ceil((Math.max(p.x,target.x)+margin)/spacing)*spacing;
  const minZ=Math.floor((Math.min(p.z,target.z)-margin)/spacing)*spacing,maxZ=Math.ceil((Math.max(p.z,target.z)+margin)/spacing)*spacing;
  const cols=Math.max(2,Math.min(18,Math.round((maxX-minX)/spacing)+1)),rows=Math.max(2,Math.min(18,Math.round((maxZ-minZ)/spacing)+1)),nodes=[];
