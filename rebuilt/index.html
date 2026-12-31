@@ -394,7 +394,7 @@ function clearVectorNodeActor(actor){
 }
 
 
-let vector3SampleNavMeshRay,vector3SampleNavMeshRayOrigin,vector3SampleNavMeshDown;
+// Raycaster state is declared with the shared game state above.
 function vector3SampleNavMeshFloorPoint(x,z,actor,floors){
  const p=actor.position,ray=vector3SampleNavMeshRay||(vector3SampleNavMeshRay=new THREE.Raycaster());
  const origin=vector3SampleNavMeshRayOrigin||(vector3SampleNavMeshRayOrigin=new THREE.Vector3());
