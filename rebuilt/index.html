@@ -670,54 +670,64 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.08){ud._vectorNodeNavigation={active:false,mode:"arrived"};actor.path=null;return false}
+ if(dist<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,mode:"arrived"};actor.path=null;return false}
  const gx=dx/dist,gz=dz/dist;
- // Ray 1: look from the NPC toward its target and find the first wall in the way.
+ // Ray 1: detect the nearest wall between the NPC and its target.
  const ray=navmeshRaycaster||(navmeshRaycaster=new THREE.Raycaster());
  const origin=new THREE.Vector3(p.x,p.y+1.0,p.z);
  ray.near=0;ray.far=Math.min(12,dist);
  ray.set(origin,new THREE.Vector3(gx,0,gz));
  const targetHit=ray.intersectObjects(colliders,false).find(h=>h.object?.visible&&h.distance>.12);
- let vx=gx,vz=gz,mode="target-ray";
- let tangentWeight=0,tangentHit=null;
+ let vx=gx,vz=gz,mode="target-ray",tangentWeight=0,tangentHit=null;
  if(targetHit){
+  const blockerId=targetHit.object.uuid;
+  if(ud._twoRayBlocker!==blockerId){
+   ud._twoRayBlocker=blockerId;
+   ud._twoRaySide=1;
+   ud.isSteering=false;
+  }
+  // isSteering remains true for the whole wall-avoidance episode. Do not
+  // alternate sides every frame; only change sides if the opposite tangent
+  // is demonstrably clearer than the currently locked side.
+  ud.isSteering=true;
   const normal=targetHit.face?targetHit.face.normal.clone().transformDirection(targetHit.object.matrixWorld):new THREE.Vector3(-gx,0,-gz);
   normal.y=0;
   if(normal.lengthSq()<1e-6)normal.set(-gx,0,-gz);
   normal.normalize();
-  // A wall tangent is perpendicular to its horizontal normal. Keep the chosen
-  // side stable while this wall remains the active blocker to prevent oscillation.
   let tx=-normal.z,tz=normal.x;
-  const towardGoal=tx*gx+tz*gz;
-  if(towardGoal<0){tx=-tx;tz=-tz}
-  const blockerId=targetHit.object.uuid;
-  if(ud._twoRayBlocker!==blockerId){ud._twoRayBlocker=blockerId;ud._twoRaySide=1}
+  if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}
   if(ud._twoRaySide===-1){tx=-tx;tz=-tz}
-  // Ray 2: probe along the wall tangent for nearby clearance.
   const tangentOrigin=new THREE.Vector3(p.x+gx*.38,p.y+1.0,p.z+gz*.38);
-  ray.far=Math.max(2.2,Math.min(5.5,targetHit.distance+2.4));
+  const tangentFar=Math.max(2.2,Math.min(5.5,targetHit.distance+2.4));
+  ray.near=0;ray.far=tangentFar;
   ray.set(tangentOrigin,new THREE.Vector3(tx,0,tz));
   tangentHit=ray.intersectObjects(colliders,false).find(h=>h.object?.visible&&h.distance>.15)||null;
   if(tangentHit){
-   ud._twoRaySide*=-1;tx=-tx;tz=-tz;
-   ray.set(tangentOrigin,new THREE.Vector3(tx,0,tz));
-   tangentHit=ray.intersectObjects(colliders,false).find(h=>h.object?.visible&&h.distance>.15)||null;
+   const altX=-tx,altZ=-tz;
+   ray.set(tangentOrigin,new THREE.Vector3(altX,0,altZ));
+   const alternateHit=ray.intersectObjects(colliders,false).find(h=>h.object?.visible&&h.distance>.15)||null;
+   if(!alternateHit){
+    ud._twoRaySide*=-1;
+    tx=altX;tz=altZ;tangentHit=null;
+   }
   }
-  const clearance=tangentHit?Math.max(0,tangentHit.distance-r):Math.max(0,ray.far-r);
+  const clearance=tangentHit?Math.max(0,tangentHit.distance-r):Math.max(0,tangentFar-r);
   const proximity=Math.max(0,1-targetHit.distance/7);
   tangentWeight=Math.min(.88,proximity*(.48+.4*Math.min(1,clearance/3)));
   vx=gx*(1-tangentWeight)+tx*tangentWeight;
   vz=gz*(1-tangentWeight)+tz*tangentWeight;
   mode="two-ray-tangent";
  }else{
-  ud._twoRayBlocker=null;ud._twoRaySide=1;
+  ud.isSteering=false;
+  ud._twoRayBlocker=null;
+  ud._twoRaySide=1;
  }
  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
  const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(vx*step,vz*step);
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
- ud._vectorNodeNavigation={active:moved,mode,targetRayHit:!!targetHit,tangentRayHit:!!tangentHit,tangentWeight,steeringX:vx,steeringZ:vz,blocked:!moved};
+ ud._vectorNodeNavigation={active:moved,mode,isSteering:!!ud.isSteering,targetRayHit:!!targetHit,tangentRayHit:!!tangentHit,tangentWeight,steeringX:vx,steeringZ:vz,blocked:!moved};
  ud._lastKnownPositionNav={mode,steeringX:vx,steeringZ:vz};actor.path=null;
  return moved;
 }
