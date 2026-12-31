@@ -352,7 +352,7 @@ function clearVectorNodeActor(actor){
    child.traverse?.(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}});
   }
   window.__vectorNodeDebugAt=0;
-  if(window.__fovShow)drawSampleBridgeDebug();
+  drawSampleBridgeDebug();
  }
 }
 
@@ -703,7 +703,8 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
- if(!window.__fovShow)return;
+ // Keep the indicator geometry synchronized even while hidden so stale
+ // wedges are disposed when actors move, despawn, or lose sensor data.
  let group=window.__fovPlaneIndicatorGroup;
  if(!group){group=new THREE.Group();group.name="FOV plane indicators";scene.add(group);window.__fovPlaneIndicatorGroup=group;}
  while(group.children.length){
@@ -746,8 +747,8 @@ function drawSampleBridgeDebug(){
    }
   }
  }
- group.visible=true;
-}
+ group.visible=!!window.__fovShow;
+ }
 function setFOVDebug(show){
  window.__fovShow=!!show;
  const group=window.__sampleBridgeDebugGroup;if(group)group.visible=!!show;
@@ -939,7 +940,7 @@ let lastFrame=performance.now();function frame(){
   stats.textContent="HP "+Math.ceil(player.hp)+" · STAMINA "+Math.floor(player.stamina)+" · SURVIVORS "+survivors.filter(s=>s.userData.hp>0).length+" · INFECTED "+zombies.length;
   if(now>lastMessage)message.textContent="";
  }
- if(window.__fovShow)drawSampleBridgeDebug();
+ drawSampleBridgeDebug();
  renderer.render(scene,camera);
 }
 let lastZombieWave=performance.now(),scpTemplate=null,zombieTemplate=null,scpClips=[],zombieClips=[];
