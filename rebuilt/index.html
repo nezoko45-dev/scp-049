@@ -722,7 +722,7 @@ function drawSampleBridgeDebug(){
  let group=window.__vector3FloorNavDebugGroup;
  if(!group){group=new THREE.Group();group.name="Vector3 navigation field gizmos";group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;}
  while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);if(child.geometry)child.geometry.dispose();if(child.material)child.material.dispose();}
- const nodePositions=[],arrowPoints=[],targetPositions=[],actorPositions=[];
+ const nodePositions=[],targetPositions=[],actorPositions=[];
  scene.traverse(actor=>{
   if(actor===group||!actor.userData)return;
   const field=actor.userData._vectorNodeField;
@@ -731,16 +731,14 @@ function drawSampleBridgeDebug(){
   for(const node of field.nodes){
    if(!Number.isFinite(node.x)||!Number.isFinite(node.z))continue;
    const point=new THREE.Vector3(node.x,y,node.z);nodePositions.push(point);
-   if(Number.isFinite(node.dx)&&Number.isFinite(node.dz)){
-    arrowPoints.push(point.clone(),new THREE.Vector3(node.x+node.dx*.7,y+.015,node.z+node.dz*.7));
-   }
+
   }
   if(Number.isFinite(field.targetX)&&Number.isFinite(field.targetZ))targetPositions.push(new THREE.Vector3(field.targetX,y+.12,field.targetZ));
   actorPositions.push(new THREE.Vector3(actor.position.x,y+.08,actor.position.z));
  });
  const addPoints=(name,positions,color,size)=>{if(!positions.length)return;const geometry=new THREE.BufferGeometry().setFromPoints(positions);const material=new THREE.PointsMaterial({color,size,sizeAttenuation:true,depthTest:false});const points=new THREE.Points(geometry,material);points.name=name;points.renderOrder=40;group.add(points);};
- addPoints("Walkable Vector3 navigation nodes",nodePositions,0x43d9ff,.15);
- if(arrowPoints.length){const geometry=new THREE.BufferGeometry().setFromPoints(arrowPoints);const material=new THREE.LineBasicMaterial({color:0x43d9ff,transparent:true,opacity:.75,depthTest:false});const lines=new THREE.LineSegments(geometry,material);lines.name="Node direction vectors";lines.renderOrder=41;group.add(lines);}
+ addPoints("World position navigation nodes",nodePositions,0x43d9ff,.19);
+
  addPoints("NPC navigation targets",targetPositions,0x8cff78,.4);
  addPoints("NPC field origins",actorPositions,0xffb347,.28);
  group.visible=true;
