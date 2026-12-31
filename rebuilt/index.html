@@ -663,10 +663,11 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   field.signature=signature;
   ud._vectorNodeField=field;
  }
- let direction=vectorNodeFieldDirection(field,p,target);
- if(!direction){
-  const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
-  direction={x:dx/len,z:dz/len,nearbyNodes:0};
+ let direction=vectorNodeFieldDirection(field,p,target,actor,dt);
+ if(!direction||!direction.waypoint){
+  ud.isSteering=false;
+  ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:0,blocked:true};
+  return false;
  }
  const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(direction.x*step,direction.z*step);
