@@ -327,9 +327,9 @@ function vectorNodeBuildField(actor,target,records,radius){
    x=x*.82+ox*.18;z=z*.82+oz*.18;len=Math.hypot(x,z)||1;x/=len;z/=len;
   }
   ud._vectorNodeFovAngle=best.angle;
-  ud._vectorNodeFovPlane={angle:best.angle,openness:best.openness,clearRays:best.clearRays,totalRays:samples.length,range,mode:"multi-plane-free-space"};
+  ud._vectorNodeFovPlane={angle:best.angle,openness:best.openness,clearRays:best.clearRays,totalRays:samples.length,range,mode:"multi-plane-free-space",candidates};
  }
- return {x,z,nearbyNodes:best.clearRays,waypoint:{x:p.x+x*range*.65,z:p.z+z*range*.65},fovPlane:best};
+ return {x,z,nearbyNodes:best.clearRays,waypoint:{x:p.x+x*range*.65,z:p.z+z*range*.65},fovPlane:best,candidates};
 }
 function vectorNodeFieldDirection(field,p,target,actor,dt){
  return vectorNodeFovPlaneDirection(field,p,target,actor,dt);
@@ -704,28 +704,35 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
- let group=window.__vector3FloorNavDebugGroup;
- if(!group){group=new THREE.Group();group.name="Vector3 navigation field gizmos";group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;}
- while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);if(child.geometry)child.geometry.dispose();if(child.material)child.material.dispose();}
- const nodePositions=[],targetPositions=[],actorPositions=[];
- scene.traverse(actor=>{
-  if(actor===group||!actor.userData)return;
-  const field=actor.userData._vectorNodeField;
-  if(!field?.nodes?.length)return;
-  const y=(Number.isFinite(actor.position?.y)?actor.position.y:0)+.2;
-  for(const node of field.nodes){
-   if(!Number.isFinite(node.x)||!Number.isFinite(node.z))continue;
-   const point=new THREE.Vector3(node.x,y,node.z);nodePositions.push(point);
-
+ let group=window.__vector3FloorNavDebugGroup||window.__sampleBridgeDebugGroup;
+ if(!group){group=new THREE.Group();group.name="FOV free-space plane indicators";group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;window.__sampleBridgeDebugGroup=group;}
+ while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
+ const actors=window.__vectorNodeActors||window.__sampleNavActors||[];
+ for(const actor of actors){
+  const data=actor?.userData,info=data?._vectorNodeFovPlane,p=actor?.position;
+  if(!info?.candidates?.length||!p)continue;
+  const y=(Number.isFinite(p.y)?p.y:0)+.16,range=info.range||8;
+  for(const candidate of info.candidates){
+   const a=candidate.angle*Math.PI/180,half=7.5*Math.PI/180;
+   const fx=candidate.x,fz=candidate.z;
+   const left=a-half,right=a+half;
+   const rotate=(q)=>({x:fx*Math.cos(q)-fz*Math.sin(q),z:fx*Math.sin(q)+fz*Math.cos(q)});
+   const l=rotate(-half),r=rotate(half),reach=range*Math.max(.12,Math.min(1,candidate.openness/range));
+   const verts=new Float32Array([p.x,y,p.z,p.x+l.x*reach,y,p.z+l.z*reach,p.x+r.x*reach,y,p.z+r.z*reach]);
+   const geometry=new THREE.BufferGeometry();geometry.setAttribute("position",new THREE.BufferAttribute(verts,3));geometry.computeVertexNormals();
+   const ratio=Math.max(0,Math.min(1,candidate.openness/range));
+   const material=new THREE.MeshBasicMaterial({color:ratio>.8?0x55ff99:ratio>.45?0xffc857:0xff657a,transparent:true,opacity:.12+.22*ratio,side:THREE.DoubleSide,depthWrite:false});
+   const plane=new THREE.Mesh(geometry,material);plane.name="FOV plane "+candidate.angle+"deg";plane.renderOrder=40;group.add(plane);
+   const edgeGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p.x,y+.015,p.z),new THREE.Vector3(p.x+l.x*reach,y+.015,p.z+l.z*reach),new THREE.Vector3(p.x+r.x*reach,y+.015,p.z+r.z*reach),new THREE.Vector3(p.x,y+.015,p.z)]);
+   const edge=new THREE.Line(edgeGeometry,new THREE.LineBasicMaterial({color:ratio>.8?0x55ff99:ratio>.45?0xffc857:0xff657a,transparent:true,opacity:.8,depthTest:false}));
+   edge.renderOrder=41;group.add(edge);
+   if(candidate.angle===info.angle){
+    const tip=new THREE.Vector3(p.x+fx*reach,y+.04,p.z+fz*reach);
+    const marker=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false}));
+    marker.position.copy(tip);marker.renderOrder=42;group.add(marker);
+   }
   }
-  if(Number.isFinite(field.targetX)&&Number.isFinite(field.targetZ))targetPositions.push(new THREE.Vector3(field.targetX,y+.12,field.targetZ));
-  actorPositions.push(new THREE.Vector3(actor.position.x,y+.08,actor.position.z));
- });
- const addPoints=(name,positions,color,size)=>{if(!positions.length)return;const geometry=new THREE.BufferGeometry().setFromPoints(positions);const material=new THREE.PointsMaterial({color,size,sizeAttenuation:true,depthTest:false});const points=new THREE.Points(geometry,material);points.name=name;points.renderOrder=40;group.add(points);};
- addPoints("World position navigation nodes",nodePositions,0x43d9ff,.19);
-
- addPoints("NPC navigation targets",targetPositions,0x8cff78,.4);
- addPoints("NPC field origins",actorPositions,0xffb347,.28);
+ }
  group.visible=true;
 }
 function setFOVDebug(show){
