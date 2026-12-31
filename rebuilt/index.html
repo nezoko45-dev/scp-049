@@ -15,6 +15,13 @@
 <script>
 (function(){
 "use strict";
+const menu=document.getElementById("menu");
+const button=document.getElementById("start");
+const status=document.getElementById("status");
+const errorBox=document.getElementById("error");
+const message=document.getElementById("message");
+const stats=document.getElementById("stats");
+let started=false,ready=false;
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
  const body=Math.max(.15,Number(radius)||.4),range=5.2;
