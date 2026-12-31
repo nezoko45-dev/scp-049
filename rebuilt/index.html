@@ -883,12 +883,12 @@ function setVisual(actor,model,clips,kind,height){
  if(model){const b=new THREE.Box3().setFromObject(visual),size=b.getSize(new THREE.Vector3()),h=Math.max(.01,size.y);visual.scale.setScalar(height/h);const scaled=new THREE.Box3().setFromObject(visual);visual.position.y=-scaled.min.y}
  else visual.position.y=0;
  visual.traverse(o=>{if(o.isMesh){o.castShadow=false;o.frustumCulled=true}});
- actor.add(visual);actor.visual=visual;
+ visual.visible=true;visual.frustumCulled=false;visual.traverse(o=>{o.visible=true;if(o.isMesh){o.castShadow=false;o.frustumCulled=false}});actor.visible=true;actor.frustumCulled=false;actor.add(visual);actor.visual=visual;
  actor.mixer=null;actor.actions={};
  if(clips?.length){actor.mixer=new THREE.AnimationMixer(visual);for(const c of clips){const action=actor.mixer.clipAction(c),name=(c.name||"").toLowerCase();actor.actions[/walk|run|move/.test(name)?"walk":/attack|bite|hit|melee/.test(name)?"attack":/idle|stand/.test(name)?"idle":"other"]=action}
  const idle=actor.actions.idle||actor.actions.walk||actor.actions.other;if(idle){idle.play();actor.currentAction=idle}}
 }
-function actorRoot(name,x,z){const a=new THREE.Group();a.name=name;a.position.set(x,0,z);a.userData={route:null,moving:false};scene.add(a);return a}
+function actorRoot(name,x,z){const a=new THREE.Group();a.name=name;a.position.set(x,0,z);a.visible=true;a.frustumCulled=false;a.renderOrder=5;a.userData={route:null,moving:false};scene.add(a);return a}
 function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){const a=actorRoot("Survivor_"+(i+1),x,z);a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
 const MAX_INFECTED_SPAWNS=8;
 function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?1:0),0);if(living>=MAX_INFECTED_SPAWNS){say("INFECTED SPAWN CAP REACHED ("+MAX_INFECTED_SPAWNS+")",1800);return null}const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
@@ -976,7 +976,7 @@ function updateNPCs(dt,now){
    else{z.userData.moving=false;z.userData.attacking=true;if(now-z.userData.lastAttack>1050){z.userData.lastAttack=now;if(target===player.root){player.hp=Math.max(0,player.hp-9);if(!player.infectionStartedAt){player.infectionStartedAt=now;say("YOU ARE INFECTED — TURNING IN 5 SECONDS",2200)}}else{if(!target.userData.infectionStartedAt){target.userData.infectionStartedAt=now;say("SURVIVOR INFECTED — TURNING IN 5 SECONDS",2200)}target.userData.hp=Math.max(0,target.userData.hp-12)}}}
   }
  }
- for(const a of [boss,...survivors,...zombies])updateActorAnimation(a,dt);
+ for(const a of [boss,...survivors,...zombies]){if(a&&!a.parent)scene.add(a);if(a){a.visible=true;if(a.visual)a.visual.visible=true;updateActorAnimation(a,dt)}}
  zombies=zombies.filter(z=>{if(z.userData.hp<=0){scene.remove(z);return false}return true});
 }
 function meleeAttack(){
