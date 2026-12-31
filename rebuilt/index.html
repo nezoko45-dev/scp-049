@@ -438,13 +438,13 @@ function vector3FlatNavPlaneGet(){
    a.fromBufferAttribute(pos,ia).applyMatrix4(o.matrixWorld);b.fromBufferAttribute(pos,ib).applyMatrix4(o.matrixWorld);c.fromBufferAttribute(pos,ic).applyMatrix4(o.matrixWorld);
    normal.subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a)).normalize();
    if(normal.y<.55)continue;
-   positions.push(a.x,0,a.z,b.x,0,b.z,c.x,0,c.z);
+   positions.push(a.x,.035,a.z,b.x,.035,b.z,c.x,.035,c.z);
   }
  });
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
- if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.32,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
+ if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
  else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
- cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.32;cache.mesh.visible=true;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
+ cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.48;cache.mesh.visible=true;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
 }
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position;
@@ -922,6 +922,8 @@ function meleeAttack(){
 }
 function resize(){if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
 let lastFrame=performance.now();function frame(){
+ vector3FlatNavPlaneGet(); // keep the continuous blue ground mask generated as the world streams
+
  requestAnimationFrame(frame);if(!renderer)return;
  const now=performance.now();if(now-lastFrame<1000/30)return;lastFrame=now;
  const dt=Math.min(.05,clock.getDelta());
