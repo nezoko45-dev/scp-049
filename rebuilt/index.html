@@ -1012,7 +1012,7 @@ window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
 })();
 
-window.addEventListener("keydown",e=>{if(e.code==="KeyG"&&!e.repeat){window.__repulsionGizmosVisible=!window.__repulsionGizmosVisible;if(scene)for(const root of scene.children){if(root?.name==="NPC_Repulsion_Vector_Gizmos")root.visible=window.__repulsionGizmosVisible;for(const child of root?.children||[])if(child?.name==="NPC_Repulsion_Vector_Gizmos")child.visible=window.__repulsionGizmosVisible;}}});
+// Removed obsolete repulsion-gizmo listener; it referenced the private scene outside the game IIFE.
 </script>
 </body>
 </html>
