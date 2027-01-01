@@ -191,10 +191,27 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  path._projectedObjectDistance=projectedObjectDistance;
  path._projectedObject=projectedObject?.record?.key||projectedObject?.record?.name||null;
  updateRepulsionVectorGizmo(actor,p,target,steering);
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
- if(step>.0001)moveStep(steering.x*step,steering.z*step);
+ // Animate movement along a short Catmull-Rom spline using elapsed frame time.
+ const travelSpeed=Math.max(0,Number(speed)||0),bx=p.x,bz=p.z;
+ let trail=path.splineTrail;
+ const trailMode=steering.mode|| (path.isSteering?"obstacle-avoidance":"target-navigation");
+ if(!trail||trail.mode!==trailMode||trail.progress>=1||trail.replanTimer<=0){
+  const endDistance=Math.max(2.4,Math.min(5.5,travelSpeed*1.15));
+  const start=new THREE.Vector3(p.x,p.y,p.z);
+  const end=new THREE.Vector3(p.x+steering.x*endDistance,p.y,p.z+steering.z*endDistance);
+  const bend=new THREE.Vector3(p.x+steering.x*endDistance*.48,p.y,p.z+steering.z*endDistance*.48);
+  const curve=new THREE.CatmullRomCurve3([start,bend,end],false,"centripetal");
+  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),mode:trailMode,replanTimer:.55,previous:curve.getPointAt(0)};
+ }
+ trail.replanTimer-=dt;
+ const previous=trail.previous||trail.curve.getPointAt(trail.progress);
+ trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
+ const next=trail.curve.getPointAt(trail.progress);
+ const sx=next.x-previous.x,sz=next.z-previous.z;
+ if(Math.hypot(sx,sz)>.0001)moveStep(sx,sz);
+ trail.previous=next.clone();
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
- if(actor.rotation)actor.rotation.y=Math.atan2(steering.x,steering.z);
+ if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  ud.isSteering=path.isSteering;
  ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",hasLOS,directionLocked:!!path.isSteering,targetInView:!!targetInView,projectedObjectDistance:Number.isFinite(path._projectedObjectDistance)?path._projectedObjectDistance:null,projectedObject:path._projectedObject||null,repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
  ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
