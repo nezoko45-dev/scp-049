@@ -163,6 +163,16 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  // Progress is driven by dt from the game's requestAnimationFrame update loop.
  trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
+ // Draw the live spline path only while trail debug gizmos are enabled.
+ let trailLine=ud._splineTrailGizmo;
+ if(window.__repulsionGizmosVisible){
+  const drawPoints=trail.curve.getPoints(48);
+  if(!trailLine){
+   trailLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints(drawPoints),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
+   trailLine.name="NPC_Trail_Gizmos";trailLine.frustumCulled=false;trailLine.renderOrder=3;ud._splineTrailGizmo=trailLine;scene.add(trailLine);
+  }else{trailLine.geometry.setFromPoints(drawPoints);trailLine.visible=true;}
+ }else if(trailLine){trailLine.visible=false;}
+
  const next=trail.curve.getPointAt(trail.progress),previous=trail.previous||trail.curve.getPointAt(0),sx=next.x-previous.x,sz=next.z-previous.z;
  if(Math.hypot(sx,sz)>.0001)moveStep(sx,sz);
  trail.previous=next.clone();
@@ -774,8 +784,9 @@ function drawSampleBridgeDebug(){
  if(group){group.visible=false;while(group.children.length){const child=group.children.pop();child.parent=null;child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}}
 }
 function setFOVDebug(show){
- window.__fovShow=false;
+ window.__fovShow=!!show;window.__repulsionGizmosVisible=!!show;
  for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
+ if(scene)for(const root of scene.children){if(root?.name==='NPC_Repulsion_Vector_Gizmos'||root?.name==='NPC_Trail_Gizmos')root.visible=!!show;}
 }
 
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
