@@ -154,36 +154,35 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  const targetInView=isProjected({x:target.x,y:(Number(target.y)||0)+.9,z:target.z})&&hasLOS;
  let steering;
  const directionValid=path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z);
- if(projectedObject&&projectedObjectDistance<=8){
-  // Close projected obstacle: break the lock and keep adjusting the avoidance vector.
-  path.isSteering=false;
-  path.direction=null;
-  steering=localVectorFieldSteering(actor,p,target,records||[],radius);
-  path.direction={x:steering.x,z:steering.z};
-  path.lockedRepelStrength=steering.repelStrength||0;
-  path.lockedSignals=steering.signals||[];
- }else if(projectedObject){
-  // A projected obstacle farther than 8 units: hold the chosen avoidance direction.
-  if(!path.isSteering||!directionValid){
-   steering=localVectorFieldSteering(actor,p,target,records||[],radius);
-   path.direction={x:steering.x,z:steering.z};
-   path.lockedRepelStrength=steering.repelStrength||0;
-   path.lockedSignals=steering.signals||[];
-  }else{
-   const length=Math.hypot(path.direction.x,path.direction.z)||1;
-   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-object-direction"};
-  }
-  path.isSteering=true;
- }else if(targetInView){
-  // With no projected obstacle, a visible target gets direct pursuit.
+ if(hasLOS){
+  // A clear line of sight always takes priority: chase the target directly.
   const dx=target.x-p.x,dz=target.z-p.z,length=Math.hypot(dx,dz)||1;
   steering={x:dx/length,z:dz/length,repelStrength:0,signals:[],mode:"direct-visible-target"};
   path.isSteering=false;
+  path._timedCloseAvoidance=false;
   path.direction={x:steering.x,z:steering.z};
   path.lockedRepelStrength=0;
   path.lockedSignals=[];
+ }else if(projectedObject&&projectedObjectDistance<=8){
+  // A blocked target plus a projected obstacle within 8 units: refresh the
+  // avoidance direction immediately on entry, then only once every 1.5 sec.
+  const enteringCloseZone=!path._timedCloseAvoidance;
+  if(enteringCloseZone||!directionValid||now-(path.lastDirectionAdjustAt||0)>=1500){
+   steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+   path.direction={x:steering.x,z:steering.z};
+   path.lockedRepelStrength=steering.repelStrength||0;
+   path.lockedSignals=steering.signals||[];
+   path.lastDirectionAdjustAt=now;
+  }else{
+   const length=Math.hypot(path.direction.x,path.direction.z)||1;
+   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"timed-close-obstacle-lock"};
+  }
+  path._timedCloseAvoidance=true;
+  path.isSteering=true;
  }else{
-  // No visible target: use the blended local field, holding its direction until refreshed.
+  // Beyond 8 units, or with no projected obstacle while LOS is blocked,
+  // preserve the selected direction instead of continuously recalculating.
+  path._timedCloseAvoidance=false;
   if(!path.isSteering||!directionValid){
    steering=localVectorFieldSteering(actor,p,target,records||[],radius);
    path.direction={x:steering.x,z:steering.z};
@@ -191,7 +190,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
    path.lockedSignals=steering.signals||[];
   }else{
    const length=Math.hypot(path.direction.x,path.direction.z)||1;
-   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-direction"};
+   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:projectedObject?"locked-far-obstacle-direction":"locked-blocked-los-direction"};
   }
   path.isSteering=true;
  }
