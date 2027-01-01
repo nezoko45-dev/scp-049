@@ -92,6 +92,48 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path.cornerEscape=null;
  return {x:vx,z:vz,repelX:tangentX,repelZ:tangentZ,repelStrength:total,mode:'8-unit-object-tangent-blend',repulsion:Math.min(1,total),blocker:nearest,centroids:signals.length,wallVectors:signals,signals,blockedCount};
 }
+
+function updateRepulsionVectorGizmo(actor,p,target,steering){
+ if(!actor?.position||!window.__repulsionGizmosVisible)return;
+ const ud=actor.userData||(actor.userData={}),now=performance.now();
+ if(now-(ud._repulsionGizmoAt||0)<100)return;
+ ud._repulsionGizmoAt=now;
+ let group=ud._repulsionGizmo;
+ if(!group){group=new THREE.Group();group.name="NPC_Repulsion_Vector_Gizmos";ud._repulsionGizmo=group;scene.add(group)}
+ while(group.children.length){const child=group.children.pop();child.parent=null;if(child.geometry)child.geometry.dispose();if(child.material)child.material.dispose()}
+ const y=(Number.isFinite(p.y)?p.y:0)+.22;
+ const addLine=(x1,z1,x2,z2,color)=>{
+  const geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1,y,z1),new THREE.Vector3(x2,y,z2)]);
+  group.add(new THREE.Line(geometry,new THREE.LineBasicMaterial({color,transparent:true,opacity:.9})));
+ };
+ const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
+ addLine(p.x,p.z,p.x+dx/len*2.2,p.z+dz/len*2.2,0x54eaff);
+ for(const s of (steering?.signals||[])){
+  const reach=.65+Math.min(1.25,Math.max(0,s.weight||0)*1.1);
+  addLine(s.x,s.z,s.x+(s.nx||0)*reach,s.z+(s.nz||0)*reach,s.blocked?0xff4d55:0xffbd55);
+  if(Math.abs(s.tx||0)+Math.abs(s.tz||0)>.1)addLine(s.x,s.z,s.x+(s.tx||0)*reach*.75,s.z+(s.tz||0)*reach*.75,0xffe58a);
+ }
+ const vx=steering?.x||dx/len,vz=steering?.z||dz/len;
+ addLine(p.x,p.z,p.x+vx*2.8,p.z+vz*2.8,0x72ff83);
+ group.visible=true;
+}
+function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
+ const steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+ updateRepulsionVectorGizmo(actor,p,target,steering);
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(step>.0001)moveStep(steering.x*step,steering.z*step);
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ if(actor.rotation)actor.rotation.y=Math.atan2(steering.x,steering.z);
+ ud.isSteering=(steering.repelStrength||0)>.04;
+ ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
+ ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
+ return moved;
+}
+
+
 function showError(e){errorBox.textContent="GAME ERROR: "+String(e&&e.stack||e&&e.message||e||"Unknown error").slice(0,1800);status.textContent="The game could not finish loading. Refresh to retry.";button.disabled=false;button.textContent="RETRY ENGINE";}
 window.addEventListener("error",e=>{if(!started)showError(e.error||e.message)});
 window.addEventListener("unhandledrejection",e=>{if(!started)showError(e.reason)});
@@ -449,7 +491,9 @@ function vector3CentroidNavigation(actor,target,speed,dt,moveStep){
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"centroid-to-centroid",centroidCount:nodes.length,currentCentroid:current,targetCentroid:goal,nextCentroid:next,blocked:!moved};return moved;
 }
-function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){return vector3CentroidNavigation(actor,target,speed,dt,moveStep);}
+function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
+ return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
+}
 function soundBusEmitObstaclePulses(records,now){
  const bus=window.__obstacleSoundBus||(window.__obstacleSoundBus={listeners:new Set(),lastPulse:new Map(),emit(event){for(const fn of this.listeners)fn(event)}});
  for(const r of records||[]){
@@ -678,10 +722,10 @@ function navMeshSteering(actor,target,speed,dt,radius,moveStep){
  return {moved,mode};
 }
  function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- return vector3CentroidNavigation(actor,target,speed,dt,moveStep);
+ return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
+ return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
  const group=window.__fovPlaneIndicatorGroup;
@@ -925,6 +969,8 @@ window.addEventListener("keyup",e=>{keys[e.code]=false});
 window.addEventListener("mousedown",e=>{if(e.button===0)meleeAttack()});
 initialize().catch(showError);
 })();
+
+window.addEventListener("keydown",e=>{if(e.code==="KeyG"&&!e.repeat){window.__repulsionGizmosVisible=!window.__repulsionGizmosVisible;for(const root of scene.children){if(root?.name==="NPC_Repulsion_Vector_Gizmos")root.visible=window.__repulsionGizmosVisible;for(const child of root?.children||[])if(child?.name==="NPC_Repulsion_Vector_Gizmos")child.visible=window.__repulsionGizmosVisible;}}});
 </script>
 </body>
 </html>
