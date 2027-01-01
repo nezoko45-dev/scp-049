@@ -180,19 +180,13 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   path._timedCloseAvoidance=true;
   path.isSteering=true;
  }else{
-  // Beyond 8 units, or with no projected obstacle while LOS is blocked,
-  // preserve the selected direction instead of continuously recalculating.
+  // No obstacle remains in camera view: release the old lock and refresh navigation.
   path._timedCloseAvoidance=false;
-  if(!path.isSteering||!directionValid){
-   steering=localVectorFieldSteering(actor,p,target,records||[],radius);
-   path.direction={x:steering.x,z:steering.z};
-   path.lockedRepelStrength=steering.repelStrength||0;
-   path.lockedSignals=steering.signals||[];
-  }else{
-   const length=Math.hypot(path.direction.x,path.direction.z)||1;
-   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:projectedObject?"locked-far-obstacle-direction":"locked-blocked-los-direction"};
-  }
-  path.isSteering=true;
+  steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+  path.direction={x:steering.x,z:steering.z};
+  path.lockedRepelStrength=steering.repelStrength||0;
+  path.lockedSignals=steering.signals||[];
+  path.isSteering=false;
  }
  path._projectedObjectDistance=projectedObjectDistance;
  path._projectedObject=projectedObject?.record?.key||projectedObject?.record?.name||null;
