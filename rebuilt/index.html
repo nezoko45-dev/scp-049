@@ -68,8 +68,10 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   const tangent=side>0?tangentA:tangentB;
   const proximity=Math.max(0,1-Math.max(0,clearance)/range);
   const weight=proximity*proximity;
-  tangentX+=tangent.x*weight;
-  tangentZ+=tangent.z*weight;
+  // Blend a direct outward repulsion vector with the selected tangent
+  // so NPCs are pushed clear of the object while still flowing around it.
+  tangentX+=(nx*.9+tangent.x*.72)*weight;
+  tangentZ+=(nz*.9+tangent.z*.72)*weight;
   total+=weight;
   const blocked=vectorNodeSegmentHits(p,target,shape,body*.7);
   if(blocked)blockedCount++;
