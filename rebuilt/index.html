@@ -677,33 +677,9 @@ function navMeshSteering(actor,target,speed,dt,radius,moveStep){
  actor.userData._lastKnownPositionNav={mode,steeringX:vx,steeringZ:vz};
  return {moved,mode};
 }
-function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),dist=Math.hypot(target.x-p.x,target.z-p.z);
- if(dist<.08){ud.isSteering=false;ud._vectorNodeField=null;ud._vectorNodeNavigation={active:false,mode:"arrived",nodeCount:0};return false}
- const signature=vectorNodeObstacleSignature(records||[]),now=performance.now();
- let field=ud._vectorNodeField;
- if(!field||field.signature!==signature||Math.hypot((field.targetX||0)-target.x,(field.targetZ||0)-target.z)>1.5||now-(field.builtAt||0)>350){
-  field=vectorNodeBuildField(actor,target,records||[],radius);
-  field.signature=signature;
-  ud._vectorNodeField=field;
+ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
+  return vector3CentroidNavigation(actor,target,speed,dt,moveStep);
  }
- let direction=vectorNodeFieldDirection(field,p,target,actor,dt);if(direction)direction=vector3FlatNavPlaneDirection(actor,target,direction)||direction;
- if(!direction||!direction.waypoint){
-  ud.isSteering=false;
-  ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:0,blocked:true};
-  return false;
- }
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
- if(step>.0001)moveStep(direction.x*step,direction.z*step);
- const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
- if(actor.rotation)actor.rotation.y=Math.atan2(direction.x,direction.z);
- ud.isSteering=direction.nearbyNodes>0;
- ud._vectorNodeNavigation={active:moved,mode:"8-nearest-vector3-node-blend",nodeCount:field.nodes.length,nearbyNodes:direction.nearbyNodes,spacing:field.spacing,obstacleCount:field.obstacleCount,steeringX:direction.x,steeringZ:direction.z,blocked:!moved};
- ud._lastKnownPositionNav={mode:"8-nearest-vector3-node-blend",steeringX:direction.x,steeringZ:direction.z};
- return moved;
-}
-function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
