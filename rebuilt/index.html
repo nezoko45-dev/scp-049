@@ -946,9 +946,21 @@ function updateNPCs(dt,now){
  }
  for(const s of survivors){
   if(s.userData.infectionStartedAt&&!s.userData.infected&&now-s.userData.infectionStartedAt>=5000){
-   s.userData.infected=true;s.userData.hp=0;const ix=s.position.x,iz=s.position.z,index=survivors.indexOf(s);clearVectorNodeActor(s);
+   const ix=s.position.x,iz=s.position.z,index=survivors.indexOf(s);
+   // At the infected cap, keep the survivor in the roster and respawn them safely.
+   // Never remove the survivor unless an infected replacement was actually created.
+   const infected=spawnZombie(ix,iz);
+   if(!infected){
+    const spawn=findSafeSpawn([-5,5,-8,8][index]??0,[-4,-4,5,5][index]??0,.68,s);
+    s.position.set(spawn.x,0,spawn.z);s.userData.hp=s.userData.maxHp||120;
+    s.userData.infectionStartedAt=0;s.userData.infected=false;s.userData.flee=false;
+    s.userData.lastAttack=0;s.userData.regenAt=now;s.userData.target=null;
+    clearVectorNodeActor(s);
+    say("INFECTED CAP FULL — SURVIVOR RESPAWNED SAFELY!",3000);continue;
+   }
+   infected.name="Infected_Survivor_"+(index+1);
+   s.userData.infected=true;s.userData.hp=0;clearVectorNodeActor(s);
    if(s.userData.nodeGizmo)scene.remove(s.userData.nodeGizmo);scene.remove(s);
-   const infected=spawnZombie(ix,iz);if(infected)infected.name="Infected_Survivor_"+(index+1);
    const replacement=makeSurvivor(index,[-5,5,-8,8][index],[-4,-4,5,5][index],false);survivors[index]=replacement;
    say("SURVIVOR TURNED — INFECTED REMAINS, REPLACEMENT DEPLOYED!",3000);continue;
   }
