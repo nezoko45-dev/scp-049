@@ -121,87 +121,35 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 }
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.08){path.isSteering=false;ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
- const shapes=vectorNodeShapes(records||[]);
- const hasLOS=!vectorNodePathBlocked(p,target,shapes,Math.max(.08,(Number(radius)||.4)*.7));
- // Each NPC projects nearby objects and its target through its own perspective camera.
- let viewCamera=path.targetCamera;
- if(!viewCamera){
-  viewCamera=new THREE.PerspectiveCamera(76,1,.1,120);
-  viewCamera.name="NPC object-awareness perspective camera";
-  path.targetCamera=viewCamera;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.08){
+  path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;
+  path.splineTrail=null;ud.isSteering=false;
+  ud._vectorNodeNavigation={active:false,arrived:true,mode:"spline-direct-target"};
+  return false;
  }
- viewCamera.position.set(p.x,p.y+1.35,p.z);
- const facing=actor.rotation?.y??Math.atan2(path.direction?.x||0,path.direction?.z||1);
- // THREE cameras look down local -Z; NPC forward is local +Z, so rotate the view by PI.
- viewCamera.rotation.set(0,facing+Math.PI,0);
- viewCamera.updateProjectionMatrix();
- viewCamera.updateMatrixWorld(true);
- const isProjected=(point)=>{
-  const v=new THREE.Vector3(point.x,point.y,point.z).project(viewCamera);
-  return v.z>=-1&&v.z<=1&&Math.abs(v.x)<=1&&Math.abs(v.y)<=1;
- };
- let projectedObject=null,projectedObjectDistance=Infinity;
- for(const shape of shapes){
-  const d=Math.hypot(shape.x-p.x,shape.z-p.z);
-  if(d>40||d>=projectedObjectDistance)continue;
-  if(isProjected({x:shape.x,y:(Number(shape.y)||0)+Math.max(.35,Number(shape.yMax-shape.yMin)||1)*.5,z:shape.z})){
-   projectedObject=shape;
-   projectedObjectDistance=d;
-  }
- }
- const targetInView=isProjected({x:target.x,y:(Number(target.y)||0)+.9,z:target.z})&&hasLOS;
- let steering;
- const directionValid=path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z);
- if(hasLOS){
-  // A clear line of sight always takes priority: chase the target directly.
-  const dx=target.x-p.x,dz=target.z-p.z,length=Math.hypot(dx,dz)||1;
-  steering={x:dx/length,z:dz/length,repelStrength:0,signals:[],mode:"direct-visible-target"};
-  path.isSteering=false;
-  path._timedCloseAvoidance=false;
-  path.direction={x:steering.x,z:steering.z};
-  path.lockedRepelStrength=0;
-  path.lockedSignals=[];
- }else if(projectedObject&&projectedObjectDistance<=8){
-  // A blocked target plus a projected obstacle within 8 units: refresh the
-  // avoidance direction immediately on entry, then only once every 1.5 sec.
-  const enteringCloseZone=!path._timedCloseAvoidance;
-  if(enteringCloseZone||!directionValid||now-(path.lastDirectionAdjustAt||0)>=1500){
-   steering=localVectorFieldSteering(actor,p,target,records||[],radius);
-   path.direction={x:steering.x,z:steering.z};
-   path.lockedRepelStrength=steering.repelStrength||0;
-   path.lockedSignals=steering.signals||[];
-   path.lastDirectionAdjustAt=now;
-  }else{
-   const length=Math.hypot(path.direction.x,path.direction.z)||1;
-   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"timed-close-obstacle-lock"};
-  }
-  path._timedCloseAvoidance=true;
-  path.isSteering=true;
- }else{
-  // No obstacle remains in camera view: release the old lock and refresh navigation.
-  path._timedCloseAvoidance=false;
-  steering=localVectorFieldSteering(actor,p,target,records||[],radius);
-  path.direction={x:steering.x,z:steering.z};
-  path.lockedRepelStrength=steering.repelStrength||0;
-  path.lockedSignals=steering.signals||[];
-  path.isSteering=false;
- }
- path._projectedObjectDistance=projectedObjectDistance;
- path._projectedObject=projectedObject?.record?.key||projectedObject?.record?.name||null;
- updateRepulsionVectorGizmo(actor,p,target,steering);
- // Animate movement along a short Catmull-Rom spline using elapsed frame time.
- const travelSpeed=Math.max(0,Number(speed)||0),bx=p.x,bz=p.z;
+ // Repulsion steering is removed. The spline is aimed directly at the target;
+ // the existing moveStep callback still applies the game's movement/collision rules.
+ const steerX=dx/(distance||1),steerZ=dz/(distance||1);
+ path.isSteering=false;
+ path.direction={x:steerX,z:steerZ};
+ path.repulsionDirection=null;
+ path.lockedRepelStrength=0;
+ path.lockedSignals=[];
+ const steering={x:steerX,z:steerZ,repelStrength:0,signals:[],mode:"spline-direct-target"};
+ // Animate along a short Catmull-Rom spline using elapsed frame time.
+ const travelSpeed=Math.max(.01,Number(speed)||0),bx=p.x,bz=p.z;
  let trail=path.splineTrail;
- const trailMode=steering.mode|| (path.isSteering?"obstacle-avoidance":"target-navigation");
- if(!trail||trail.mode!==trailMode||trail.progress>=1||trail.replanTimer<=0){
+ const trailExpired=!trail||trail.progress>=1||trail.replanTimer<=0;
+ if(trailExpired){
   const endDistance=Math.max(2.4,Math.min(5.5,travelSpeed*1.15));
+  const sideX=-steerZ,sideZ=steerX;
   const start=new THREE.Vector3(p.x,p.y,p.z);
-  const end=new THREE.Vector3(p.x+steering.x*endDistance,p.y,p.z+steering.z*endDistance);
-  const bend=new THREE.Vector3(p.x+steering.x*endDistance*.48,p.y,p.z+steering.z*endDistance*.48);
+  const end=new THREE.Vector3(p.x+steerX*endDistance,p.y,p.z+steerZ*endDistance);
+  const bend=new THREE.Vector3(p.x+steerX*endDistance*.48+sideX*endDistance*.10,p.y,p.z+steerZ*endDistance*.48+sideZ*endDistance*.10);
   const curve=new THREE.CatmullRomCurve3([start,bend,end],false,"centripetal");
-  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),mode:trailMode,replanTimer:.55,previous:curve.getPointAt(0)};
+  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),mode:steering.mode,replanTimer:.55,previous:curve.getPointAt(0)};
  }
  trail.replanTimer-=dt;
  const previous=trail.previous||trail.curve.getPointAt(trail.progress);
@@ -212,9 +160,9 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  trail.previous=next.clone();
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- ud.isSteering=path.isSteering;
- ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",hasLOS,directionLocked:!!path.isSteering,targetInView:!!targetInView,projectedObjectDistance:Number.isFinite(path._projectedObjectDistance)?path._projectedObjectDistance:null,projectedObject:path._projectedObject||null,repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
- ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
+ ud.isSteering=false;
+ ud._vectorNodeNavigation={active:moved,mode:"spline-direct-target",hasLOS:null,directionLocked:false,targetInView:null,projectedObject:null,repulsion:0,nearbyObjects:0,steeringX:steerX,steeringZ:steerZ,blocked:!moved};
+ ud._lastKnownPositionNav={mode:"spline-direct-target",steeringX:steerX,steeringZ:steerZ};
  return moved;
 }
 
