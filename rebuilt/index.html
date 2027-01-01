@@ -678,8 +678,9 @@ function navMeshSteering(actor,target,speed,dt,radius,moveStep){
  return {moved,mode};
 }
  function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
-  return vector3CentroidNavigation(actor,target,speed,dt,moveStep);
- }
+ return vector3CentroidNavigation(actor,target,speed,dt,moveStep);
+}
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
