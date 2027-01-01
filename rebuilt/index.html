@@ -878,9 +878,9 @@ function findSafeSpawn(x,z,radius=.65,exclude=null){
  }
  return {x:x+14,z:z+14};
 }
-function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i]){
+function makeSurvivor(i,x=[-5,5,-8,8][i],z=[-4,-4,5,5][i],register=true){
  const spawn=findSafeSpawn(x,z,.68),a=actorRoot("Survivor_"+(i+1),spawn.x,spawn.z);
- a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);survivors.push(a);return a}
+ a.userData.hp=120;a.userData.maxHp=120;a.userData.lastAttack=0;a.userData.regenAt=performance.now();a.userData.flee=false;a.userData.infectionStartedAt=0;a.userData.infected=false;setVisual(a,null,[],"survivor",1.8);if(register&&survivors.length<4)survivors.push(a);return a}
 const MAX_INFECTED_SPAWNS=8;
 function spawnZombie(x,z){const living=zombies.reduce((n,a)=>n+(a.userData.hp>0?1:0),0);if(living>=MAX_INFECTED_SPAWNS){say("INFECTED SPAWN CAP REACHED ("+MAX_INFECTED_SPAWNS+")",1800);return null}const a=actorRoot("Infected_"+(zombies.length+1),x,z);a.userData.hp=100;a.userData.lastAttack=0;a.userData.target=null;a.userData.targetUntil=0;a.userData.lastDamage=0;setVisual(a,zombieTemplate,zombieClips,"zombie",1.55);zombies.push(a);return a}
 function selectTarget(actor,pool,now){
@@ -949,7 +949,7 @@ function updateNPCs(dt,now){
    s.userData.infected=true;s.userData.hp=0;const ix=s.position.x,iz=s.position.z,index=survivors.indexOf(s);clearVectorNodeActor(s);
    if(s.userData.nodeGizmo)scene.remove(s.userData.nodeGizmo);scene.remove(s);
    const infected=spawnZombie(ix,iz);if(infected)infected.name="Infected_Survivor_"+(index+1);
-   const replacement=makeSurvivor(index);survivors[index]=replacement;
+   const replacement=makeSurvivor(index,[-5,5,-8,8][index],[-4,-4,5,5][index],false);survivors[index]=replacement;
    say("SURVIVOR TURNED — INFECTED REMAINS, REPLACEMENT DEPLOYED!",3000);continue;
   }
   if(s.userData.hp<=0){clearVectorNodeActor(s);continue;}
