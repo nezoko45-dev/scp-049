@@ -119,7 +119,8 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
  addLine(p.x,p.z,p.x+vx*2.8,p.z+vz*2.8,0x72ff83);
  group.visible=true;
 }
-window.__repulsionGizmosVisible=false;\nfunction vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
+window.__repulsionGizmosVisible=false;
+function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const goal=target.position||target.pos||target;
  if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
