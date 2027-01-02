@@ -868,6 +868,7 @@ function setFOVDebug(show){
 function scpObstacleRecords(actor,radius){return getObstacles(actor,radius).map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o.key||i,bounds:o}))}
 function moveActor(actor,target,speed,dt,radius=.42){
  if(!actor?.position||dt<=0)return false;
+ target=target||(actor.path&&actor.path.lastKnownGoal);
  const p=actor.position,beforeX=p.x,beforeZ=p.z;
  const safeMove=(dx,dz)=>{
   const length=Math.hypot(dx,dz);if(length<1e-7)return false;
