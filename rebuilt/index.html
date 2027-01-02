@@ -1015,7 +1015,7 @@ function playerMove(dt){
 }
 function updateNPCs(dt,now){
  const pool=[{obj:player.root,kind:"player"},...survivors.filter(s=>s.userData.hp>0&&now>=(s.userData.invulnerableUntil||0)).map(s=>({obj:s,kind:"survivor"}))];
- const bossTarget=selectTarget(boss,pool,now);boss.userData.attacking=false;
+ const bossTargetPick=selectTarget(boss,pool,now),bossTarget=bossTargetPick?.obj||bossTargetPick;boss.userData.attacking=false;
  if(bossTarget){const d=Math.hypot(bossTarget.position.x-boss.position.x,bossTarget.position.z-boss.position.z);
   if(d>1.65)moveActor(boss,bossTarget.position,3.0,dt,.48);else{boss.userData.moving=false;boss.userData.attacking=true;if(now-boss.userData.lastAttack>2800){boss.userData.lastAttack=now;if(bossTarget===player.root){player.hp=Math.max(0,player.hp-22);say("SCP-049 STRUCK YOU");if(player.hp<=0)finish(false)}else if(bossTarget.userData.hp!==undefined){bossTarget.userData.hp=Math.max(0,bossTarget.userData.hp-(bossTarget.name?.startsWith("Infected_")?45:24));say(bossTarget.name?.startsWith("Infected_")?"SCP-049 ATTACKED AN INFECTED":"A SURVIVOR WAS ATTACKED")}}}
  }
@@ -1063,7 +1063,7 @@ function updateNPCs(dt,now){
   else{s.userData.moving=false;s.userData.attacking=true;if(now-s.userData.lastAttack>950){s.userData.lastAttack=now;hitActor(boss,8)}}
  }
  for(const z of zombies){if(z.userData.hp<=0)continue;
-  const zPool=[{obj:player.root,kind:"player"},...survivors.filter(t=>t.userData.hp>0&&now>=(t.userData.invulnerableUntil||0)).map(t=>({obj:t,kind:"survivor"}))],target=selectTarget(z,zPool,now);z.userData.attacking=false;
+  const zPool=[{obj:player.root,kind:"player"},...survivors.filter(t=>t.userData.hp>0&&now>=(t.userData.invulnerableUntil||0)).map(t=>({obj:t,kind:"survivor"}))],targetPick=selectTarget(z,zPool,now),target=targetPick?.obj||targetPick;z.userData.attacking=false;
   if(target){const d=Math.hypot(target.position.x-z.position.x,target.position.z-z.position.z);
    if(d>1.25)moveActor(z,target.position,2.15,dt,.4);
    else{z.userData.moving=false;z.userData.attacking=true;if(now-z.userData.lastAttack>1050){z.userData.lastAttack=now;if(target===player.root){player.hp=Math.max(0,player.hp-9);if(!player.infectionStartedAt){player.infectionStartedAt=now;say("YOU ARE INFECTED — TURNING IN 5 SECONDS",2200)}}else{if(!target.userData.infectionStartedAt){target.userData.infectionStartedAt=now;say("SURVIVOR INFECTED — TURNING IN 5 SECONDS",2200)}target.userData.hp=Math.max(0,target.userData.hp-12)}}}
