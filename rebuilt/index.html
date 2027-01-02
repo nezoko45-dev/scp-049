@@ -970,11 +970,7 @@ function selectTarget(actor,pool,now){
  // A locked target is retained only while it remains inside the FOV.
  const current=valid.find(t=>t.obj===ud.target);
  if(current&&now<(ud.targetUntil||0))return ud.target;
- const choices=valid.slice().sort((a,b)=>
-  Math.hypot(a.obj.position.x-actor.position.x,a.obj.position.z-actor.position.z)-
-  Math.hypot(b.obj.position.x-actor.position.x,b.obj.position.z-actor.position.z)
- );
- const pick=choices[0]||null;
+ const pick=valid.length?valid[Math.floor(Math.random()*valid.length)]:null;
  ud.target=pick?.obj||null;
  ud.targetUntil=pick?now+11000:0;
  ud._vectorNodeField=null;
