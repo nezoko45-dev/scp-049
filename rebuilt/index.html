@@ -966,17 +966,17 @@ function perlinRangeNoise1D(x){
 function enemyTargetInRange(actor,target,now){
  const ud=actor.userData||(actor.userData={});
  if(!Number.isFinite(ud._rangeNoiseSeed))ud._rangeNoiseSeed=Math.random()*10000;
- // Guaranteed Perlin-timed lock breaks make target dropping visible, not a rare near-zero coincidence.
+ // Perlin schedules a fresh target lock; it never disables infinite-range detection.
  if(!Number.isFinite(ud._nextRangeDropAt))ud._nextRangeDropAt=now+2200+(ud._rangeNoiseSeed%3600);
- if(now>=ud._nextRangeDropAt){ud._rangeDropUntil=now+650;ud._nextRangeDropAt=now+5200+(ud._rangeNoiseSeed%4800);}
- if(now<(ud._rangeDropUntil||0)){ud._rangeDropout=true;return false;}
+ if(now>=ud._nextRangeDropAt){
+  ud._perlinRetarget=true;
+  ud._nextRangeDropAt=now+1800+perlinRangeNoise1D(now*.00019+ud._rangeNoiseSeed+31)*6200;
+ }
  const u=perlinRangeNoise1D(now*.00042+ud._rangeNoiseSeed);
- if(u<=.12){ud._rangeDropout=true;return false}
+ if(u>.91)ud._perlinRetarget=true;
  ud._rangeDropout=false;
- // Detection has no distance cap: Perlin controls dropout timing, not maximum range.
- const range=Infinity;
- const dx=target.x-actor.position.x,dz=target.z-actor.position.z;
- return Math.hypot(dx,dz)<=range;
+ // Detection remains uncapped; Perlin randomizes when a new target is selected.
+ return Number.isFinite(target.x)&&Number.isFinite(target.z);
 }
 function selectTarget(actor,pool,now){
  const ud=actor.userData;
@@ -986,7 +986,8 @@ function selectTarget(actor,pool,now){
  });
  // A locked target is retained only while it remains inside the FOV.
  const current=valid.find(t=>t.obj===ud.target);
- if(current&&now<(ud.targetUntil||0))return ud.target;
+ if(current&&now<(ud.targetUntil||0)&&!ud._perlinRetarget)return ud.target;
+ ud._perlinRetarget=false;
  const pick=valid.length?valid[Math.floor(Math.random()*valid.length)]:null;
  ud.target=pick?.obj||null;
  ud.targetUntil=pick?now+11000:0;
