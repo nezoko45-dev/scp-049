@@ -979,9 +979,26 @@ function enemyTargetInRange(actor,target,now){
 }
 function selectTarget(actor,pool,now){
  const valid=pool.filter(t=>t?.obj&&t.obj!==actor&&t.obj.position&&Number.isFinite(t.obj.position.x)&&Number.isFinite(t.obj.position.z));
- const current=valid.find(t=>t.obj===actor.userData.target)||null;
- const picked=perlinCrowdTarget(actor,valid,current,now,t=>t.obj.position);
- actor.userData.target=picked||null;actor.userData._vectorNodeField=null;return picked||null;
+ const p=actor.position,near=valid.filter(t=>Math.hypot(t.obj.position.x-p.x,t.obj.position.z-p.z)<=45),choices=near.length?near:valid;
+ const ud=actor.userData||(actor.userData={}),samples=ud._targetMotionSamples||(ud._targetMotionSamples=new Map());
+ let mostMoving=null,highestSpeed=.12,nearest=null,nearestDistance=Infinity;
+ for(const t of choices){
+  const q=t.obj.position,d=Math.hypot(q.x-p.x,q.z-p.z);
+  if(d<nearestDistance){nearestDistance=d;nearest=t}
+  const key=t.obj.id??t.obj.name??t.kind??t;
+  let sample=samples.get(key);
+  if(!sample){samples.set(key,{x:q.x,z:q.z,time:now,speed:0});continue}
+  const elapsed=now-sample.time;
+  if(elapsed>=250){
+   const speed=Math.hypot(q.x-sample.x,q.z-sample.z)/(elapsed/1000);
+   sample.speed=sample.speed*.35+speed*.65;
+   sample.x=q.x;sample.z=q.z;sample.time=now;
+  }
+  if(sample.speed>highestSpeed){highestSpeed=sample.speed;mostMoving=t}
+ }
+ if(samples.size>32){const active=new Set(choices.map(t=>t.obj.id??t.obj.name??t.kind??t));for(const key of samples.keys())if(!active.has(key))samples.delete(key)}
+ const picked=mostMoving||nearest||null;
+ ud.target=picked?.obj||null;ud._vectorNodeField=null;return picked;
 }
 const FACILITY_GROUND_Y=-.02;
 function alignVisualFeetToGround(a){
