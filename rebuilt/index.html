@@ -946,8 +946,8 @@ function perlinCrowdTarget(actor,candidates,current,now,positionOf){
  const p=actor?.position||actor?.root?.position||actor?.group?.position;
  const alive=t=>{const q=t&&positionOf(t);return !!q&&Number.isFinite(q.x)&&Number.isFinite(q.z)&&(!t.survivor||(!t.survivor.respawnAt&&t.survivor.health>0))};
  const all=candidates.filter(alive);
- const near=all.filter(t=>Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=45);
- // Prefer targets inside 45 units; if none are nearby, keep searching and pursue valid distant targets.
+ const near=all.filter(t=>Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=8);
+ // Prefer targets inside 8 units; if none are nearby, keep searching and pursue valid distant targets.
  const pool=near.length?near:all;
  const ud=actor.userData||(actor.userData={});
  const currentValid=pool.includes(current);
@@ -979,7 +979,7 @@ function enemyTargetInRange(actor,target,now){
 }
 function selectTarget(actor,pool,now){
  const valid=pool.filter(t=>t?.obj&&t.obj!==actor&&t.obj.position&&Number.isFinite(t.obj.position.x)&&Number.isFinite(t.obj.position.z));
- const p=actor.position,near=valid.filter(t=>Math.hypot(t.obj.position.x-p.x,t.obj.position.z-p.z)<=45),choices=near.length?near:valid;
+ const p=actor.position,near=valid.filter(t=>Math.hypot(t.obj.position.x-p.x,t.obj.position.z-p.z)<=8),choices=near.length?near:valid;
  const ud=actor.userData||(actor.userData={}),samples=ud._targetMotionSamples||(ud._targetMotionSamples=new Map());
  let mostMoving=null,highestSpeed=.12,nearest=null,nearestDistance=Infinity;
  for(const t of choices){
