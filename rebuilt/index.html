@@ -891,6 +891,10 @@ function moveActor(actor,target,speed,dt,radius=.42){
   // Never accept a partial axis move that pushes the actor along or into a wall.
   // Search short, fully collision-free alternatives and score both progress and
   // alignment with the requested steering vector.
+  // Try independent X and Z slides before the wider recovery search.
+  const axisCandidates=[{x:p.x+dx,z:p.z},{x:p.x,z:p.z+dz}];let axisBest=null,axisScore=-Infinity;
+  for(const q of axisCandidates){if(!collisionFree(q.x,q.z,radius))continue;const score=(q.x-p.x)*dx+(q.z-p.z)*dz;if(score>axisScore){axisScore=score;axisBest=q}}
+  if(axisBest&&axisScore>1e-6){p.x=axisBest.x;p.z=axisBest.z;return true}
   const targetDx=target.x-p.x,targetDz=target.z-p.z,targetLen=Math.hypot(targetDx,targetDz)||1;
   const wantX=dx/length,wantZ=dz/length,step=length;
   let best=null,bestScore=-Infinity;
