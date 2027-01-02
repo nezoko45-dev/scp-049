@@ -131,18 +131,33 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
  }
  const bx=p.x,bz=p.z;
- const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
+ // scpObstacleRecords already expands each AABB by the actor's physical radius.
+ // Keep the real rectangular footprint: circumscribed circles falsely close narrow corridors.
+ const obs=(Array.isArray(records)?records:[]).map(o=>{
+  const b=o.bounds;
+  if(b&&[b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite)){
+   const minX=b.minX-.08,maxX=b.maxX+.08,minZ=b.minZ-.08,maxZ=b.maxZ+.08;
+   return {x:(minX+maxX)*.5,z:(minZ+maxZ)*.5,hx:(maxX-minX)*.5,hz:(maxZ-minZ)*.5,r:Math.max((maxX-minX)*.5,(maxZ-minZ)*.5),minX,maxX,minZ,maxZ};
+  }
+  const r=Math.max(.2,Number(o.r)||.7)+.08;
+  return {x:Number(o.x),z:Number(o.z),r};
+ }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
  const segmentHit=(a,b,o)=>{
+  if(Number.isFinite(o.minX)){
+   const dx=b.x-a.x,dz=b.z-a.z;let lo=0,hi=1;
+   for(const [origin,delta,min,max] of [[a.x,dx,o.minX,o.maxX],[a.z,dz,o.minZ,o.maxZ]]){
+    if(Math.abs(delta)<1e-8){if(origin<min||origin>max)return false;}
+    else{let t1=(min-origin)/delta,t2=(max-origin)/delta;if(t1>t2){const q=t1;t1=t2;t2=q;}lo=Math.max(lo,t1);hi=Math.min(hi,t2);if(lo>hi)return false;}
+   }
+   return true;
+  }
   const vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
   if(ll<1e-8)return false;
-  const startDistance=Math.hypot(a.x-o.x,a.z-o.z),endDistance=Math.hypot(b.x-o.x,b.z-o.z);
-  if(startDistance<o.r*.96)return endDistance<o.r||endDistance<=startDistance;
   const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,0,1);
-  if(t<.035||t>.965)return false;
   return Math.hypot(o.x-(a.x+vx*t),o.z-(a.z+vz*t))<o.r;
  };
  const segmentClear=(a,b)=>!obs.some(o=>segmentHit(a,b,o));
- const pointClear=c=>obs.every(o=>Math.hypot(c.x-o.x,c.z-o.z)>=o.r+.06);
+ const pointClear=c=>obs.every(o=>Number.isFinite(o.minX)?(c.x<o.minX||c.x>o.maxX||c.z<o.minZ||c.z>o.maxZ):Math.hypot(c.x-o.x,c.z-o.z)>=o.r);
  const directClear=segmentClear(p,goal);
  if(directClear){
   path.waypointChain=null;path.waypointChainPoints=null;
