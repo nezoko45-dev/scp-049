@@ -1067,8 +1067,8 @@ function enemyTargetInRange(actor,target,now){
 }
 function selectTarget(actor,pool,now){
  const valid=pool.filter(t=>t?.obj&&t.obj!==actor&&t.obj.position&&Number.isFinite(t.obj.position.x)&&Number.isFinite(t.obj.position.z));
- const current=valid.find(t=>t.obj===actor.userData.target);
- const picked=perlinCrowdTarget(actor,valid,current?.obj||null,now,t=>t.obj.position);
+ const current=valid.find(t=>t.obj===actor.userData.target)||null;
+ const picked=perlinCrowdTarget(actor,valid,current,now,t=>t.obj.position);
  actor.userData.target=picked||null;actor.userData._vectorNodeField=null;return picked||null;
 }
 const FACILITY_GROUND_Y=-.02;
